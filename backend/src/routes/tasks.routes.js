@@ -1,0 +1,342 @@
+const express = require('express');
+const router = express.Router();
+const db = require('../services/db');
+const { authenticateToken, requireRole } = require('../middleware/auth');
+
+// All task routes require authentication
+router.use(authenticateToken);
+
+// GET /api/tasks (Filtered by role and query params)
+router.get('/', (req, res) => {
+  const { status, urgency, type, assignedTo, managerId, search } = req.query;
+
+  const tasks = db.getTasks({
+    role: req.user.role,
+    userId: req.user.id,
+    status,
+    urgency,
+    type,
+    assignedTo,
+    managerId,
+    search
+  });
+
+  return res.json({
+    success: true,
+    count: tasks.length,
+    tasks
+  });
+});
+
+// GET /api/tasks/:id
+router.get('/:id', (req, res) => {
+  const task = db.getTaskById(req.params.id);
+
+  if (!task) {
+    return res.status(404).json({ success: false, message: 'Task not found.' });
+  }
+
+  // Security check: If employee, ensure task is assigned to them
+  if (req.user.role === 'employee' && task.assignedTo !== req.user.id) {
+    return res.status(403).json({ success: false, message: 'Access forbidden. You do not have permission to view this task.' });
+  }
+
+  return res.json({
+    success: true,
+    task
+  });
+});
+
+// POST /api/tasks (Manager and Owner only)
+router.post('/', requireRole(['owner', 'manager']), (req, res) => {
+  const { title, description, type, assignedTo, deadline, urgency } = req.body;
+
+  if (!title || !type || !assignedTo || !deadline) {
+    return res.status(400).json({
+      success: false,
+      message: 'Required fields missing. Title, type, assignedTo, and deadline are required.'
+    });
+  }
+
+  // Verify assigned employee exists
+  const employee = db.getUserById(assignedTo);
+  if (!employee || employee.role !== 'employee') {
+    return res.status(400).json({ success: false, message: 'Invalid assigned employee.' });
+  }
+
+  const newTask = db.createTask({
+    title,
+    description,
+    type,
+    assignedTo,
+    deadline,
+    urgency: urgency || 'medium',
+    managerId: req.user.role === 'manager' ? req.user.id : (employee.managerId || req.user.id)
+  }, req.user);
+
+  return res.status(201).json({
+    success: true,
+    message: 'Task created successfully.',
+    task: newTask
+  });
+});
+
+// PATCH /api/tasks/:id (Edit metadata: Title, description, deadline, urgency, assignee)
+router.patch('/:id', requireRole(['owner', 'manager']), (req, res) => {
+  const task = db.getTaskById(req.params.id);
+  if (!task) {
+    return res.status(404).json({ success: false, message: 'Task not found.' });
+  }
+
+  // Prevent direct tampering of status via generic PATCH
+  const { status, activity, comments, attachments, ...allowedUpdates } = req.body;
+
+  const updatedTask = db.updateTask(req.params.id, allowedUpdates, req.user, {
+    action: 'TASK_UPDATED',
+    message: `${req.user.name} updated task specifications.`
+  });
+
+  return res.json({
+    success: true,
+    message: 'Task updated successfully.',
+    task: updatedTask
+  });
+});
+
+// DELETE /api/tasks/:id (Owner & creator manager only)
+router.delete('/:id', requireRole(['owner', 'manager']), (req, res) => {
+  const task = db.getTaskById(req.params.id);
+  if (!task) {
+    return res.status(404).json({ success: false, message: 'Task not found.' });
+  }
+
+  if (req.user.role === 'manager' && task.createdBy !== req.user.id && task.managerId !== req.user.id) {
+    return res.status(403).json({ success: false, message: 'You can only delete tasks created by you.' });
+  }
+
+  db.deleteTask(req.params.id);
+  return res.json({ success: true, message: 'Task removed successfully.' });
+});
+
+// -------------------------------------------------------------
+// STRICT TASK WORKFLOW LIFECYCLE ENDPOINTS
+// -------------------------------------------------------------
+
+// POST /api/tasks/:id/start (Employee starts work)
+router.post('/:id/start', (req, res) => {
+  const task = db.getTaskById(req.params.id);
+  if (!task) {
+    return res.status(404).json({ success: false, message: 'Task not found.' });
+  }
+
+  if (req.user.role === 'employee' && task.assignedTo !== req.user.id) {
+    return res.status(403).json({ success: false, message: 'You can only start tasks assigned to you.' });
+  }
+
+  if (task.status !== 'not_started' && task.status !== 'changes_requested') {
+    return res.status(400).json({
+      success: false,
+      message: `Cannot start task from current status '${task.status}'. Task must be 'not_started' or 'changes_requested'.`
+    });
+  }
+
+  const updatedTask = db.updateTask(task.id, {
+    status: 'in_progress',
+    startedAt: task.startedAt || new Date().toISOString()
+  }, req.user, {
+    action: 'TASK_STARTED',
+    message: `${req.user.name} started working on this task.`
+  });
+
+  return res.json({
+    success: true,
+    message: 'Task is now In Progress.',
+    task: updatedTask
+  });
+});
+
+// POST /api/tasks/:id/submit (Employee shares work for approval)
+router.post('/:id/submit', (req, res) => {
+  const task = db.getTaskById(req.params.id);
+  if (!task) {
+    return res.status(404).json({ success: false, message: 'Task not found.' });
+  }
+
+  if (req.user.role === 'employee' && task.assignedTo !== req.user.id) {
+    return res.status(403).json({ success: false, message: 'You can only submit tasks assigned to you.' });
+  }
+
+  if (task.status !== 'in_progress') {
+    return res.status(400).json({
+      success: false,
+      message: `Task must be 'in_progress' to submit for approval. Current status is '${task.status}'.`
+    });
+  }
+
+  const now = new Date().toISOString();
+  const submissionNote = req.body.note || 'Work completed and submitted for review.';
+
+  // Add optional comment if employee provided note
+  if (req.body.note) {
+    db.addComment(task.id, { content: req.body.note }, req.user);
+  }
+
+  const updatedTask = db.updateTask(task.id, {
+    status: 'shared_for_approval',
+    submittedAt: now
+  }, req.user, {
+    action: 'TASK_SUBMITTED',
+    message: `${req.user.name} shared task for approval. Note: "${submissionNote}"`
+  });
+
+  // Notify manager
+  if (task.managerId) {
+    db.createNotification({
+      recipientId: task.managerId,
+      type: 'TASK_SUBMITTED',
+      title: 'Task Submitted for Review',
+      message: `${req.user.name} submitted "${task.title}" for approval.`,
+      taskId: task.id
+    });
+  }
+
+  return res.json({
+    success: true,
+    message: 'Task submitted for approval.',
+    task: updatedTask
+  });
+});
+
+// POST /api/tasks/:id/request-changes (Manager / Owner requests changes)
+router.post('/:id/request-changes', requireRole(['owner', 'manager']), (req, res) => {
+  const task = db.getTaskById(req.params.id);
+  if (!task) {
+    return res.status(404).json({ success: false, message: 'Task not found.' });
+  }
+
+  if (task.status !== 'shared_for_approval') {
+    return res.status(400).json({
+      success: false,
+      message: `Changes can only be requested on tasks in 'shared_for_approval' status. Current is '${task.status}'.`
+    });
+  }
+
+  const { reason } = req.body;
+  if (!reason || !reason.trim()) {
+    return res.status(400).json({
+      success: false,
+      message: 'A clear reason/comment is strictly required when requesting changes.'
+    });
+  }
+
+  // Add change request comment
+  db.addComment(task.id, {
+    content: reason.trim(),
+    isChangeRequest: true
+  }, req.user);
+
+  const updatedTask = db.updateTask(task.id, {
+    status: 'changes_requested'
+  }, req.user, {
+    action: 'CHANGES_REQUESTED',
+    message: `${req.user.name} requested changes: "${reason.trim()}"`
+  });
+
+  // Notify employee
+  if (task.assignedTo) {
+    db.createNotification({
+      recipientId: task.assignedTo,
+      type: 'CHANGES_REQUESTED',
+      title: 'Changes Requested',
+      message: `${req.user.name} requested changes on "${task.title}": "${reason.trim()}"`,
+      taskId: task.id
+    });
+  }
+
+  return res.json({
+    success: true,
+    message: 'Changes requested successfully.',
+    task: updatedTask
+  });
+});
+
+// POST /api/tasks/:id/approve (Manager / Owner approves work -> marks FINISHED)
+router.post('/:id/approve', requireRole(['owner', 'manager']), (req, res) => {
+  const task = db.getTaskById(req.params.id);
+  if (!task) {
+    return res.status(404).json({ success: false, message: 'Task not found.' });
+  }
+
+  if (task.status !== 'shared_for_approval') {
+    return res.status(400).json({
+      success: false,
+      message: `Only tasks in 'shared_for_approval' can be approved. Current status is '${task.status}'.`
+    });
+  }
+
+  const now = new Date().toISOString();
+  const approvalComment = req.body.comment || 'Approved!';
+
+  db.addComment(task.id, {
+    content: `Approval Note: ${approvalComment}`,
+    isChangeRequest: false
+  }, req.user);
+
+  const updatedTask = db.updateTask(task.id, {
+    status: 'finished',
+    approvedAt: now,
+    finishedAt: now
+  }, req.user, {
+    action: 'TASK_APPROVED',
+    message: `${req.user.name} approved the submission. Task completed.`
+  });
+
+  // Notify assigned employee
+  if (task.assignedTo) {
+    db.createNotification({
+      recipientId: task.assignedTo,
+      type: 'TASK_APPROVED',
+      title: 'Task Approved 🎉',
+      message: `Your work on "${task.title}" was approved by ${req.user.name}!`,
+      taskId: task.id
+    });
+  }
+
+  return res.json({
+    success: true,
+    message: 'Task approved and marked finished.',
+    task: updatedTask
+  });
+});
+
+// POST /api/tasks/:id/comments
+router.post('/:id/comments', (req, res) => {
+  const { content } = req.body;
+  if (!content || !content.trim()) {
+    return res.status(400).json({ success: false, message: 'Comment content cannot be empty.' });
+  }
+
+  const comment = db.addComment(req.params.id, { content: content.trim() }, req.user);
+  if (!comment) {
+    return res.status(404).json({ success: false, message: 'Task not found.' });
+  }
+
+  return res.status(201).json({ success: true, comment });
+});
+
+// POST /api/tasks/:id/attachments
+router.post('/:id/attachments', (req, res) => {
+  const { name, size, type, url } = req.body;
+  if (!name) {
+    return res.status(400).json({ success: false, message: 'File name is required.' });
+  }
+
+  const attachment = db.addAttachment(req.params.id, { name, size, type, url }, req.user);
+  if (!attachment) {
+    return res.status(404).json({ success: false, message: 'Task not found.' });
+  }
+
+  return res.status(201).json({ success: true, attachment });
+});
+
+module.exports = router;

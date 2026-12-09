@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data (regenerated from seed data on server start)
+backend/data.json
+
+# Vite temp files
+*.timestamp-*.mjs
+
+# Personal documents (not part of the app)
+Presentation-stuff/
+report-assets/
+
+# Editor / OS
+.vscode/
+.idea/
+.claude/
+*.log
+.DS_Store
+Thumbs.db

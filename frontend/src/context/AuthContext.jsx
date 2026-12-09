@@ -1,0 +1,182 @@
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import api, { getStoredToken, setStoredToken } from '../services/api';
+
+const AuthContext = createContext(null);
+
+export const DEMO_ACCOUNTS = [
+  {
+    id: 'emp123',
+    role: 'employee',
+    name: 'Rahul Patel',
+    email: 'emp123@obsidianmedia.test',
+    title: 'Senior Video Editor',
+    department: 'Video Editing',
+    avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&auto=format&fit=crop&q=80',
+    badge: 'Employee Demo',
+    defaultPass: '123'
+  },
+  {
+    id: 'mgr123',
+    role: 'manager',
+    name: 'Amit Verma',
+    email: 'mgr123@obsidianmedia.test',
+    title: 'Lead Post-Production Manager',
+    department: 'Video Production',
+    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
+    badge: 'Manager Demo',
+    defaultPass: '123'
+  },
+  {
+    id: 'owner123',
+    role: 'owner',
+    name: 'Aryan Sharma',
+    email: 'owner123@obsidianmedia.test',
+    title: 'Founder & Creative Director',
+    department: 'Management',
+    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+    badge: 'Owner Demo',
+    defaultPass: '123'
+  },
+  {
+    id: 'user_emp_03',
+    role: 'employee',
+    name: 'Priya Shah',
+    email: 'priya.designer@obsidianmedia.test',
+    title: 'Brand Identity Designer',
+    department: 'Graphic Design',
+    avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150&auto=format&fit=crop&q=80',
+    badge: 'Design Lead',
+    defaultPass: '123'
+  },
+  {
+    id: 'user_mgr_02',
+    role: 'manager',
+    name: 'Neha Kapoor',
+    email: 'neha.manager@obsidianmedia.test',
+    title: 'Design & Visual Strategy Lead',
+    department: 'Graphic & Motion',
+    avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80',
+    badge: 'Design Lead',
+    defaultPass: '123'
+  },
+  {
+    id: 'user_emp_05',
+    role: 'employee',
+    name: 'Jay Mehta',
+    email: 'jay.motion@obsidianmedia.test',
+    title: '2D/3D Motion Designer',
+    department: 'Motion Graphics',
+    avatar: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=150&auto=format&fit=crop&q=80',
+    badge: 'Motion Designer',
+    defaultPass: '123'
+  }
+];
+
+export const AuthProvider = ({ children }) => {
+  const [user, setUser] = useState(null);
+  const [token, setToken] = useState(getStoredToken());
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Check token on mount
+  useEffect(() => {
+    let isMounted = true;
+    const initAuth = async () => {
+      const storedToken = getStoredToken();
+      if (storedToken) {
+        try {
+          const res = await api.get('/auth/me', {}, { timeout: 3500 });
+          if (isMounted) {
+            if (res && res.success && res.user) {
+              setUser(res.user);
+            } else {
+              setStoredToken(null);
+              setToken(null);
+              setUser(null);
+            }
+          }
+        } catch (err) {
+          console.warn('Session check failed or timed out:', err.message);
+          if (isMounted) {
+            setStoredToken(null);
+            setToken(null);
+            setUser(null);
+          }
+        }
+      }
+      if (isMounted) {
+        setIsLoading(false);
+      }
+    };
+
+    initAuth();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const login = async (identifier, password = '123', role = '') => {
+    try {
+      const res = await api.post('/auth/login', { 
+        id: identifier, 
+        email: identifier, 
+        password, 
+        role 
+      });
+      if (res.success && res.token) {
+        setStoredToken(res.token);
+        setToken(res.token);
+        setUser(res.user);
+        return { success: true, user: res.user };
+      }
+      throw new Error(res.message || 'Login failed');
+    } catch (err) {
+      return { success: false, message: err.message || 'Login failed' };
+    }
+  };
+
+  const switchDemoUser = async (identifier, defaultPass = '123', role = '') => {
+    setIsLoading(true);
+    const result = await login(identifier, defaultPass, role);
+    setIsLoading(false);
+    return result;
+  };
+
+  const logout = () => {
+    setStoredToken(null);
+    setToken(null);
+    setUser(null);
+  };
+
+  const resetDemoData = async () => {
+    try {
+      await api.post('/auth/reset-demo-data', {});
+      window.location.reload();
+    } catch (err) {
+      console.error('Reset failed:', err);
+    }
+  };
+
+  const value = {
+    user,
+    token,
+    isAuthenticated: !!user,
+    isLoading,
+    login,
+    logout,
+    switchDemoUser,
+    resetDemoData,
+    isOwner: user?.role === 'owner',
+    isManager: user?.role === 'manager',
+    isEmployee: user?.role === 'employee'
+  };
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+};
+
+export const useAuth = () => {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error('useAuth must be used within an AuthProvider');
+  }
+  return context;
+};
