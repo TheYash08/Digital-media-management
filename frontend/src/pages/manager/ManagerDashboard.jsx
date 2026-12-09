@@ -235,10 +235,10 @@ export const ManagerDashboard = ({ onOpenCreateTask }) => {
                       <div className="text-[10px] text-[#6B7280] capitalize">{emp.department?.replace('_', ' ')}</div>
                     </td>
                     <td className="py-2.5 px-3 text-center font-bold text-[#111111]">
-                      {emp.activeTasksCount || 0}
+                      {emp.taskStats?.active || 0}
                     </td>
                     <td className="py-2.5 px-3 text-center text-[#D97706] font-semibold">
-                      {emp.approvalTasksCount || 0}
+                      {emp.taskStats?.review || 0}
                     </td>
                     <td className="py-2.5 px-3 text-center text-[#DC2626] font-semibold">
                       0

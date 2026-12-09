@@ -331,6 +331,19 @@ router.post('/:id/attachments', (req, res) => {
     return res.status(400).json({ success: false, message: 'File name is required.' });
   }
 
+  // Only allow safe link targets: '#', site-relative paths, or http(s) URLs.
+  // Blocks javascript:, data: and similar schemes that would run in the viewer's browser.
+  if (url !== undefined && url !== null && url !== '') {
+    const isSafeUrl = typeof url === 'string' && (
+      url === '#' ||
+      (url.startsWith('/') && !url.startsWith('//')) ||
+      /^https?:\/\//i.test(url.trim())
+    );
+    if (!isSafeUrl) {
+      return res.status(400).json({ success: false, message: 'Attachment URL must be an http(s) link or a relative path.' });
+    }
+  }
+
   const attachment = db.addAttachment(req.params.id, { name, size, type, url }, req.user);
   if (!attachment) {
     return res.status(404).json({ success: false, message: 'Task not found.' });

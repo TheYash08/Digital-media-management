@@ -104,13 +104,15 @@ export const ProfilePage = () => {
           </button>
 
           <div className="flex items-center gap-2">
-            <button
-              onClick={handleResetData}
-              className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-[#E5E7EB] hover:bg-gray-50 text-[#6B7280] hover:text-[#111111] text-xs font-medium rounded transition"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Reset Data</span>
-            </button>
+            {user?.role === 'owner' && (
+              <button
+                onClick={handleResetData}
+                className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-[#E5E7EB] hover:bg-gray-50 text-[#6B7280] hover:text-[#111111] text-xs font-medium rounded transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Reset Data</span>
+              </button>
+            )}
 
             <button
               onClick={logout}

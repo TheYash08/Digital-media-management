@@ -40,6 +40,7 @@ router.get('/team', (req, res) => {
       taskStats: {
         total: userTasks.length,
         active: activeTasks.length,
+        review: userTasks.filter(t => t.status === 'shared_for_approval').length,
         completed: completedTasks.length,
         overdue: overdueTasks.length
       }

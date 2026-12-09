@@ -82,13 +82,15 @@ export const DemoSwitcherModal = ({ isOpen, onClose }) => {
         </div>
 
         <div className="flex items-center justify-between pt-4 border-t border-[#E5E7EB] text-xs">
-          <button
-            onClick={handleReset}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[#6B7280] hover:text-[#111111] hover:bg-[#F3F4F6] font-medium transition"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Reset Demo Seed</span>
-          </button>
+          {user?.role === 'owner' ? (
+            <button
+              onClick={handleReset}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[#6B7280] hover:text-[#111111] hover:bg-[#F3F4F6] font-medium transition"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Reset Demo Seed</span>
+            </button>
+          ) : <span />}
           <button
             onClick={onClose}
             className="px-4 py-2 bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111111] text-xs font-semibold rounded-lg transition"

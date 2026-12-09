@@ -316,7 +316,7 @@ export const TaskDetailModal = ({
                               </div>
                             </div>
                             <a
-                              href={file.url}
+                              href={/^(https?:\/\/|\/(?!\/)|#)/i.test(file.url || '') ? file.url : '#'}
                               target="_blank"
                               rel="noreferrer"
                               className="p-1 text-[#6B7280] hover:text-brand-dark rounded transition"

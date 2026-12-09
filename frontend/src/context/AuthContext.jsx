@@ -13,7 +13,7 @@ export const DEMO_ACCOUNTS = [
     department: 'Video Editing',
     avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&auto=format&fit=crop&q=80',
     badge: 'Employee Demo',
-    defaultPass: '123'
+    defaultPass: 'password123'
   },
   {
     id: 'mgr123',
@@ -24,7 +24,7 @@ export const DEMO_ACCOUNTS = [
     department: 'Video Production',
     avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
     badge: 'Manager Demo',
-    defaultPass: '123'
+    defaultPass: 'password123'
   },
   {
     id: 'owner123',
@@ -35,7 +35,7 @@ export const DEMO_ACCOUNTS = [
     department: 'Management',
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
     badge: 'Owner Demo',
-    defaultPass: '123'
+    defaultPass: 'password123'
   },
   {
     id: 'user_emp_03',
@@ -46,7 +46,7 @@ export const DEMO_ACCOUNTS = [
     department: 'Graphic Design',
     avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150&auto=format&fit=crop&q=80',
     badge: 'Design Lead',
-    defaultPass: '123'
+    defaultPass: 'password123'
   },
   {
     id: 'user_mgr_02',
@@ -57,7 +57,7 @@ export const DEMO_ACCOUNTS = [
     department: 'Graphic & Motion',
     avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80',
     badge: 'Design Lead',
-    defaultPass: '123'
+    defaultPass: 'password123'
   },
   {
     id: 'user_emp_05',
@@ -68,7 +68,7 @@ export const DEMO_ACCOUNTS = [
     department: 'Motion Graphics',
     avatar: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=150&auto=format&fit=crop&q=80',
     badge: 'Motion Designer',
-    defaultPass: '123'
+    defaultPass: 'password123'
   }
 ];
 
@@ -114,7 +114,7 @@ export const AuthProvider = ({ children }) => {
     };
   }, []);
 
-  const login = async (identifier, password = '123', role = '') => {
+  const login = async (identifier, password = 'password123', role = '') => {
     try {
       const res = await api.post('/auth/login', { 
         id: identifier, 
@@ -134,7 +134,7 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const switchDemoUser = async (identifier, defaultPass = '123', role = '') => {
+  const switchDemoUser = async (identifier, defaultPass = 'password123', role = '') => {
     setIsLoading(true);
     const result = await login(identifier, defaultPass, role);
     setIsLoading(false);

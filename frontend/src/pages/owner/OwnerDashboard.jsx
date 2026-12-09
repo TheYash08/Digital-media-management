@@ -218,10 +218,10 @@ export const OwnerDashboard = ({ onOpenCreateTask }) => {
                       {emp.department?.replace('_', ' ') || 'Production'}
                     </td>
                     <td className="py-2.5 px-3 text-center font-bold text-[#111111]">
-                      {emp.activeTasksCount || 0}
+                      {emp.taskStats?.active || 0}
                     </td>
                     <td className="py-2.5 px-3 text-center text-amber-700 font-semibold">
-                      {emp.approvalTasksCount || 0}
+                      {emp.taskStats?.review || 0}
                     </td>
                     <td className="py-2.5 px-3">
                       <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-medium">

@@ -17,7 +17,7 @@ export const LoginPage = () => {
 
   // 3 Credentials: ID, Password, Login As [Owner, Manager, Employee]
   const [identifier, setIdentifier] = useState('emp123');
-  const [password, setPassword] = useState('123');
+  const [password, setPassword] = useState('password123');
   const [role, setRole] = useState('employee'); // 'owner' | 'manager' | 'employee'
 
   const [error, setError] = useState('');
@@ -40,7 +40,7 @@ export const LoginPage = () => {
 
   const handleQuickDemoSelect = async (demoAcc) => {
     const demoId = demoAcc.id || demoAcc.email;
-    const demoPass = demoAcc.defaultPass || '123';
+    const demoPass = demoAcc.defaultPass || 'password123';
     const demoRole = demoAcc.role;
 
     setIdentifier(demoId);

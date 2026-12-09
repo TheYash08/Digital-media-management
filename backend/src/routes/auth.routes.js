@@ -3,7 +3,7 @@ const router = express.Router();
 const bcrypt = require('bcryptjs');
 const db = require('../services/db');
 const { generateToken } = require('../config/jwt');
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, requireRole } = require('../middleware/auth');
 
 // POST /api/auth/login
 router.post('/login', (req, res) => {
@@ -35,11 +35,9 @@ router.post('/login', (req, res) => {
       });
     }
 
-    // Password check: supports '123', 'password123', or bcrypt hash
+    // Password check: always against the stored bcrypt hash
     let isPasswordValid = false;
-    if (password === '123' || password === 'password123') {
-      isPasswordValid = true;
-    } else if (user.passwordHash) {
+    if (user.passwordHash) {
       try {
         isPasswordValid = bcrypt.compareSync(password, user.passwordHash);
       } catch (err) {
@@ -50,7 +48,7 @@ router.post('/login', (req, res) => {
     if (!isPasswordValid) {
       return res.status(401).json({ 
         success: false, 
-        message: 'Incorrect password. (Try "123" or "password123")' 
+        message: 'Incorrect password.'
       });
     }
 
@@ -90,8 +88,8 @@ router.get('/me', authenticateToken, (req, res) => {
   });
 });
 
-// POST /api/auth/reset-demo-data
-router.post('/reset-demo-data', (req, res) => {
+// POST /api/auth/reset-demo-data (owners only; wipes all data back to the seed)
+router.post('/reset-demo-data', authenticateToken, requireRole(['owner']), (req, res) => {
   db.seed();
   return res.json({
     success: true,
