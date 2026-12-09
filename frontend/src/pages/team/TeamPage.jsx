@@ -155,7 +155,7 @@ export const TeamPage = () => {
                         )}
                         <div>
                           <div className="font-semibold text-xs text-[#111111]">{member.name}</div>
-                          <div className="text-[11px] text-[#6B7280]">{member.email || `${member.username}@obsidian.media`}</div>
+                          {member.email && <div className="text-[11px] text-[#6B7280]">{member.email}</div>}
                         </div>
                       </div>
                     </td>

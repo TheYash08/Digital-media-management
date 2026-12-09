@@ -6,6 +6,23 @@ const { authenticateToken, requireRole } = require('../middleware/auth');
 // All task routes require authentication
 router.use(authenticateToken);
 
+// Whether a user may act on a task. Mirrors the scoping used for task lists:
+// owners see everything, employees only their own tasks, and managers tasks
+// they manage, created, or that are assigned to someone they manage.
+const canAccessTask = (user, task) => {
+  if (user.role === 'owner') return true;
+  if (user.role === 'employee') return task.assignedTo === user.id;
+  if (user.role === 'manager') {
+    if (task.managerId === user.id || task.createdBy === user.id) return true;
+    const assignee = task.assignedTo ? db.getUserById(task.assignedTo) : null;
+    return !!assignee && assignee.managerId === user.id;
+  }
+  return false;
+};
+
+const denyTaskAccess = (res) =>
+  res.status(403).json({ success: false, message: 'You do not have access to this task.' });
+
 // GET /api/tasks (Filtered by role and query params)
 router.get('/', (req, res) => {
   const { status, urgency, type, assignedTo, managerId, search } = req.query;
@@ -87,6 +104,7 @@ router.patch('/:id', requireRole(['owner', 'manager']), (req, res) => {
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
+  if (!canAccessTask(req.user, task)) return denyTaskAccess(res);
 
   // Prevent direct tampering of status via generic PATCH
   const { status, activity, comments, attachments, ...allowedUpdates } = req.body;
@@ -213,6 +231,7 @@ router.post('/:id/request-changes', requireRole(['owner', 'manager']), (req, res
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
+  if (!canAccessTask(req.user, task)) return denyTaskAccess(res);
 
   if (task.status !== 'shared_for_approval') {
     return res.status(400).json({
@@ -266,6 +285,7 @@ router.post('/:id/approve', requireRole(['owner', 'manager']), (req, res) => {
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
+  if (!canAccessTask(req.user, task)) return denyTaskAccess(res);
 
   if (task.status !== 'shared_for_approval') {
     return res.status(400).json({
@@ -316,6 +336,12 @@ router.post('/:id/comments', (req, res) => {
     return res.status(400).json({ success: false, message: 'Comment content cannot be empty.' });
   }
 
+  const task = db.getTaskById(req.params.id);
+  if (!task) {
+    return res.status(404).json({ success: false, message: 'Task not found.' });
+  }
+  if (!canAccessTask(req.user, task)) return denyTaskAccess(res);
+
   const comment = db.addComment(req.params.id, { content: content.trim() }, req.user);
   if (!comment) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
@@ -330,6 +356,12 @@ router.post('/:id/attachments', (req, res) => {
   if (!name) {
     return res.status(400).json({ success: false, message: 'File name is required.' });
   }
+
+  const task = db.getTaskById(req.params.id);
+  if (!task) {
+    return res.status(404).json({ success: false, message: 'Task not found.' });
+  }
+  if (!canAccessTask(req.user, task)) return denyTaskAccess(res);
 
   // Only allow safe link targets: '#', site-relative paths, or http(s) URLs.
   // Blocks javascript:, data: and similar schemes that would run in the viewer's browser.

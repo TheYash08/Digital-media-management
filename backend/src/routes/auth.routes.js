@@ -4,9 +4,10 @@ const bcrypt = require('bcryptjs');
 const db = require('../services/db');
 const { generateToken } = require('../config/jwt');
 const { authenticateToken, requireRole } = require('../middleware/auth');
+const { loginRateLimit } = require('../middleware/loginRateLimit');
 
 // POST /api/auth/login
-router.post('/login', (req, res) => {
+router.post('/login', loginRateLimit, (req, res) => {
   try {
     const identifier = (req.body.id || req.body.username || req.body.email || '').toString().trim();
     const password = (req.body.password || '').toString().trim();

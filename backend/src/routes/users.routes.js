@@ -5,16 +5,21 @@ const { authenticateToken, requireRole } = require('../middleware/auth');
 
 router.use(authenticateToken);
 
+// Strip secrets, and hide other people's email addresses from employees.
+const sanitizeUser = (user, viewer) => {
+  const { passwordHash, ...safe } = user;
+  if (viewer.role === 'employee' && user.id !== viewer.id) {
+    delete safe.email;
+  }
+  return safe;
+};
+
 // GET /api/users (List all users or filtered by role/department)
 router.get('/', (req, res) => {
   const { role, department, managerId } = req.query;
   const users = db.getUsers({ role, department, managerId });
 
-  // Sanitize passwordHash
-  const safeUsers = users.map(u => {
-    const { passwordHash, ...safe } = u;
-    return safe;
-  });
+  const safeUsers = users.map(u => sanitizeUser(u, req.user));
 
   return res.json({
     success: true,
@@ -29,7 +34,7 @@ router.get('/team', (req, res) => {
   const allTasks = db.data.tasks;
 
   const userWithWorkload = allUsers.map(u => {
-    const { passwordHash, ...safe } = u;
+    const safe = sanitizeUser(u, req.user);
     const userTasks = allTasks.filter(t => t.assignedTo === u.id);
     const activeTasks = userTasks.filter(t => t.status !== 'finished');
     const completedTasks = userTasks.filter(t => t.status === 'finished');
@@ -67,8 +72,7 @@ router.get('/:id', (req, res) => {
     return res.status(404).json({ success: false, message: 'User not found.' });
   }
 
-  const { passwordHash, ...safe } = user;
-  return res.json({ success: true, user: safe });
+  return res.json({ success: true, user: sanitizeUser(user, req.user) });
 });
 
 module.exports = router;
