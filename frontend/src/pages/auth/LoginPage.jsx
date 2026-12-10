@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 
 export const LoginPage = () => {
-  const { login } = useAuth();
+  const { login, sessionError } = useAuth();
   const navigate = useNavigate();
 
   // 3 Credentials: ID, Password, Login As [Owner, Manager, Employee]
@@ -82,6 +82,15 @@ export const LoginPage = () => {
             <h2 className="text-[14px] font-semibold text-[#111111]">Sign In</h2>
             <p className="text-[12px] text-[#6B7280]">Enter credentials to access your workspace portal</p>
           </div>
+
+          {sessionError && !error && (
+            <div className="p-2.5 bg-amber-50 border border-amber-200 text-amber-800 text-[12px] rounded flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <span className="leading-tight">
+                The server is waking up and didn't answer in time. Reload the page in a few seconds, or sign in again.
+              </span>
+            </div>
+          )}
 
           {error && (
             <div className="p-2.5 bg-[#FEE2E2] border border-[#FECACA] text-[#991B1B] text-[12px] rounded flex items-start gap-2">

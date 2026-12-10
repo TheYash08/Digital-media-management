@@ -43,7 +43,15 @@ app.use('/api/notifications', notificationsRoutes);
 app.use('/api/analytics', analyticsRoutes);
 
 // Health Check
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
+  // ?db=1 also runs a trivial query, which wakes a paused Neon database.
+  if (req.query.db) {
+    try {
+      await require('./src/db/pool').query('SELECT 1');
+    } catch (err) {
+      return res.status(503).json({ status: 'database-unavailable' });
+    }
+  }
   res.json({
     status: 'online',
     appName: 'Obsidian Media API',

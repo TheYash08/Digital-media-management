@@ -1,4 +1,4 @@
-const CACHE_NAME = 'obsidian-media-cache-v1';
+const CACHE_NAME = 'obsidian-media-cache-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -30,35 +30,46 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Pass API calls directly through network, fallback gracefully
-  if (event.request.url.includes('/api/')) {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+
+  // API calls always go to the network. If it can't be reached, answer with a
+  // real error status so the app can retry instead of treating it as success.
+  if (url.pathname.startsWith('/api/')) {
     event.respondWith(
-      fetch(event.request).catch(() => {
-        return new Response(
-          JSON.stringify({ success: false, message: 'Offline mode: network unavailable' }),
-          { headers: { 'Content-Type': 'application/json' } }
-        );
-      })
+      fetch(request).catch(() => new Response(
+        JSON.stringify({ success: false, message: 'Network unavailable. Check your connection.' }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } }
+      ))
     );
     return;
   }
 
-  // Stale-while-revalidate for static assets
-  event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      const fetchPromise = fetch(event.request)
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
-            const responseToCache = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseToCache);
-            });
-          }
-          return networkResponse;
+  // Pages: network first, so a new deployment is picked up right away;
+  // fall back to the cached shell when offline.
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+          return response;
         })
-        .catch(() => cachedResponse);
+        .catch(() => caches.match('/index.html'))
+    );
+    return;
+  }
 
-      return cachedResponse || fetchPromise;
-    })
+  // Built assets have content hashes in their names, so a cached copy is always correct.
+  event.respondWith(
+    caches.match(request).then((cached) => cached || fetch(request).then((response) => {
+      if (response.ok && url.pathname.startsWith('/assets/')) {
+        const copy = response.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+      }
+      return response;
+    }))
   );
 });

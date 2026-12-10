@@ -24,15 +24,33 @@ const normalizeConnectionString = (raw) => {
 const pool = new Pool({
   connectionString: normalizeConnectionString(process.env.DATABASE_URL),
   max: Number(process.env.PG_POOL_MAX || 5),
-  idleTimeoutMillis: 10000,
-  connectionTimeoutMillis: 15000
+  // Keep connections across requests on a warm instance; reconnecting to Neon
+  // costs a TLS handshake each time.
+  idleTimeoutMillis: 60000,
+  connectionTimeoutMillis: 15000,
+  keepAlive: true
 });
 
 pool.on('error', (err) => {
   console.error('Postgres pool error:', err.message);
 });
 
-const query = (text, params) => pool.query(text, params);
+// Network-level failures (DNS hiccup, dropped or stale connection, database
+// waking up) are worth one retry; SQL errors are not.
+const TRANSIENT_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', '57P01', '57P03']);
+const isTransient = (err) =>
+  TRANSIENT_CODES.has(err.code) || /Connection terminated|timeout exceeded when trying to connect/i.test(err.message);
+
+const query = async (text, params) => {
+  try {
+    return await pool.query(text, params);
+  } catch (err) {
+    if (!isTransient(err)) throw err;
+    console.warn('Retrying query after transient database error:', err.code || err.message);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return pool.query(text, params);
+  }
+};
 
 // Runs fn(client) inside BEGIN/COMMIT; rolls back if fn throws.
 const withTransaction = async (fn) => {

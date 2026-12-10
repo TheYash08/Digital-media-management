@@ -76,6 +76,13 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(getStoredToken());
   const [isLoading, setIsLoading] = useState(true);
+  const [sessionError, setSessionError] = useState(false);
+
+  // Wake the database as soon as the app opens, so it is ready by the time the
+  // user signs in or the dashboard asks for data.
+  useEffect(() => {
+    fetch('/api/health?db=1').catch(() => {});
+  }, []);
 
   // Check token on mount
   useEffect(() => {
@@ -84,7 +91,7 @@ export const AuthProvider = ({ children }) => {
       const storedToken = getStoredToken();
       if (storedToken) {
         try {
-          const res = await api.get('/auth/me', {}, { timeout: 3500 });
+          const res = await api.get('/auth/me');
           if (isMounted) {
             if (res && res.success && res.user) {
               setUser(res.user);
@@ -95,11 +102,15 @@ export const AuthProvider = ({ children }) => {
             }
           }
         } catch (err) {
-          console.warn('Session check failed or timed out:', err.message);
-          if (isMounted) {
+          console.warn('Session check failed:', err.message);
+          // Only an explicit rejection (expired, invalid or removed account) ends the
+          // session; a slow or unreachable server must not log the user out.
+          if (isMounted && (err.status === 401 || err.status === 403)) {
             setStoredToken(null);
             setToken(null);
             setUser(null);
+          } else if (isMounted) {
+            setSessionError(true);
           }
         }
       }
@@ -176,6 +187,7 @@ export const AuthProvider = ({ children }) => {
     token,
     isAuthenticated: !!user,
     isLoading,
+    sessionError,
     login,
     signup,
     logout,
