@@ -1,339 +1,427 @@
-const fs = require('fs');
-const path = require('path');
+const crypto = require('crypto');
+const { pool, query, withTransaction } = require('../db/pool');
 const { seedUsers, seedTasks, seedNotifications } = require('../models/seedData');
 
-const DB_FILE = path.join(__dirname, '../../data.json');
+// Data access layer backed by PostgreSQL (Neon).
+// Every method is async and returns plain objects in the same camelCase shape the
+// API has always returned, so routes and the frontend don't need to know about SQL.
 
-class DatabaseService {
-  constructor() {
-    this.data = {
-      users: [],
-      tasks: [],
-      notifications: []
-    };
-    this.init();
-  }
+const newId = (prefix) => `${prefix}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
 
-  init() {
-    try {
-      if (fs.existsSync(DB_FILE)) {
-        const fileContent = fs.readFileSync(DB_FILE, 'utf-8');
-        this.data = JSON.parse(fileContent);
-        // If empty, re-seed
-        if (!this.data.users || this.data.users.length === 0) {
-          this.seed();
-        }
-      } else {
-        this.seed();
-      }
-    } catch (error) {
-      console.warn('Could not read DB file, resetting to initial seed data:', error.message);
-      this.seed();
-    }
-  }
+// ---------- Row mappers ----------
 
-  seed() {
-    this.data = {
-      users: JSON.parse(JSON.stringify(seedUsers)),
-      tasks: JSON.parse(JSON.stringify(seedTasks)),
-      notifications: JSON.parse(JSON.stringify(seedNotifications))
-    };
-    this.save();
-    console.log('Database initialized with Obsidian Media seed data.');
-  }
+const toUser = (r) => r && ({
+  id: r.id,
+  name: r.name,
+  email: r.email,
+  passwordHash: r.password_hash,
+  role: r.role,
+  department: r.department,
+  managerId: r.manager_id,
+  avatarUrl: r.avatar_url,
+  title: r.title,
+  isActive: r.is_active,
+  createdAt: r.created_at
+});
 
-  save() {
-    try {
-      fs.writeFileSync(DB_FILE, JSON.stringify(this.data, null, 2), 'utf-8');
-    } catch (error) {
-      console.error('Failed to persist DB to file:', error);
-    }
-  }
+const toTask = (r) => r && ({
+  id: r.id,
+  title: r.title,
+  description: r.description,
+  type: r.type,
+  createdBy: r.created_by,
+  managerId: r.manager_id,
+  assignedTo: r.assigned_to,
+  status: r.status,
+  urgency: r.urgency,
+  deadline: r.deadline,
+  createdAt: r.created_at,
+  startedAt: r.started_at,
+  submittedAt: r.submitted_at,
+  approvedAt: r.approved_at,
+  finishedAt: r.finished_at,
+  ...(r.comments !== undefined && {
+    attachments: r.attachments || [],
+    comments: r.comments || [],
+    activity: r.activity || []
+  })
+});
 
+const toComment = (r) => ({
+  id: r.id,
+  userId: r.user_id,
+  userName: r.user_name,
+  userRole: r.user_role,
+  content: r.content,
+  isChangeRequest: r.is_change_request,
+  createdAt: r.created_at
+});
+
+const toAttachment = (r) => ({
+  id: r.id,
+  name: r.name,
+  size: r.size,
+  type: r.type,
+  url: r.url,
+  uploadedBy: r.uploaded_by,
+  uploadedAt: r.uploaded_at
+});
+
+const toNotification = (r) => ({
+  id: r.id,
+  recipientId: r.recipient_id,
+  type: r.type,
+  title: r.title,
+  message: r.message,
+  taskId: r.task_id,
+  read: r.read,
+  createdAt: r.created_at
+});
+
+// Task with its comments, attachments and activity nested as JSON arrays.
+const TASK_WITH_DETAILS = `
+  SELECT t.*,
+    COALESCE((SELECT json_agg(json_build_object(
+        'id', c.id, 'userId', c.user_id, 'userName', c.user_name, 'userRole', c.user_role,
+        'content', c.content, 'isChangeRequest', c.is_change_request, 'createdAt', c.created_at
+      ) ORDER BY c.created_at, c.id) FROM task_comments c WHERE c.task_id = t.id), '[]'::json) AS comments,
+    COALESCE((SELECT json_agg(json_build_object(
+        'id', a.id, 'name', a.name, 'size', a.size, 'type', a.type, 'url', a.url,
+        'uploadedBy', a.uploaded_by, 'uploadedAt', a.uploaded_at
+      ) ORDER BY a.uploaded_at, a.id) FROM task_attachments a WHERE a.task_id = t.id), '[]'::json) AS attachments,
+    COALESCE((SELECT json_agg(json_build_object(
+        'id', act.id, 'userId', act.user_id, 'userName', act.user_name, 'action', act.action,
+        'message', act.message, 'timestamp', act.occurred_at
+      ) ORDER BY act.occurred_at, act.id) FROM task_activity act WHERE act.task_id = t.id), '[]'::json) AS activity
+  FROM tasks t`;
+
+// Columns a caller may change through updateTask (camelCase -> column).
+const TASK_UPDATABLE = {
+  title: 'title',
+  description: 'description',
+  type: 'type',
+  assignedTo: 'assigned_to',
+  managerId: 'manager_id',
+  status: 'status',
+  urgency: 'urgency',
+  deadline: 'deadline',
+  startedAt: 'started_at',
+  submittedAt: 'submitted_at',
+  approvedAt: 'approved_at',
+  finishedAt: 'finished_at'
+};
+
+// ---------- Internal helpers that take a client (or the pool) ----------
+
+const insertActivity = (q, taskId, user, action, message) =>
+  q.query(
+    `INSERT INTO task_activity (id, task_id, user_id, user_name, action, message)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [newId('act'), taskId, user ? user.id : 'system', user ? user.name : 'System', action, message]
+  );
+
+const insertNotification = async (q, data) => {
+  const { rows } = await q.query(
+    `INSERT INTO notifications (id, recipient_id, type, title, message, task_id)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [newId('notif'), data.recipientId, data.type || 'TASK_UPDATE', data.title, data.message, data.taskId || null]
+  );
+  return toNotification(rows[0]);
+};
+
+const fetchTask = async (q, id) => {
+  const { rows } = await q.query(`${TASK_WITH_DETAILS} WHERE t.id = $1`, [id]);
+  return toTask(rows[0]) || null;
+};
+
+// ---------- Public API ----------
+
+const db = {
   // Users
-  getUsers(filter = {}) {
-    return this.data.users.filter(u => {
-      if (filter.role && u.role !== filter.role) return false;
-      if (filter.managerId && u.managerId !== filter.managerId) return false;
-      if (filter.department && u.department !== filter.department) return false;
-      if (filter.isActive !== undefined && u.isActive !== filter.isActive) return false;
-      return true;
-    });
-  }
+  async getUsers(filter = {}) {
+    const where = [];
+    const params = [];
+    const add = (sql, value) => { params.push(value); where.push(sql.replace('?', `$${params.length}`)); };
+    if (filter.role) add('role = ?', filter.role);
+    if (filter.managerId) add('manager_id = ?', filter.managerId);
+    if (filter.department) add('department = ?', filter.department);
+    if (filter.isActive !== undefined) add('is_active = ?', filter.isActive);
 
-  getUserById(id) {
-    return this.data.users.find(u => u.id === id) || null;
-  }
+    const { rows } = await query(
+      `SELECT * FROM users ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+       ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'manager' THEN 1 ELSE 2 END, name, id`,
+      params
+    );
+    return rows.map(toUser);
+  },
 
-  getUserByEmail(email) {
-    if (!email) return null;
-    return this.data.users.find(u => u.email.toLowerCase() === email.toLowerCase()) || null;
-  }
+  async getUserById(id) {
+    if (!id) return null;
+    const { rows } = await query('SELECT * FROM users WHERE id = $1', [id]);
+    return toUser(rows[0]) || null;
+  },
 
-  getUserByIdOrEmail(identifier) {
+  async getUserByIdOrEmail(identifier) {
     if (!identifier) return null;
     const clean = identifier.trim().toLowerCase();
-    return this.data.users.find(u => 
-      (u.id && u.id.toLowerCase() === clean) || 
-      (u.email && u.email.toLowerCase() === clean) ||
-      (u.username && u.username.toLowerCase() === clean) ||
-      (clean === 'emp123' && (u.id === 'emp123' || u.id === 'user_emp_01' || u.role === 'employee')) ||
-      (clean === 'mgr123' && (u.id === 'mgr123' || u.id === 'user_mgr_01' || u.role === 'manager')) ||
-      (clean === 'owner123' && (u.id === 'owner123' || u.id === 'user_owner_01' || u.role === 'owner'))
-    ) || null;
-  }
+    const { rows } = await query(
+      'SELECT * FROM users WHERE LOWER(id) = $1 OR LOWER(email) = $1 LIMIT 1',
+      [clean]
+    );
+    return toUser(rows[0]) || null;
+  },
 
-  createUser(userData) {
-    const newUser = {
-      id: `user_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-      createdAt: new Date().toISOString(),
-      isActive: true,
-      ...userData
-    };
-    this.data.users.push(newUser);
-    this.save();
-    return newUser;
-  }
-
-  // Tasks
-  getTasks(filter = {}) {
-    let results = [...this.data.tasks];
+  // Tasks. Pass { details: false } to skip comments/attachments/activity.
+  async getTasks(filter = {}, { details = true } = {}) {
+    const where = [];
+    const params = [];
+    const p = (value) => { params.push(value); return `$${params.length}`; };
 
     if (filter.role === 'employee' && filter.userId) {
-      results = results.filter(t => t.assignedTo === filter.userId);
+      where.push(`t.assigned_to = ${p(filter.userId)}`);
     } else if (filter.role === 'manager' && filter.userId) {
-      // Manager sees tasks they created, managed, or assigned to employees under them
-      const myEmployees = this.data.users.filter(u => u.managerId === filter.userId).map(u => u.id);
-      results = results.filter(t => t.managerId === filter.userId || t.createdBy === filter.userId || myEmployees.includes(t.assignedTo));
+      const me = p(filter.userId);
+      where.push(`(t.manager_id = ${me} OR t.created_by = ${me}
+                   OR t.assigned_to IN (SELECT id FROM users WHERE manager_id = ${me}))`);
     }
-    // Owner sees all tasks
-
-    if (filter.status) {
-      results = results.filter(t => t.status.toLowerCase() === filter.status.toLowerCase());
-    }
-    if (filter.urgency) {
-      results = results.filter(t => t.urgency.toLowerCase() === filter.urgency.toLowerCase());
-    }
-    if (filter.type) {
-      results = results.filter(t => t.type.toLowerCase() === filter.type.toLowerCase());
-    }
-    if (filter.assignedTo) {
-      results = results.filter(t => t.assignedTo === filter.assignedTo);
-    }
-    if (filter.managerId) {
-      results = results.filter(t => t.managerId === filter.managerId);
-    }
+    if (filter.status) where.push(`LOWER(t.status) = LOWER(${p(filter.status)})`);
+    if (filter.urgency) where.push(`LOWER(t.urgency) = LOWER(${p(filter.urgency)})`);
+    if (filter.type) where.push(`LOWER(t.type) = LOWER(${p(filter.type)})`);
+    if (filter.assignedTo) where.push(`t.assigned_to = ${p(filter.assignedTo)}`);
+    if (filter.managerId) where.push(`t.manager_id = ${p(filter.managerId)}`);
     if (filter.search) {
-      const q = filter.search.toLowerCase();
-      results = results.filter(t => 
-        t.title.toLowerCase().includes(q) || 
-        t.description.toLowerCase().includes(q)
+      const s = p(filter.search.toLowerCase());
+      where.push(`(POSITION(${s} IN LOWER(t.title)) > 0 OR POSITION(${s} IN LOWER(t.description)) > 0)`);
+    }
+
+    const base = details ? TASK_WITH_DETAILS : 'SELECT t.* FROM tasks t';
+    const { rows } = await query(
+      `${base} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY t.created_at DESC, t.id`,
+      params
+    );
+    return rows.map(toTask);
+  },
+
+  async getTaskById(id) {
+    return fetchTask(pool, id);
+  },
+
+  async createTask(taskData, creatorUser) {
+    return withTransaction(async (client) => {
+      const id = newId('task');
+      await client.query(
+        `INSERT INTO tasks (id, title, description, type, created_by, manager_id, assigned_to, urgency, deadline)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          id,
+          taskData.title,
+          taskData.description || '',
+          taskData.type || 'video_editing',
+          creatorUser.id,
+          taskData.managerId || creatorUser.id,
+          taskData.assignedTo,
+          taskData.urgency || 'medium',
+          taskData.deadline
+        ]
       );
-    }
 
-    // Sort by latest created or updated
-    results.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    return results;
-  }
+      const { rows } = await client.query('SELECT name FROM users WHERE id = $1', [taskData.assignedTo]);
+      const assigneeName = rows[0]?.name || 'employee';
+      await insertActivity(client, id, creatorUser, 'TASK_CREATED', `Task created and assigned to ${assigneeName}.`);
 
-  getTaskById(id) {
-    return this.data.tasks.find(t => t.id === id) || null;
-  }
+      if (taskData.assignedTo) {
+        await insertNotification(client, {
+          recipientId: taskData.assignedTo,
+          type: 'TASK_ASSIGNED',
+          title: 'New Task Assigned',
+          message: `${creatorUser.name} assigned you "${taskData.title}".`,
+          taskId: id
+        });
+      }
 
-  createTask(taskData, creatorUser) {
-    const taskId = `task_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
-    const now = new Date().toISOString();
+      return fetchTask(client, id);
+    });
+  },
 
-    const newTask = {
-      id: taskId,
-      title: taskData.title,
-      description: taskData.description || '',
-      type: taskData.type || 'video_editing',
-      createdBy: creatorUser.id,
-      managerId: taskData.managerId || creatorUser.id,
-      assignedTo: taskData.assignedTo,
-      status: 'not_started',
-      urgency: taskData.urgency || 'medium',
-      deadline: taskData.deadline,
-      createdAt: now,
-      startedAt: null,
-      submittedAt: null,
-      approvedAt: null,
-      finishedAt: null,
-      attachments: taskData.attachments || [],
-      comments: taskData.comments || [],
-      activity: [
-        {
-          id: `act_${Date.now()}`,
-          userId: creatorUser.id,
-          userName: creatorUser.name,
-          action: 'TASK_CREATED',
-          message: `Task created and assigned to ${this.getUserById(taskData.assignedTo)?.name || 'employee'}.`,
-          timestamp: now
+  async updateTask(id, updates, user, activityNote = null) {
+    return withTransaction(async (client) => {
+      const sets = [];
+      const params = [];
+      for (const [key, column] of Object.entries(TASK_UPDATABLE)) {
+        if (updates[key] !== undefined) {
+          params.push(updates[key]);
+          sets.push(`${column} = $${params.length}`);
         }
-      ]
-    };
+      }
 
-    this.data.tasks.unshift(newTask);
-    this.save();
+      if (sets.length) {
+        params.push(id);
+        const res = await client.query(`UPDATE tasks SET ${sets.join(', ')} WHERE id = $${params.length}`, params);
+        if (res.rowCount === 0) return null;
+      } else {
+        const res = await client.query('SELECT 1 FROM tasks WHERE id = $1', [id]);
+        if (res.rowCount === 0) return null;
+      }
 
-    // Create notification for assigned employee
-    if (taskData.assignedTo) {
-      this.createNotification({
-        recipientId: taskData.assignedTo,
-        type: 'TASK_ASSIGNED',
-        title: 'New Task Assigned',
-        message: `${creatorUser.name} assigned you "${newTask.title}".`,
-        taskId: newTask.id
-      });
-    }
+      if (activityNote) {
+        await insertActivity(
+          client, id, user,
+          activityNote.action || 'TASK_UPDATED',
+          activityNote.message || 'Task details updated.'
+        );
+      }
 
-    return newTask;
-  }
+      return fetchTask(client, id);
+    });
+  },
 
-  updateTask(id, updates, user, activityNote = null) {
-    const taskIndex = this.data.tasks.findIndex(t => t.id === id);
-    if (taskIndex === -1) return null;
-
-    const task = this.data.tasks[taskIndex];
-    const now = new Date().toISOString();
-
-    const updatedTask = {
-      ...task,
-      ...updates
-    };
-
-    if (activityNote) {
-      updatedTask.activity.push({
-        id: `act_${Date.now()}_${Math.random().toString(36).substr(2, 3)}`,
-        userId: user ? user.id : 'system',
-        userName: user ? user.name : 'System',
-        action: activityNote.action || 'TASK_UPDATED',
-        message: activityNote.message || 'Task details updated.',
-        timestamp: now
-      });
-    }
-
-    this.data.tasks[taskIndex] = updatedTask;
-    this.save();
-    return updatedTask;
-  }
-
-  deleteTask(id) {
-    const initialLen = this.data.tasks.length;
-    this.data.tasks = this.data.tasks.filter(t => t.id !== id);
-    this.save();
-    return this.data.tasks.length < initialLen;
-  }
+  async deleteTask(id) {
+    const res = await query('DELETE FROM tasks WHERE id = $1', [id]);
+    return res.rowCount > 0;
+  },
 
   // Comments
-  addComment(taskId, commentData, user) {
-    const task = this.getTaskById(taskId);
-    if (!task) return null;
+  async addComment(taskId, commentData, user) {
+    return withTransaction(async (client) => {
+      const exists = await client.query('SELECT 1 FROM tasks WHERE id = $1', [taskId]);
+      if (exists.rowCount === 0) return null;
 
-    const newComment = {
-      id: `com_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-      userId: user.id,
-      userName: user.name,
-      userRole: user.role,
-      content: commentData.content,
-      isChangeRequest: !!commentData.isChangeRequest,
-      createdAt: new Date().toISOString()
-    };
+      const { rows } = await client.query(
+        `INSERT INTO task_comments (id, task_id, user_id, user_name, user_role, content, is_change_request)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [newId('com'), taskId, user.id, user.name, user.role, commentData.content, !!commentData.isChangeRequest]
+      );
 
-    task.comments.push(newComment);
-    
-    // Add activity record
-    task.activity.push({
-      id: `act_${Date.now()}`,
-      userId: user.id,
-      userName: user.name,
-      action: commentData.isChangeRequest ? 'CHANGES_REQUESTED' : 'COMMENT_ADDED',
-      message: commentData.isChangeRequest 
-        ? `${user.name} requested changes: "${commentData.content}"` 
-        : `${user.name} commented: "${commentData.content}"`,
-      timestamp: new Date().toISOString()
+      await insertActivity(
+        client, taskId, user,
+        commentData.isChangeRequest ? 'CHANGES_REQUESTED' : 'COMMENT_ADDED',
+        commentData.isChangeRequest
+          ? `${user.name} requested changes: "${commentData.content}"`
+          : `${user.name} commented: "${commentData.content}"`
+      );
+
+      return toComment(rows[0]);
     });
-
-    this.save();
-    return newComment;
-  }
+  },
 
   // Attachments
-  addAttachment(taskId, fileData, user) {
-    const task = this.getTaskById(taskId);
-    if (!task) return null;
+  async addAttachment(taskId, fileData, user) {
+    return withTransaction(async (client) => {
+      const exists = await client.query('SELECT 1 FROM tasks WHERE id = $1', [taskId]);
+      if (exists.rowCount === 0) return null;
 
-    const newAttachment = {
-      id: `att_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-      name: fileData.name,
-      size: fileData.size || '1.2 MB',
-      type: fileData.type || 'application/octet-stream',
-      url: fileData.url || '#',
-      uploadedBy: user.id,
-      uploadedAt: new Date().toISOString()
-    };
+      const { rows } = await client.query(
+        `INSERT INTO task_attachments (id, task_id, name, size, type, url, uploaded_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [
+          newId('att'), taskId, fileData.name,
+          fileData.size || '1.2 MB',
+          fileData.type || 'application/octet-stream',
+          fileData.url || '#',
+          user.id
+        ]
+      );
 
-    task.attachments.push(newAttachment);
-
-    task.activity.push({
-      id: `act_${Date.now()}`,
-      userId: user.id,
-      userName: user.name,
-      action: 'FILE_UPLOADED',
-      message: `${user.name} uploaded attachment: ${fileData.name}`,
-      timestamp: new Date().toISOString()
+      await insertActivity(client, taskId, user, 'FILE_UPLOADED', `${user.name} uploaded attachment: ${fileData.name}`);
+      return toAttachment(rows[0]);
     });
-
-    this.save();
-    return newAttachment;
-  }
+  },
 
   // Notifications
-  getNotifications(userId) {
-    return this.data.notifications
-      .filter(n => n.recipientId === userId)
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  }
+  async getNotifications(userId) {
+    const { rows } = await query(
+      'SELECT * FROM notifications WHERE recipient_id = $1 ORDER BY created_at DESC, id',
+      [userId]
+    );
+    return rows.map(toNotification);
+  },
 
-  createNotification(notifData) {
-    const newNotif = {
-      id: `notif_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-      recipientId: notifData.recipientId,
-      type: notifData.type || 'TASK_UPDATE',
-      title: notifData.title,
-      message: notifData.message,
-      taskId: notifData.taskId || null,
-      read: false,
-      createdAt: new Date().toISOString()
-    };
-    this.data.notifications.unshift(newNotif);
-    this.save();
-    return newNotif;
-  }
+  async createNotification(data) {
+    return insertNotification(pool, data);
+  },
 
-  markNotificationRead(id, userId) {
-    const notif = this.data.notifications.find(n => n.id === id && n.recipientId === userId);
-    if (notif) {
-      notif.read = true;
-      this.save();
-      return true;
-    }
-    return false;
-  }
+  async markNotificationRead(id, userId) {
+    const res = await query('UPDATE notifications SET read = TRUE WHERE id = $1 AND recipient_id = $2', [id, userId]);
+    return res.rowCount > 0;
+  },
 
-  markAllNotificationsRead(userId) {
-    let updated = 0;
-    this.data.notifications.forEach(n => {
-      if (n.recipientId === userId && !n.read) {
-        n.read = true;
-        updated++;
+  async markAllNotificationsRead(userId) {
+    const res = await query(
+      'UPDATE notifications SET read = TRUE WHERE recipient_id = $1 AND read = FALSE',
+      [userId]
+    );
+    return res.rowCount;
+  },
+
+  // Replace everything with a dataset ({ users, tasks, notifications }, same shape
+  // as the old data.json). Defaults to the built-in demo seed. Runs in one transaction.
+  async seed(dataset = { users: seedUsers, tasks: seedTasks, notifications: seedNotifications }) {
+    const { users = [], tasks = [], notifications = [] } = dataset;
+
+    await withTransaction(async (client) => {
+      await client.query(
+        'TRUNCATE notifications, task_activity, task_attachments, task_comments, tasks, users'
+      );
+
+      for (const u of users) {
+        await client.query(
+          `INSERT INTO users (id, name, email, password_hash, role, department, manager_id, avatar_url, title, is_active, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, NOW()))`,
+          [u.id, u.name, u.email, u.passwordHash, u.role, u.department || null, u.managerId || null,
+           u.avatarUrl || null, u.title || null, u.isActive !== false, u.createdAt || null]
+        );
+      }
+
+      const userIds = new Set(users.map(u => u.id));
+      const ref = (id) => (id && userIds.has(id) ? id : null);
+
+      for (const t of tasks) {
+        await client.query(
+          `INSERT INTO tasks (id, title, description, type, created_by, manager_id, assigned_to, status, urgency,
+                              deadline, created_at, started_at, submitted_at, approved_at, finished_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, NOW()), $12, $13, $14, $15)`,
+          [t.id, t.title, t.description || '', t.type, ref(t.createdBy), ref(t.managerId), ref(t.assignedTo),
+           t.status || 'not_started', t.urgency || 'medium', t.deadline, t.createdAt || null,
+           t.startedAt || null, t.submittedAt || null, t.approvedAt || null, t.finishedAt || null]
+        );
+
+        for (const c of t.comments || []) {
+          await client.query(
+            `INSERT INTO task_comments (id, task_id, user_id, user_name, user_role, content, is_change_request, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, NOW()))`,
+            [c.id, t.id, c.userId, c.userName, c.userRole, c.content, !!c.isChangeRequest, c.createdAt || null]
+          );
+        }
+        for (const a of t.attachments || []) {
+          await client.query(
+            `INSERT INTO task_attachments (id, task_id, name, size, type, url, uploaded_by, uploaded_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, NOW()))`,
+            [a.id, t.id, a.name, a.size, a.type, a.url || '#', a.uploadedBy, a.uploadedAt || null]
+          );
+        }
+        for (const act of t.activity || []) {
+          await client.query(
+            `INSERT INTO task_activity (id, task_id, user_id, user_name, action, message, occurred_at)
+             VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, NOW()))`,
+            [act.id, t.id, act.userId, act.userName, act.action, act.message, act.timestamp || null]
+          );
+        }
+      }
+
+      const taskIds = new Set(tasks.map(t => t.id));
+      for (const n of notifications) {
+        if (!userIds.has(n.recipientId)) continue;
+        await client.query(
+          `INSERT INTO notifications (id, recipient_id, type, title, message, task_id, read, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, NOW()))`,
+          [n.id, n.recipientId, n.type || 'TASK_UPDATE', n.title, n.message,
+           n.taskId && taskIds.has(n.taskId) ? n.taskId : null, !!n.read, n.createdAt || null]
+        );
       }
     });
-    if (updated > 0) this.save();
-    return updated;
-  }
-}
 
-const db = new DatabaseService();
+    return { users: users.length, tasks: tasks.length, notifications: notifications.length };
+  }
+};
+
 module.exports = db;

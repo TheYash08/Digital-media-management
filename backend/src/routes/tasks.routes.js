@@ -1,5 +1,4 @@
-const express = require('express');
-const router = express.Router();
+const router = require("../utils/asyncRouter")();
 const db = require('../services/db');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
@@ -9,12 +8,12 @@ router.use(authenticateToken);
 // Whether a user may act on a task. Mirrors the scoping used for task lists:
 // owners see everything, employees only their own tasks, and managers tasks
 // they manage, created, or that are assigned to someone they manage.
-const canAccessTask = (user, task) => {
+const canAccessTask = async (user, task) => {
   if (user.role === 'owner') return true;
   if (user.role === 'employee') return task.assignedTo === user.id;
   if (user.role === 'manager') {
     if (task.managerId === user.id || task.createdBy === user.id) return true;
-    const assignee = task.assignedTo ? db.getUserById(task.assignedTo) : null;
+    const assignee = task.assignedTo ? await db.getUserById(task.assignedTo) : null;
     return !!assignee && assignee.managerId === user.id;
   }
   return false;
@@ -23,11 +22,31 @@ const canAccessTask = (user, task) => {
 const denyTaskAccess = (res) =>
   res.status(403).json({ success: false, message: 'You do not have access to this task.' });
 
+const TASK_TYPES = ['video_editing', 'graphic_design', 'motion_graphics'];
+const URGENCIES = ['low', 'medium', 'high'];
+
+// Checks the task fields that are present; returns an error message or null.
+const validateTaskFields = (fields) => {
+  if (fields.title !== undefined && (typeof fields.title !== 'string' || !fields.title.trim())) {
+    return 'Title cannot be empty.';
+  }
+  if (fields.type !== undefined && !TASK_TYPES.includes(fields.type)) {
+    return `Type must be one of: ${TASK_TYPES.join(', ')}.`;
+  }
+  if (fields.urgency !== undefined && !URGENCIES.includes(fields.urgency)) {
+    return `Urgency must be one of: ${URGENCIES.join(', ')}.`;
+  }
+  if (fields.deadline !== undefined && Number.isNaN(new Date(fields.deadline).getTime())) {
+    return 'Deadline must be a valid date.';
+  }
+  return null;
+};
+
 // GET /api/tasks (Filtered by role and query params)
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   const { status, urgency, type, assignedTo, managerId, search } = req.query;
 
-  const tasks = db.getTasks({
+  const tasks = await db.getTasks({
     role: req.user.role,
     userId: req.user.id,
     status,
@@ -46,8 +65,8 @@ router.get('/', (req, res) => {
 });
 
 // GET /api/tasks/:id
-router.get('/:id', (req, res) => {
-  const task = db.getTaskById(req.params.id);
+router.get('/:id', async (req, res) => {
+  const task = await db.getTaskById(req.params.id);
 
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
@@ -65,7 +84,7 @@ router.get('/:id', (req, res) => {
 });
 
 // POST /api/tasks (Manager and Owner only)
-router.post('/', requireRole(['owner', 'manager']), (req, res) => {
+router.post('/', requireRole(['owner', 'manager']), async (req, res) => {
   const { title, description, type, assignedTo, deadline, urgency } = req.body;
 
   if (!title || !type || !assignedTo || !deadline) {
@@ -75,13 +94,18 @@ router.post('/', requireRole(['owner', 'manager']), (req, res) => {
     });
   }
 
+  const invalid = validateTaskFields({ title, type, deadline, urgency: urgency || 'medium' });
+  if (invalid) {
+    return res.status(400).json({ success: false, message: invalid });
+  }
+
   // Verify assigned employee exists
-  const employee = db.getUserById(assignedTo);
+  const employee = await db.getUserById(assignedTo);
   if (!employee || employee.role !== 'employee') {
     return res.status(400).json({ success: false, message: 'Invalid assigned employee.' });
   }
 
-  const newTask = db.createTask({
+  const newTask = await db.createTask({
     title,
     description,
     type,
@@ -99,17 +123,31 @@ router.post('/', requireRole(['owner', 'manager']), (req, res) => {
 });
 
 // PATCH /api/tasks/:id (Edit metadata: Title, description, deadline, urgency, assignee)
-router.patch('/:id', requireRole(['owner', 'manager']), (req, res) => {
-  const task = db.getTaskById(req.params.id);
+router.patch('/:id', requireRole(['owner', 'manager']), async (req, res) => {
+  const task = await db.getTaskById(req.params.id);
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
-  if (!canAccessTask(req.user, task)) return denyTaskAccess(res);
+  if (!(await canAccessTask(req.user, task))) return denyTaskAccess(res);
 
-  // Prevent direct tampering of status via generic PATCH
-  const { status, activity, comments, attachments, ...allowedUpdates } = req.body;
+  // Only task specifications can change here; status moves through the workflow endpoints.
+  const allowedUpdates = {};
+  for (const field of ['title', 'description', 'type', 'assignedTo', 'deadline', 'urgency']) {
+    if (req.body[field] !== undefined) allowedUpdates[field] = req.body[field];
+  }
 
-  const updatedTask = db.updateTask(req.params.id, allowedUpdates, req.user, {
+  const invalid = validateTaskFields(allowedUpdates);
+  if (invalid) {
+    return res.status(400).json({ success: false, message: invalid });
+  }
+  if (allowedUpdates.assignedTo !== undefined) {
+    const assignee = await db.getUserById(allowedUpdates.assignedTo);
+    if (!assignee || assignee.role !== 'employee') {
+      return res.status(400).json({ success: false, message: 'Invalid assigned employee.' });
+    }
+  }
+
+  const updatedTask = await db.updateTask(req.params.id, allowedUpdates, req.user, {
     action: 'TASK_UPDATED',
     message: `${req.user.name} updated task specifications.`
   });
@@ -122,8 +160,8 @@ router.patch('/:id', requireRole(['owner', 'manager']), (req, res) => {
 });
 
 // DELETE /api/tasks/:id (Owner & creator manager only)
-router.delete('/:id', requireRole(['owner', 'manager']), (req, res) => {
-  const task = db.getTaskById(req.params.id);
+router.delete('/:id', requireRole(['owner', 'manager']), async (req, res) => {
+  const task = await db.getTaskById(req.params.id);
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
@@ -132,7 +170,7 @@ router.delete('/:id', requireRole(['owner', 'manager']), (req, res) => {
     return res.status(403).json({ success: false, message: 'You can only delete tasks created by you.' });
   }
 
-  db.deleteTask(req.params.id);
+  await db.deleteTask(req.params.id);
   return res.json({ success: true, message: 'Task removed successfully.' });
 });
 
@@ -141,8 +179,8 @@ router.delete('/:id', requireRole(['owner', 'manager']), (req, res) => {
 // -------------------------------------------------------------
 
 // POST /api/tasks/:id/start (Employee starts work)
-router.post('/:id/start', (req, res) => {
-  const task = db.getTaskById(req.params.id);
+router.post('/:id/start', async (req, res) => {
+  const task = await db.getTaskById(req.params.id);
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
@@ -158,7 +196,7 @@ router.post('/:id/start', (req, res) => {
     });
   }
 
-  const updatedTask = db.updateTask(task.id, {
+  const updatedTask = await db.updateTask(task.id, {
     status: 'in_progress',
     startedAt: task.startedAt || new Date().toISOString()
   }, req.user, {
@@ -174,8 +212,8 @@ router.post('/:id/start', (req, res) => {
 });
 
 // POST /api/tasks/:id/submit (Employee shares work for approval)
-router.post('/:id/submit', (req, res) => {
-  const task = db.getTaskById(req.params.id);
+router.post('/:id/submit', async (req, res) => {
+  const task = await db.getTaskById(req.params.id);
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
@@ -196,10 +234,10 @@ router.post('/:id/submit', (req, res) => {
 
   // Add optional comment if employee provided note
   if (req.body.note) {
-    db.addComment(task.id, { content: req.body.note }, req.user);
+    await db.addComment(task.id, { content: req.body.note }, req.user);
   }
 
-  const updatedTask = db.updateTask(task.id, {
+  const updatedTask = await db.updateTask(task.id, {
     status: 'shared_for_approval',
     submittedAt: now
   }, req.user, {
@@ -209,7 +247,7 @@ router.post('/:id/submit', (req, res) => {
 
   // Notify manager
   if (task.managerId) {
-    db.createNotification({
+    await db.createNotification({
       recipientId: task.managerId,
       type: 'TASK_SUBMITTED',
       title: 'Task Submitted for Review',
@@ -226,12 +264,12 @@ router.post('/:id/submit', (req, res) => {
 });
 
 // POST /api/tasks/:id/request-changes (Manager / Owner requests changes)
-router.post('/:id/request-changes', requireRole(['owner', 'manager']), (req, res) => {
-  const task = db.getTaskById(req.params.id);
+router.post('/:id/request-changes', requireRole(['owner', 'manager']), async (req, res) => {
+  const task = await db.getTaskById(req.params.id);
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
-  if (!canAccessTask(req.user, task)) return denyTaskAccess(res);
+  if (!(await canAccessTask(req.user, task))) return denyTaskAccess(res);
 
   if (task.status !== 'shared_for_approval') {
     return res.status(400).json({
@@ -249,12 +287,12 @@ router.post('/:id/request-changes', requireRole(['owner', 'manager']), (req, res
   }
 
   // Add change request comment
-  db.addComment(task.id, {
+  await db.addComment(task.id, {
     content: reason.trim(),
     isChangeRequest: true
   }, req.user);
 
-  const updatedTask = db.updateTask(task.id, {
+  const updatedTask = await db.updateTask(task.id, {
     status: 'changes_requested'
   }, req.user, {
     action: 'CHANGES_REQUESTED',
@@ -263,7 +301,7 @@ router.post('/:id/request-changes', requireRole(['owner', 'manager']), (req, res
 
   // Notify employee
   if (task.assignedTo) {
-    db.createNotification({
+    await db.createNotification({
       recipientId: task.assignedTo,
       type: 'CHANGES_REQUESTED',
       title: 'Changes Requested',
@@ -280,12 +318,12 @@ router.post('/:id/request-changes', requireRole(['owner', 'manager']), (req, res
 });
 
 // POST /api/tasks/:id/approve (Manager / Owner approves work -> marks FINISHED)
-router.post('/:id/approve', requireRole(['owner', 'manager']), (req, res) => {
-  const task = db.getTaskById(req.params.id);
+router.post('/:id/approve', requireRole(['owner', 'manager']), async (req, res) => {
+  const task = await db.getTaskById(req.params.id);
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
-  if (!canAccessTask(req.user, task)) return denyTaskAccess(res);
+  if (!(await canAccessTask(req.user, task))) return denyTaskAccess(res);
 
   if (task.status !== 'shared_for_approval') {
     return res.status(400).json({
@@ -297,12 +335,12 @@ router.post('/:id/approve', requireRole(['owner', 'manager']), (req, res) => {
   const now = new Date().toISOString();
   const approvalComment = req.body.comment || 'Approved!';
 
-  db.addComment(task.id, {
+  await db.addComment(task.id, {
     content: `Approval Note: ${approvalComment}`,
     isChangeRequest: false
   }, req.user);
 
-  const updatedTask = db.updateTask(task.id, {
+  const updatedTask = await db.updateTask(task.id, {
     status: 'finished',
     approvedAt: now,
     finishedAt: now
@@ -313,7 +351,7 @@ router.post('/:id/approve', requireRole(['owner', 'manager']), (req, res) => {
 
   // Notify assigned employee
   if (task.assignedTo) {
-    db.createNotification({
+    await db.createNotification({
       recipientId: task.assignedTo,
       type: 'TASK_APPROVED',
       title: 'Task Approved 🎉',
@@ -330,19 +368,19 @@ router.post('/:id/approve', requireRole(['owner', 'manager']), (req, res) => {
 });
 
 // POST /api/tasks/:id/comments
-router.post('/:id/comments', (req, res) => {
+router.post('/:id/comments', async (req, res) => {
   const { content } = req.body;
   if (!content || !content.trim()) {
     return res.status(400).json({ success: false, message: 'Comment content cannot be empty.' });
   }
 
-  const task = db.getTaskById(req.params.id);
+  const task = await db.getTaskById(req.params.id);
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
-  if (!canAccessTask(req.user, task)) return denyTaskAccess(res);
+  if (!(await canAccessTask(req.user, task))) return denyTaskAccess(res);
 
-  const comment = db.addComment(req.params.id, { content: content.trim() }, req.user);
+  const comment = await db.addComment(req.params.id, { content: content.trim() }, req.user);
   if (!comment) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
@@ -351,17 +389,17 @@ router.post('/:id/comments', (req, res) => {
 });
 
 // POST /api/tasks/:id/attachments
-router.post('/:id/attachments', (req, res) => {
+router.post('/:id/attachments', async (req, res) => {
   const { name, size, type, url } = req.body;
   if (!name) {
     return res.status(400).json({ success: false, message: 'File name is required.' });
   }
 
-  const task = db.getTaskById(req.params.id);
+  const task = await db.getTaskById(req.params.id);
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
-  if (!canAccessTask(req.user, task)) return denyTaskAccess(res);
+  if (!(await canAccessTask(req.user, task))) return denyTaskAccess(res);
 
   // Only allow safe link targets: '#', site-relative paths, or http(s) URLs.
   // Blocks javascript:, data: and similar schemes that would run in the viewer's browser.
@@ -376,7 +414,7 @@ router.post('/:id/attachments', (req, res) => {
     }
   }
 
-  const attachment = db.addAttachment(req.params.id, { name, size, type, url }, req.user);
+  const attachment = await db.addAttachment(req.params.id, { name, size, type, url }, req.user);
   if (!attachment) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }

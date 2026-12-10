@@ -1,5 +1,4 @@
-const express = require('express');
-const router = express.Router();
+const router = require("../utils/asyncRouter")();
 const db = require('../services/db');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
@@ -15,9 +14,9 @@ const sanitizeUser = (user, viewer) => {
 };
 
 // GET /api/users (List all users or filtered by role/department)
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   const { role, department, managerId } = req.query;
-  const users = db.getUsers({ role, department, managerId });
+  const users = await db.getUsers({ role, department, managerId });
 
   const safeUsers = users.map(u => sanitizeUser(u, req.user));
 
@@ -29,9 +28,9 @@ router.get('/', (req, res) => {
 });
 
 // GET /api/users/team (Team hierarchy with workloads)
-router.get('/team', (req, res) => {
-  const allUsers = db.getUsers({ isActive: true });
-  const allTasks = db.data.tasks;
+router.get('/team', async (req, res) => {
+  const allUsers = await db.getUsers({ isActive: true });
+  const allTasks = await db.getTasks({}, { details: false });
 
   const userWithWorkload = allUsers.map(u => {
     const safe = sanitizeUser(u, req.user);
@@ -66,8 +65,8 @@ router.get('/team', (req, res) => {
 });
 
 // GET /api/users/:id
-router.get('/:id', (req, res) => {
-  const user = db.getUserById(req.params.id);
+router.get('/:id', async (req, res) => {
+  const user = await db.getUserById(req.params.id);
   if (!user) {
     return res.status(404).json({ success: false, message: 'User not found.' });
   }

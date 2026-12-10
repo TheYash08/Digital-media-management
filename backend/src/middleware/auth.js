@@ -1,7 +1,7 @@
 const { verifyToken } = require('../config/jwt');
 const db = require('../services/db');
 
-const authenticateToken = (req, res, next) => {
+const authenticateToken = async (req, res, next) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
 
@@ -14,7 +14,12 @@ const authenticateToken = (req, res, next) => {
     return res.status(403).json({ success: false, message: 'Invalid or expired authentication token.' });
   }
 
-  const user = db.getUserById(decoded.id);
+  let user;
+  try {
+    user = await db.getUserById(decoded.id);
+  } catch (err) {
+    return next(err);
+  }
   if (!user || !user.isActive) {
     return res.status(403).json({ success: false, message: 'User account not found or deactivated.' });
   }

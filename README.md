@@ -19,13 +19,14 @@ An internal task-management Progressive Web App (PWA) for a creative agency. Own
 | --- | --- |
 | Frontend | React 18, Vite 5, React Router 6, Tailwind CSS 3, Recharts, lucide-react, date-fns |
 | Backend | Node.js, Express 4, jsonwebtoken (JWT), bcryptjs |
-| Data | JSON file store (`backend/data.json`), seeded from `backend/src/models/seedData.js` |
+| Database | PostgreSQL on [Neon](https://neon.tech) (serverless Postgres), accessed with `pg` |
 | Tooling | `concurrently` runs the backend and frontend together |
 
 ## Prerequisites
 
 - Node.js 18.11 or newer (tested on Node 24). The dev script uses `node --watch`.
 - npm, which comes with Node.js.
+- A PostgreSQL database. The free plan on [Neon](https://neon.tech) works; you can create one from Vercel's dashboard under **Storage → Create Database → Neon**, or directly on neon.tech.
 
 ## Getting started
 
@@ -60,15 +61,25 @@ An internal task-management Progressive Web App (PWA) for a creative agency. Own
 
    Paste the output after `JWT_SECRET=` in `backend/.env`. The backend refuses to start without a `JWT_SECRET` of at least 32 characters.
 
-5. Start both servers.
+5. Add your database connection string. In Neon, open the database and copy its `DATABASE_URL` (the pooled host, ending in `-pooler...neon.tech`). Paste it after `DATABASE_URL=` in `backend/.env`.
+
+6. Create the tables and load the demo data.
+
+   ```bash
+   npm run db:setup --prefix backend
+   ```
+
+   This replaces everything in the database, so only run it on a new database or when you want a clean start.
+
+7. Start both servers.
 
    ```bash
    npm run dev
    ```
 
-6. Open http://localhost:3000 and sign in with one of the demo accounts below.
+8. Open http://localhost:3000 and sign in with one of the demo accounts below.
 
-The frontend runs on port 3000 and forwards every `/api` request to the backend on port 5000. On the first start, the backend creates `backend/data.json` from the seed data.
+The frontend runs on port 3000 and forwards every `/api` request to the backend on port 5000.
 
 ## Demo accounts
 
@@ -93,7 +104,9 @@ All settings live in `backend/.env`. See `backend/.env.example` for the template
 
 | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
+| `DATABASE_URL` | Yes | none | Postgres connection string (Neon pooled URL with `sslmode=require`). Contains the database password; keep it secret. |
 | `JWT_SECRET` | Yes | none | Signs login tokens. At least 32 characters; keep it secret. |
+| `PG_POOL_MAX` | No | `5` | Maximum database connections per server instance. |
 | `JWT_EXPIRES_IN` | No | `7d` | How long a login stays valid. |
 | `PORT` | No | `5000` | Backend port. If you change it, also change the proxy target in `frontend/vite.config.js`. |
 | `CORS_ORIGIN` | No | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated browser origins allowed to call the API. |
@@ -111,6 +124,9 @@ Run these from the repository root.
 | `npm run dev:frontend` | Starts only the frontend |
 | `npm run build` | Builds the frontend into `frontend/dist` |
 | `npm start` | Starts the backend without auto-restart |
+| `npm run db:setup --prefix backend` | Creates the tables and loads the demo data (replaces all data) |
+| `npm run db:setup --prefix backend -- --schema-only` | Creates any missing tables, keeps existing data |
+| `npm run db:setup --prefix backend -- --from <file.json>` | Creates the tables and imports an old `data.json` export |
 
 ## Project structure
 
@@ -119,12 +135,16 @@ Run these from the repository root.
 ├── backend/
 │   ├── server.js              Express app, CORS and route mounting
 │   ├── .env.example           Environment template
+│   ├── scripts/db-setup.js    Creates tables and loads data
 │   └── src/
 │       ├── config/jwt.js      Token signing and verification
+│       ├── db/schema.sql      Database tables
+│       ├── db/pool.js         Postgres connection pool and transactions
 │       ├── middleware/        Auth, role checks, login rate limiting
 │       ├── models/seedData.js Demo users and tasks
 │       ├── routes/            auth, tasks, users, notifications, analytics
-│       └── services/db.js     JSON file data store
+│       ├── services/db.js     Data access layer (all SQL lives here)
+│       └── utils/             Async-safe Express router
 ├── frontend/
 │   ├── public/                PWA manifest, service worker, icons
 │   └── src/
@@ -155,16 +175,28 @@ Every route except login needs an `Authorization: Bearer <token>` header.
 | GET | `/api/analytics` | Signed-in users, scoped by role |
 | GET | `/api/health` | Anyone |
 
-## Data and resetting
+## Database
 
-All data is held in memory and saved to `backend/data.json` after every change. The file is ignored by git. To start fresh, either:
+Data lives in six PostgreSQL tables, defined in `backend/src/db/schema.sql`:
+
+| Table | Holds |
+| --- | --- |
+| `users` | People, their role, department and manager |
+| `tasks` | Briefs, who they're assigned to, status, urgency and workflow timestamps |
+| `task_comments` | Comments and change requests on a task |
+| `task_attachments` | Attachment names and links |
+| `task_activity` | The audit log of everything that happened to a task |
+| `notifications` | Per-user notifications |
+
+Deleting a task also deletes its comments, attachments and activity; its notifications are kept. Changes that touch several tables, such as creating a task along with its activity entry and notification, run in a single transaction.
+
+To start fresh, either:
 
 - sign in as an Owner and use **Reset Demo Seed** (in the Switch Role dialog) or **Reset Data** (on the Profile page), or
-- stop the backend, delete `backend/data.json` and start it again.
+- run `npm run db:setup --prefix backend`.
 
 ## Production notes
 
 - `npm run build` produces static files in `frontend/dist`. The backend does not serve them. Host them on any static host or reverse proxy that forwards `/api` to the backend.
-- Set `CORS_ORIGIN` to the site's real address, and use a fresh `JWT_SECRET`.
-- The JSON file store suits demos and small teams only. For real use, move to a database such as SQLite, PostgreSQL or MongoDB.
+- Set `DATABASE_URL`, `JWT_SECRET` and `CORS_ORIGIN` on the host. Use a fresh `JWT_SECRET`, and set `CORS_ORIGIN` to the site's real address.
 - Attachments store only a file name and a link; no file upload storage is set up.

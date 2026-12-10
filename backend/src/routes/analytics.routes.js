@@ -1,23 +1,18 @@
-const express = require('express');
-const router = express.Router();
+const router = require("../utils/asyncRouter")();
 const db = require('../services/db');
 const { authenticateToken } = require('../middleware/auth');
 
 router.use(authenticateToken);
 
 // GET /api/analytics
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   const { role, id } = req.user;
   const now = new Date();
 
   // Filter tasks based on role visibility
-  let tasks = db.data.tasks;
-  if (role === 'employee') {
-    tasks = tasks.filter(t => t.assignedTo === id);
-  } else if (role === 'manager') {
-    const myEmployees = db.data.users.filter(u => u.managerId === id).map(u => u.id);
-    tasks = tasks.filter(t => t.managerId === id || t.createdBy === id || myEmployees.includes(t.assignedTo));
-  }
+  // (owners get every task; getTasks applies the employee/manager scoping)
+  const tasks = await db.getTasks({ role, userId: id });
+  const allTaskSummaries = await db.getTasks({}, { details: false });
 
   const total = tasks.length;
   const notStarted = tasks.filter(t => t.status === 'not_started').length;
@@ -52,9 +47,9 @@ router.get('/', (req, res) => {
   ];
 
   // Employee workload breakdown (for managers & owners)
-  const employees = db.getUsers({ role: 'employee' });
+  const employees = await db.getUsers({ role: 'employee' });
   const employeeWorkload = employees.map(emp => {
-    const empTasks = db.data.tasks.filter(t => t.assignedTo === emp.id);
+    const empTasks = allTaskSummaries.filter(t => t.assignedTo === emp.id);
     const active = empTasks.filter(t => t.status !== 'finished').length;
     const completed = empTasks.filter(t => t.status === 'finished').length;
     return {
@@ -96,7 +91,7 @@ router.get('/', (req, res) => {
       overdue,
       urgent,
       activeEmployees: employees.filter(e => e.isActive).length,
-      activeManagers: db.getUsers({ role: 'manager', isActive: true }).length
+      activeManagers: (await db.getUsers({ role: 'manager', isActive: true })).length
     },
     charts: {
       statusDistribution,

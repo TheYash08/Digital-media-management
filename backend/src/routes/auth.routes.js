@@ -1,5 +1,4 @@
-const express = require('express');
-const router = express.Router();
+const router = require("../utils/asyncRouter")();
 const bcrypt = require('bcryptjs');
 const db = require('../services/db');
 const { generateToken } = require('../config/jwt');
@@ -7,7 +6,7 @@ const { authenticateToken, requireRole } = require('../middleware/auth');
 const { loginRateLimit } = require('../middleware/loginRateLimit');
 
 // POST /api/auth/login
-router.post('/login', loginRateLimit, (req, res) => {
+router.post('/login', loginRateLimit, async (req, res) => {
   try {
     const identifier = (req.body.id || req.body.username || req.body.email || '').toString().trim();
     const password = (req.body.password || '').toString().trim();
@@ -20,7 +19,7 @@ router.post('/login', loginRateLimit, (req, res) => {
       });
     }
 
-    const user = db.getUserByIdOrEmail(identifier);
+    const user = await db.getUserByIdOrEmail(identifier);
     if (!user) {
       return res.status(401).json({ 
         success: false, 
@@ -81,7 +80,7 @@ router.post('/login', loginRateLimit, (req, res) => {
 });
 
 // GET /api/auth/me
-router.get('/me', authenticateToken, (req, res) => {
+router.get('/me', authenticateToken, async (req, res) => {
   const { passwordHash, ...safeUserData } = req.user;
   return res.json({
     success: true,
@@ -90,8 +89,8 @@ router.get('/me', authenticateToken, (req, res) => {
 });
 
 // POST /api/auth/reset-demo-data (owners only; wipes all data back to the seed)
-router.post('/reset-demo-data', authenticateToken, requireRole(['owner']), (req, res) => {
-  db.seed();
+router.post('/reset-demo-data', authenticateToken, requireRole(['owner']), async (req, res) => {
+  await db.seed();
   return res.json({
     success: true,
     message: 'Demo database reset to initial pristine seed data.'
