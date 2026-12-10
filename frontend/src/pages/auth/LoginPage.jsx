@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth, DEMO_ACCOUNTS } from '../../context/AuthContext';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { 
   Lock, 
   User, 
@@ -190,6 +190,11 @@ export const LoginPage = () => {
               <ArrowRight className="w-4 h-4 text-white" />
             </button>
           </form>
+
+          <div className="text-[12px] text-[#6B7280] text-center">
+            New here?{' '}
+            <Link to="/signup" className="font-semibold text-[#4C1D95] hover:underline">Create an account</Link>
+          </div>
 
           {/* Quick Demo Credentials */}
           <div className="pt-3 border-t border-[#E5E7EB]">

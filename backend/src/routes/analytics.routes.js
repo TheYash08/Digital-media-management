@@ -47,7 +47,7 @@ router.get('/', async (req, res) => {
   ];
 
   // Employee workload breakdown (for managers & owners)
-  const employees = await db.getUsers({ role: 'employee' });
+  const employees = await db.getUsers({ role: 'employee', isActive: true });
   const employeeWorkload = employees.map(emp => {
     const empTasks = allTaskSummaries.filter(t => t.assignedTo === emp.id);
     const active = empTasks.filter(t => t.status !== 'finished').length;

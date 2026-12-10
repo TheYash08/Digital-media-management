@@ -98,6 +98,14 @@ You can sign in with either the user ID or the email. The other seeded people ar
 
 These are demo credentials only. Change or remove them before using the app with real people.
 
+## New accounts
+
+- **Sign up:** on the sign-in page, choose **Create an account**. Anyone can join as a Manager or an Employee in one of the three departments and is signed in straight away. Owner accounts can't be created this way. Employees are placed under a manager of their department automatically. Each network can create up to 5 accounts an hour.
+- **Owner adds a member:** on the **Team** page, the Owner sees **Add Member** next to the team count. Enter a name, email, role, department, optional title and manager, and a temporary password to share with the person.
+- **Owner removes a member:** the **Remove** button on a manager's or employee's row signs that person out and blocks future sign-ins. Their tasks and history stay. Adding the same email again brings the account back with the new details.
+
+Resetting the demo data (see Database) also deletes every account created this way.
+
 ## Configuration
 
 All settings live in `backend/.env`. See `backend/.env.example` for the template.
@@ -165,6 +173,7 @@ Every route except login needs an `Authorization: Bearer <token>` header.
 | Method | Path | Who can call it |
 | --- | --- | --- |
 | POST | `/api/auth/login` | Anyone (rate-limited) |
+| POST | `/api/auth/signup` | Anyone (rate-limited); creates a Manager or Employee account |
 | GET | `/api/auth/me` | Signed-in users |
 | POST | `/api/auth/reset-demo-data` | Owner only; resets all data to the seed |
 | GET | `/api/tasks`, `/api/tasks/:id` | Signed-in users; each role sees only the tasks it is allowed to |
@@ -174,6 +183,8 @@ Every route except login needs an `Authorization: Bearer <token>` header.
 | POST | `/api/tasks/:id/approve`, `/api/tasks/:id/request-changes` | Owner, or the task's manager |
 | POST | `/api/tasks/:id/comments`, `/api/tasks/:id/attachments` | Anyone with access to the task |
 | GET | `/api/users`, `/api/users/team`, `/api/users/:id` | Signed-in users; employees don't see other people's emails |
+| POST | `/api/users` | Owner only; adds a manager or employee |
+| DELETE | `/api/users/:id` | Owner only; removes (deactivates) a manager or employee |
 | GET, PATCH | `/api/notifications` | The signed-in user's own notifications |
 | GET | `/api/analytics` | Signed-in users, scoped by role |
 | GET | `/api/health` | Anyone |

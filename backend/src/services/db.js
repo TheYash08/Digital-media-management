@@ -171,6 +171,48 @@ const db = {
     return toUser(rows[0]) || null;
   },
 
+  // Creates a manager or employee. If the email belongs to a removed (inactive)
+  // member, that account is brought back with the new details instead.
+  // Throws an error with code 'EMAIL_TAKEN' if an active member already uses it.
+  async createUser({ name, email, passwordHash, role, department, managerId, title, avatarUrl }) {
+    return withTransaction(async (client) => {
+      const { rows: existing } = await client.query(
+        'SELECT id, is_active FROM users WHERE LOWER(email) = LOWER($1) FOR UPDATE',
+        [email]
+      );
+      if (existing[0]?.is_active) {
+        const err = new Error('An account with this email already exists.');
+        err.code = 'EMAIL_TAKEN';
+        throw err;
+      }
+
+      const values = [name, email, passwordHash, role, department || null, managerId || null, title || null, avatarUrl || null];
+      const { rows } = existing[0]
+        ? await client.query(
+            `UPDATE users SET name = $1, email = $2, password_hash = $3, role = $4, department = $5,
+                    manager_id = $6, title = $7, avatar_url = $8, is_active = TRUE
+             WHERE id = $9 RETURNING *`,
+            [...values, existing[0].id]
+          )
+        : await client.query(
+            `INSERT INTO users (id, name, email, password_hash, role, department, manager_id, title, avatar_url)
+             VALUES ($9, $1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+            [...values, newId(role === 'manager' ? 'user_mgr' : 'user_emp')]
+          );
+      return toUser(rows[0]);
+    });
+  },
+
+  // Removes a member by deactivating the account: they can no longer sign in,
+  // and their task history stays intact.
+  async deactivateUser(id) {
+    const { rows } = await query(
+      'UPDATE users SET is_active = FALSE WHERE id = $1 AND is_active RETURNING *',
+      [id]
+    );
+    return toUser(rows[0]) || null;
+  },
+
   // Tasks. Pass { details: false } to skip comments/attachments/activity.
   async getTasks(filter = {}, { details = true } = {}) {
     const where = [];

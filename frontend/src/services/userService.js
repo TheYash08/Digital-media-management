@@ -3,7 +3,9 @@ import api from './api';
 export const userService = {
   getUsers: (params = {}) => api.get('/users', params),
   getUserById: (id) => api.get(`/users/${id}`),
-  getTeam: () => api.get('/users/team')
+  getTeam: () => api.get('/users/team'),
+  createUser: (data) => api.post('/users', data),
+  removeUser: (id) => api.delete(`/users/${id}`)
 };
 
 export const notificationService = {

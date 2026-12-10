@@ -6,29 +6,35 @@ import {
   Users, 
   ArrowRight,
   ShieldCheck,
-  Search
+  Search,
+  UserPlus,
+  UserMinus
 } from 'lucide-react';
 import { DEPARTMENTS } from '../../utils/formatters';
+import { AddMemberModal, RemoveMemberModal } from '../../components/team/AddMemberModal';
 
 export const TeamPage = () => {
-  const { user } = useAuth();
+  const { user, isOwner } = useAuth();
   const navigate = useNavigate();
   const [teamData, setTeamData] = useState(null);
   const [selectedDept, setSelectedDept] = useState('all');
   const [search, setSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [memberToRemove, setMemberToRemove] = useState(null);
+
+  const loadTeam = async () => {
+    try {
+      const res = await userService.getTeam();
+      if (res.success) setTeamData(res);
+    } catch (err) {
+      console.error('Failed to load team data:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const loadTeam = async () => {
-      try {
-        const res = await userService.getTeam();
-        if (res.success) setTeamData(res);
-      } catch (err) {
-        console.error('Failed to load team data:', err);
-      } finally {
-        setIsLoading(false);
-      }
-    };
     loadTeam();
   }, []);
 
@@ -74,8 +80,19 @@ export const TeamPage = () => {
           </p>
         </div>
 
-        <div className="text-xs font-medium text-[#6B7280]">
-          Total Team: <strong className="text-[#111111]">{allMembers.length} members</strong>
+        <div className="flex items-center gap-3">
+          <div className="text-xs font-medium text-[#6B7280]">
+            Total Team: <strong className="text-[#111111]">{allMembers.length} members</strong>
+          </div>
+          {isOwner && (
+            <button
+              onClick={() => setShowAddModal(true)}
+              className="px-3 py-1.5 text-xs font-medium text-white bg-brand-dark hover:bg-[#3B0764] rounded inline-flex items-center gap-1.5 transition"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Add Member</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -186,17 +203,32 @@ export const TeamPage = () => {
                     </td>
 
                     <td className="py-3 px-4 whitespace-nowrap text-right">
-                      {member.role === 'employee' ? (
-                        <button
-                          onClick={() => navigate(`/tasks?search=${encodeURIComponent(member.name)}`)}
-                          className="px-2.5 py-1 text-xs font-medium text-brand-dark bg-[#F3E8FF] hover:bg-brand-light/30 rounded transition inline-flex items-center gap-1"
-                        >
-                          <span>View Tasks</span>
-                          <ArrowRight className="w-3 h-3" />
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-[#6B7280] italic">Leadership</span>
-                      )}
+                      <div className="inline-flex items-center gap-1.5">
+                        {member.role === 'employee' ? (
+                          <button
+                            onClick={() => navigate(`/tasks?search=${encodeURIComponent(member.name)}`)}
+                            className="px-2.5 py-1 text-xs font-medium text-brand-dark bg-[#F3E8FF] hover:bg-brand-light/30 rounded transition inline-flex items-center gap-1"
+                          >
+                            <span>View Tasks</span>
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                        ) : (
+                          !(isOwner && member.role === 'manager') && (
+                            <span className="text-[11px] text-[#6B7280] italic">Leadership</span>
+                          )
+                        )}
+                        {isOwner && member.role !== 'owner' && (
+                          <button
+                            onClick={() => setMemberToRemove(member)}
+                            title={`Remove ${member.name}`}
+                            aria-label={`Remove ${member.name}`}
+                            className="px-2 py-1 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded transition inline-flex items-center gap-1"
+                          >
+                            <UserMinus className="w-3 h-3" />
+                            <span>Remove</span>
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -205,6 +237,22 @@ export const TeamPage = () => {
           </table>
         </div>
       </div>
+
+      {showAddModal && (
+        <AddMemberModal
+          managers={managers || []}
+          onClose={() => setShowAddModal(false)}
+          onAdded={loadTeam}
+        />
+      )}
+
+      {memberToRemove && (
+        <RemoveMemberModal
+          member={memberToRemove}
+          onClose={() => setMemberToRemove(null)}
+          onRemoved={loadTeam}
+        />
+      )}
 
     </div>
   );

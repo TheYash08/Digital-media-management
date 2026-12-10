@@ -54,4 +54,40 @@ setInterval(() => {
   }
 }, WINDOW_MS).unref();
 
-module.exports = { loginRateLimit };
+// Sign-up limiter: each client IP may create SIGNUP_MAX accounts per hour.
+const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
+const SIGNUP_MAX = 5;
+const signups = new Map(); // ip -> { count, firstAt }
+
+const signupRateLimit = (req, res, next) => {
+  const now = Date.now();
+  const entry = signups.get(req.ip);
+  if (entry && now - entry.firstAt > SIGNUP_WINDOW_MS) signups.delete(req.ip);
+
+  const current = signups.get(req.ip);
+  if (current && current.count >= SIGNUP_MAX) {
+    const retryAfterSec = Math.ceil((current.firstAt + SIGNUP_WINDOW_MS - now) / 1000);
+    res.set('Retry-After', String(retryAfterSec));
+    return res.status(429).json({
+      success: false,
+      message: 'Too many accounts created from this network. Try again later.'
+    });
+  }
+
+  res.on('finish', () => {
+    if (res.statusCode !== 201) return;
+    const e = signups.get(req.ip);
+    if (e) e.count += 1;
+    else signups.set(req.ip, { count: 1, firstAt: Date.now() });
+  });
+  next();
+};
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, entry] of signups) {
+    if (now - entry.firstAt > SIGNUP_WINDOW_MS) signups.delete(ip);
+  }
+}, SIGNUP_WINDOW_MS).unref();
+
+module.exports = { loginRateLimit, signupRateLimit };

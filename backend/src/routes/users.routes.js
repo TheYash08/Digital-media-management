@@ -1,6 +1,7 @@
 const router = require("../utils/asyncRouter")();
 const db = require('../services/db');
 const { authenticateToken, requireRole } = require('../middleware/auth');
+const { validateMember, createMember } = require('../services/members');
 
 router.use(authenticateToken);
 
@@ -16,7 +17,8 @@ const sanitizeUser = (user, viewer) => {
 // GET /api/users (List all users or filtered by role/department)
 router.get('/', async (req, res) => {
   const { role, department, managerId } = req.query;
-  const users = await db.getUsers({ role, department, managerId });
+  // Removed (deactivated) members are left out.
+  const users = await db.getUsers({ role, department, managerId, isActive: true });
 
   const safeUsers = users.map(u => sanitizeUser(u, req.user));
 
@@ -62,6 +64,35 @@ router.get('/team', async (req, res) => {
     employees,
     all: userWithWorkload
   });
+});
+
+// POST /api/users (Owner adds a manager or employee)
+router.post('/', requireRole(['owner']), async (req, res) => {
+  const { error, member } = validateMember(req.body || {});
+  if (error) return res.status(400).json({ success: false, message: error });
+
+  const result = await createMember(member);
+  if (result.error) return res.status(result.status).json({ success: false, message: result.error });
+
+  return res.status(201).json({
+    success: true,
+    message: `${result.user.name} was added to the team.`,
+    user: sanitizeUser(result.user, req.user)
+  });
+});
+
+// DELETE /api/users/:id (Owner removes a manager or employee)
+router.delete('/:id', requireRole(['owner']), async (req, res) => {
+  const target = await db.getUserById(req.params.id);
+  if (!target || !target.isActive) {
+    return res.status(404).json({ success: false, message: 'Team member not found.' });
+  }
+  if (target.id === req.user.id || target.role === 'owner') {
+    return res.status(400).json({ success: false, message: 'Owners cannot be removed.' });
+  }
+
+  await db.deactivateUser(target.id);
+  return res.json({ success: true, message: `${target.name} was removed from the team.` });
 });
 
 // GET /api/users/:id

@@ -134,6 +134,21 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const signup = async (data) => {
+    try {
+      const res = await api.post('/auth/signup', data);
+      if (res.success && res.token) {
+        setStoredToken(res.token);
+        setToken(res.token);
+        setUser(res.user);
+        return { success: true, user: res.user };
+      }
+      throw new Error(res.message || 'Sign up failed');
+    } catch (err) {
+      return { success: false, message: err.message || 'Sign up failed' };
+    }
+  };
+
   const switchDemoUser = async (identifier, defaultPass = 'password123', role = '') => {
     setIsLoading(true);
     const result = await login(identifier, defaultPass, role);
@@ -162,6 +177,7 @@ export const AuthProvider = ({ children }) => {
     isAuthenticated: !!user,
     isLoading,
     login,
+    signup,
     logout,
     switchDemoUser,
     resetDemoData,

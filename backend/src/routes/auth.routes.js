@@ -3,7 +3,8 @@ const bcrypt = require('bcryptjs');
 const db = require('../services/db');
 const { generateToken } = require('../config/jwt');
 const { authenticateToken, requireRole } = require('../middleware/auth');
-const { loginRateLimit } = require('../middleware/loginRateLimit');
+const { loginRateLimit, signupRateLimit } = require('../middleware/loginRateLimit');
+const { validateMember, createMember } = require('../services/members');
 
 // POST /api/auth/login
 router.post('/login', loginRateLimit, async (req, res) => {
@@ -24,6 +25,12 @@ router.post('/login', loginRateLimit, async (req, res) => {
       return res.status(401).json({ 
         success: false, 
         message: 'No account found with this ID or Email.' 
+      });
+    }
+    if (!user.isActive) {
+      return res.status(401).json({
+        success: false,
+        message: 'This account has been removed. Contact the agency owner.'
       });
     }
 
@@ -77,6 +84,30 @@ router.post('/login', loginRateLimit, async (req, res) => {
       message: 'Authentication service error. Please try again.'
     });
   }
+});
+
+// POST /api/auth/signup (public: anyone can create a Manager or Employee account)
+router.post('/signup', signupRateLimit, async (req, res) => {
+  const { error, member } = validateMember({ ...(req.body || {}), managerId: '' });
+  if (error) return res.status(400).json({ success: false, message: error });
+
+  const result = await createMember(member);
+  if (result.error) return res.status(result.status).json({ success: false, message: result.error });
+
+  const { passwordHash, ...safeUserData } = result.user;
+  const token = generateToken({
+    id: safeUserData.id,
+    email: safeUserData.email,
+    role: safeUserData.role,
+    name: safeUserData.name
+  });
+
+  return res.status(201).json({
+    success: true,
+    message: 'Account created.',
+    token,
+    user: safeUserData
+  });
 });
 
 // GET /api/auth/me

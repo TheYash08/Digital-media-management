@@ -14,6 +14,7 @@ import TaskCreateModal from './components/tasks/TaskCreateModal';
 
 // Code-split pages for high performance and fast initial load
 const LoginPage = lazy(() => import('./pages/auth/LoginPage'));
+const SignupPage = lazy(() => import('./pages/auth/SignupPage'));
 const OwnerDashboard = lazy(() => import('./pages/owner/OwnerDashboard'));
 const ManagerDashboard = lazy(() => import('./pages/manager/ManagerDashboard'));
 const ApprovalsPage = lazy(() => import('./pages/manager/ApprovalsPage'));
@@ -135,6 +136,7 @@ function App() {
             <Routes>
               {/* Public Auth Route */}
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/signup" element={<SignupPage />} />
 
               {/* Protected Routes */}
               <Route
