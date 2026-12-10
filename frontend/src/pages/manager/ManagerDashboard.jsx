@@ -260,6 +260,10 @@ export const ManagerDashboard = ({ onOpenCreateTask }) => {
           task={selectedTask}
           assignee={team.find(u => u.id === selectedTask.assignedTo)}
           manager={user}
+          onTaskDeleted={() => {
+            loadData();
+            setSelectedTask(null);
+          }}
           onTaskUpdated={() => {
             loadData();
             setSelectedTask(null);

@@ -219,6 +219,10 @@ export const ApprovalsPage = () => {
             setSelectedTask(updated);
             loadApprovals();
           }}
+          onTaskDeleted={() => {
+            setSelectedTask(null);
+            loadApprovals();
+          }}
         />
       )}
 

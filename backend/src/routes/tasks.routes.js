@@ -22,6 +22,12 @@ const canAccessTask = async (user, task) => {
 const denyTaskAccess = (res) =>
   res.status(403).json({ success: false, message: 'You do not have access to this task.' });
 
+// An employee who can receive work: exists, is an employee, and hasn't been removed.
+const getAssignableEmployee = async (id) => {
+  const user = await db.getUserById(id);
+  return user && user.role === 'employee' && user.isActive ? user : null;
+};
+
 const TASK_TYPES = ['video_editing', 'graphic_design', 'motion_graphics'];
 const URGENCIES = ['low', 'medium', 'high'];
 
@@ -72,10 +78,8 @@ router.get('/:id', async (req, res) => {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
 
-  // Security check: If employee, ensure task is assigned to them
-  if (req.user.role === 'employee' && task.assignedTo !== req.user.id) {
-    return res.status(403).json({ success: false, message: 'Access forbidden. You do not have permission to view this task.' });
-  }
+  // Same scoping as the task list: employees see their own tasks, managers their team's.
+  if (!(await canAccessTask(req.user, task))) return denyTaskAccess(res);
 
   return res.json({
     success: true,
@@ -100,9 +104,9 @@ router.post('/', requireRole(['owner', 'manager']), async (req, res) => {
   }
 
   // Verify assigned employee exists
-  const employee = await db.getUserById(assignedTo);
-  if (!employee || employee.role !== 'employee') {
-    return res.status(400).json({ success: false, message: 'Invalid assigned employee.' });
+  const employee = await getAssignableEmployee(assignedTo);
+  if (!employee) {
+    return res.status(400).json({ success: false, message: 'Choose an active employee to assign this task to.' });
   }
 
   const newTask = await db.createTask({
@@ -140,17 +144,30 @@ router.patch('/:id', requireRole(['owner', 'manager']), async (req, res) => {
   if (invalid) {
     return res.status(400).json({ success: false, message: invalid });
   }
-  if (allowedUpdates.assignedTo !== undefined) {
-    const assignee = await db.getUserById(allowedUpdates.assignedTo);
-    if (!assignee || assignee.role !== 'employee') {
-      return res.status(400).json({ success: false, message: 'Invalid assigned employee.' });
+  let newAssignee = null;
+  if (allowedUpdates.assignedTo !== undefined && allowedUpdates.assignedTo !== task.assignedTo) {
+    newAssignee = await getAssignableEmployee(allowedUpdates.assignedTo);
+    if (!newAssignee) {
+      return res.status(400).json({ success: false, message: 'Choose an active employee to assign this task to.' });
     }
   }
 
   const updatedTask = await db.updateTask(req.params.id, allowedUpdates, req.user, {
-    action: 'TASK_UPDATED',
-    message: `${req.user.name} updated task specifications.`
+    action: newAssignee ? 'TASK_REASSIGNED' : 'TASK_UPDATED',
+    message: newAssignee
+      ? `${req.user.name} reassigned this task to ${newAssignee.name}.`
+      : `${req.user.name} updated task specifications.`
   });
+
+  if (newAssignee) {
+    await db.createNotification({
+      recipientId: newAssignee.id,
+      type: 'TASK_ASSIGNED',
+      title: 'New Task Assigned',
+      message: `${req.user.name} assigned you "${updatedTask.title}".`,
+      taskId: task.id
+    });
+  }
 
   return res.json({
     success: true,
@@ -188,6 +205,7 @@ router.post('/:id/start', async (req, res) => {
   if (req.user.role === 'employee' && task.assignedTo !== req.user.id) {
     return res.status(403).json({ success: false, message: 'You can only start tasks assigned to you.' });
   }
+  if (!(await canAccessTask(req.user, task))) return denyTaskAccess(res);
 
   if (task.status !== 'not_started' && task.status !== 'changes_requested') {
     return res.status(400).json({
@@ -221,6 +239,7 @@ router.post('/:id/submit', async (req, res) => {
   if (req.user.role === 'employee' && task.assignedTo !== req.user.id) {
     return res.status(403).json({ success: false, message: 'You can only submit tasks assigned to you.' });
   }
+  if (!(await canAccessTask(req.user, task))) return denyTaskAccess(res);
 
   if (task.status !== 'in_progress') {
     return res.status(400).json({
@@ -246,9 +265,10 @@ router.post('/:id/submit', async (req, res) => {
   });
 
   // Notify manager
-  if (task.managerId) {
+  const reviewerId = task.managerId || task.createdBy;
+  if (reviewerId) {
     await db.createNotification({
-      recipientId: task.managerId,
+      recipientId: reviewerId,
       type: 'TASK_SUBMITTED',
       title: 'Task Submitted for Review',
       message: `${req.user.name} submitted "${task.title}" for approval.`,

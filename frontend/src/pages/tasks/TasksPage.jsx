@@ -350,6 +350,10 @@ export const TasksPage = () => {
             setSelectedTask(updated);
             loadTasksAndUsers();
           }}
+          onTaskDeleted={() => {
+            setSelectedTask(null);
+            loadTasksAndUsers();
+          }}
         />
       )}
 

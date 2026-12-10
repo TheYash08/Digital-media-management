@@ -22,7 +22,8 @@ import {
   Download, 
   Upload, 
   History,
-  CheckCircle2
+  CheckCircle2,
+  Trash2
 } from 'lucide-react';
 import RequestChangesModal from './RequestChangesModal';
 import taskService from '../../services/taskService';
@@ -34,7 +35,8 @@ export const TaskDetailModal = ({
   task, 
   assignee, 
   manager, 
-  onTaskUpdated 
+  onTaskUpdated,
+  onTaskDeleted
 }) => {
   const { user, isOwner, isManager, isEmployee } = useAuth();
   const { showToast } = useNotifications();
@@ -49,6 +51,8 @@ export const TaskDetailModal = ({
 
   const isAssignedEmployee = user?.id === task.assignedTo;
   const canManage = isOwner || isManager;
+  // Mirrors the server rule: owners delete any task, managers the ones they created or manage.
+  const canDelete = !!onTaskDeleted && (isOwner || (isManager && (task.createdBy === user?.id || task.managerId === user?.id)));
   const dept = DEPARTMENTS[task.type] || { label: 'General Task' };
 
   const isOverdue = task.deadline && isPast(new Date(task.deadline)) && !isToday(new Date(task.deadline)) && task.status !== 'finished';
@@ -98,6 +102,22 @@ export const TaskDetailModal = ({
       }
     } catch (err) {
       showToast(err.message || 'Failed to approve task', 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!window.confirm(`Delete "${task.title}"? This removes its comments, files and history and cannot be undone.`)) return;
+    setIsSubmitting(true);
+    try {
+      const res = await taskService.deleteTask(task.id);
+      if (res.success) {
+        showToast('Task deleted', 'success');
+        onTaskDeleted(task.id);
+      }
+    } catch (err) {
+      showToast(err.message || 'Failed to delete task', 'error');
     } finally {
       setIsSubmitting(false);
     }
@@ -487,6 +507,17 @@ export const TaskDetailModal = ({
                     </span>
                   )}
                 </>
+              )}
+
+              {canDelete && (
+                <button
+                  onClick={handleDelete}
+                  disabled={isSubmitting}
+                  className="mr-auto px-3 py-1.5 bg-white border border-red-300 text-red-700 hover:bg-red-50 text-xs font-medium rounded transition inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Task</span>
+                </button>
               )}
 
               {/* Manager & Owner Controls */}
