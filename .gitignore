@@ -26,3 +26,6 @@ report-assets/
 *.log
 .DS_Store
 Thumbs.db
+
+# Reports and other documents stay out of the repo
+*.pdf
