@@ -45,6 +45,9 @@ export const ManagerDashboard = ({ onOpenCreateTask }) => {
 
   useEffect(() => {
     loadData();
+    // The header's "New Task" modal lives in App.jsx and announces new tasks with this event.
+    window.addEventListener('task-created', loadData);
+    return () => window.removeEventListener('task-created', loadData);
   }, []);
 
   if (isLoading || !analyticsData) {
@@ -108,8 +111,10 @@ export const ManagerDashboard = ({ onOpenCreateTask }) => {
         
         <div className="bg-white p-3 rounded border border-[#E5E7EB] shadow-subtle">
           <div className="text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider mb-1">Active Tasks</div>
-          <div className="text-2xl font-bold text-[#4C1D95]">{summary.inProgress + summary.notStarted}</div>
-          <div className="text-[11px] text-[#9CA3AF] mt-0.5">{summary.inProgress} in progress, {summary.notStarted} queued</div>
+          <div className="text-2xl font-bold text-[#4C1D95]">{summary.inProgress + summary.notStarted + summary.changesRequested}</div>
+          <div className="text-[11px] text-[#9CA3AF] mt-0.5">
+            {summary.inProgress} in progress, {summary.notStarted} queued{summary.changesRequested > 0 ? `, ${summary.changesRequested} in rework` : ''}
+          </div>
         </div>
 
         <div className="bg-white p-3 rounded border border-[#E5E7EB] shadow-subtle">

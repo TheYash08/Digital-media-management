@@ -72,6 +72,8 @@ export const TasksPage = () => {
 
   useEffect(() => {
     loadTasksAndUsers();
+    window.addEventListener('task-created', loadTasksAndUsers);
+    return () => window.removeEventListener('task-created', loadTasksAndUsers);
   }, [statusFilter, urgencyFilter, typeFilter, search]);
 
   const handleResetFilters = () => {

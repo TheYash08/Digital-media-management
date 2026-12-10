@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { 
@@ -46,6 +46,15 @@ export const TaskDetailModal = ({
   const [showSubmitPrompt, setShowSubmitPrompt] = useState(false);
   const [showRequestChangesModal, setShowRequestChangesModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !showRequestChangesModal) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, showRequestChangesModal, onClose]);
 
   if (!isOpen || !task) return null;
 

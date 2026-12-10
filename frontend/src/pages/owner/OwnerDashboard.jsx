@@ -31,6 +31,8 @@ export const OwnerDashboard = ({ onOpenCreateTask }) => {
       }
     };
     loadDashboardData();
+    window.addEventListener('task-created', loadDashboardData);
+    return () => window.removeEventListener('task-created', loadDashboardData);
   }, []);
 
   if (isLoading || !analyticsData) {
