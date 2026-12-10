@@ -133,7 +133,8 @@ Run these from the repository root.
 ```text
 .
 ├── backend/
-│   ├── server.js              Express app, CORS and route mounting
+│   ├── app.js                 Express app, CORS and route mounting
+│   ├── server.js              Starts the app on a port (local use)
 │   ├── .env.example           Environment template
 │   ├── scripts/db-setup.js    Creates tables and loads data
 │   └── src/
@@ -145,6 +146,7 @@ Run these from the repository root.
 │       ├── routes/            auth, tasks, users, notifications, analytics
 │       ├── services/db.js     Data access layer (all SQL lives here)
 │       └── utils/             Async-safe Express router
+├── api/index.js               Vercel function entry (wraps backend/app.js)
 ├── frontend/
 │   ├── public/                PWA manifest, service worker, icons
 │   └── src/
@@ -152,7 +154,8 @@ Run these from the repository root.
 │       ├── context/           Auth and notification state
 │       ├── pages/             One folder per screen
 │       └── services/          API client
-└── package.json               Root scripts
+├── package.json               Root scripts
+└── vercel.json                Vercel build and routing
 ```
 
 ## API overview
@@ -195,8 +198,23 @@ To start fresh, either:
 - sign in as an Owner and use **Reset Demo Seed** (in the Switch Role dialog) or **Reset Data** (on the Profile page), or
 - run `npm run db:setup --prefix backend`.
 
+## Deploying to Vercel
+
+The repository is ready for Vercel's free Hobby plan. `vercel.json` builds the frontend into static files, and `api/index.js` runs the same Express app as a serverless function for every `/api` request. Both are served from one address, so no CORS setup is needed.
+
+1. Push the repository to GitHub.
+2. On [vercel.com](https://vercel.com), choose **Add New → Project** and import the repository. Leave the build settings as they are; `vercel.json` supplies them.
+3. Before deploying, open **Environment Variables** and add `JWT_SECRET` (a new random value, generated as in Getting started).
+4. Deploy. The site loads, but signing in fails until the database is connected in the next step; that's expected.
+5. In the project, open **Storage**, choose your Neon database and **Connect**. This adds `DATABASE_URL` to the project.
+6. Redeploy (**Deployments → ⋯ → Redeploy**) so the function picks up `DATABASE_URL`.
+7. If the database is empty, run `npm run db:setup --prefix backend` once from your computer with the same `DATABASE_URL`.
+
+The function runs in Singapore (`sin1` in `vercel.json`), next to the Neon database's region. If your database is in a different region, change `regions` to the nearest [Vercel region](https://vercel.com/docs/edge-network/regions).
+
 ## Production notes
 
-- `npm run build` produces static files in `frontend/dist`. The backend does not serve them. Host them on any static host or reverse proxy that forwards `/api` to the backend.
-- Set `DATABASE_URL`, `JWT_SECRET` and `CORS_ORIGIN` on the host. Use a fresh `JWT_SECRET`, and set `CORS_ORIGIN` to the site's real address.
+- Locally, `npm start` runs `backend/server.js`, which serves only the API. On other hosts, serve `frontend/dist` as static files and forward `/api` to the backend.
+- Set `DATABASE_URL` and `JWT_SECRET` on the host. Use a fresh `JWT_SECRET`. Set `CORS_ORIGIN` only if the frontend is served from a different address than the API.
+- The login rate limiter keeps its counts in memory, so on Vercel each function instance counts separately. It still slows down password guessing, but it isn't a hard limit.
 - Attachments store only a file name and a link; no file upload storage is set up.
