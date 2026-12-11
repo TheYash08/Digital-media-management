@@ -5,6 +5,7 @@ import taskService from '../../services/taskService';
 import userService from '../../services/userService';
 import TaskCard from '../../components/tasks/TaskCard';
 import TaskFilters from '../../components/tasks/TaskFilters';
+import { sortTasks, isValidTaskSort, loadSavedTaskSort, saveTaskSort } from '../../utils/taskSort';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
 import EmptyState from '../../components/common/EmptyState';
@@ -41,6 +42,15 @@ export const TasksPage = () => {
   const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || '');
   const [urgencyFilter, setUrgencyFilter] = useState(searchParams.get('urgency') || '');
   const [typeFilter, setTypeFilter] = useState(searchParams.get('type') || '');
+  // A ?sort= link wins; otherwise use the order this person picked last time.
+  const [sortBy, setSortByState] = useState(() => {
+    const fromUrl = searchParams.get('sort');
+    return isValidTaskSort(fromUrl) ? fromUrl : loadSavedTaskSort();
+  });
+  const setSortBy = (value) => {
+    setSortByState(value);
+    saveTaskSort(value);
+  };
 
   const loadTasksAndUsers = async () => {
     try {
@@ -99,7 +109,7 @@ export const TasksPage = () => {
     return tasks;
   };
 
-  const filteredTasks = getTabFilteredTasks();
+  const filteredTasks = sortTasks(getTabFilteredTasks(), sortBy);
 
   const handleSelectAll = (e) => {
     if (e.target.checked) {
@@ -189,6 +199,8 @@ export const TasksPage = () => {
         setTypeFilter={setTypeFilter}
         viewMode={viewMode}
         setViewMode={setViewMode}
+        sortBy={sortBy}
+        setSortBy={setSortBy}
         onReset={handleResetFilters}
       />
 
@@ -290,6 +302,11 @@ export const TasksPage = () => {
                         <span className={`text-xs ${isOverdue ? 'text-red-600 font-semibold' : isDueToday ? 'text-amber-700 font-semibold' : 'text-[#6B7280]'}`}>
                           {task.deadline ? format(new Date(task.deadline), 'dd MMM yyyy') : 'No deadline'}
                         </span>
+                        {task.createdAt && (
+                          <span className="block text-[10px] text-[#9CA3AF] mt-0.5">
+                            Added {format(new Date(task.createdAt), 'dd MMM yyyy')}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
                         <button

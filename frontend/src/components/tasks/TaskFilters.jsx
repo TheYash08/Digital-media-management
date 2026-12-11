@@ -1,6 +1,7 @@
 import React from 'react';
 import { Search, X, LayoutGrid, List } from 'lucide-react';
 import { TASK_STATUSES, TASK_URGENCIES, DEPARTMENTS } from '../../utils/formatters';
+import TaskSortSelect from './TaskSortSelect';
 
 export const TaskFilters = ({ 
   search, 
@@ -13,6 +14,8 @@ export const TaskFilters = ({
   setTypeFilter,
   viewMode,
   setViewMode,
+  sortBy,
+  setSortBy,
   onReset
 }) => {
   const hasActiveFilters = search || statusFilter || urgencyFilter || typeFilter;
@@ -80,6 +83,8 @@ export const TaskFilters = ({
             <option value="graphic_design">Graphic Design</option>
             <option value="motion_graphics">Motion Graphics</option>
           </select>
+
+          {setSortBy && <TaskSortSelect value={sortBy} onChange={setSortBy} />}
 
           {hasActiveFilters && (
             <button

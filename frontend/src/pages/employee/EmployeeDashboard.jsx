@@ -15,6 +15,8 @@ import {
   ArrowUpRight
 } from 'lucide-react';
 import TaskCard from '../../components/tasks/TaskCard';
+import TaskSortSelect from '../../components/tasks/TaskSortSelect';
+import { sortTasks, loadSavedTaskSort, saveTaskSort } from '../../utils/taskSort';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import EmptyState from '../../components/common/EmptyState';
 import { TaskCardSkeleton } from '../../components/common/Skeleton';
@@ -28,6 +30,11 @@ export const EmployeeDashboard = () => {
   const [selectedTask, setSelectedTask] = useState(null);
   const [activeCategory, setActiveCategory] = useState('all'); // 'all' | 'today' | 'in_progress' | 'shared_for_approval' | 'changes_requested' | 'finished'
   const [viewMode, setViewMode] = useState('table'); // 'table' | 'grid'
+  const [sortBy, setSortByState] = useState(loadSavedTaskSort);
+  const setSortBy = (value) => {
+    setSortByState(value);
+    saveTaskSort(value);
+  };
   const [isLoading, setIsLoading] = useState(true);
 
   const loadEmployeeData = async () => {
@@ -82,7 +89,7 @@ export const EmployeeDashboard = () => {
     }
   };
 
-  const displayedTasks = getFilteredTasks();
+  const displayedTasks = sortTasks(getFilteredTasks(), sortBy);
 
   return (
     <div className="space-y-5">
@@ -204,6 +211,9 @@ export const EmployeeDashboard = () => {
             ))}
           </div>
 
+          <div className="flex items-center gap-2 self-end sm:self-auto">
+          <TaskSortSelect value={sortBy} onChange={setSortBy} />
+
           {/* View mode toggle */}
           <div className="flex items-center gap-1 border border-[#E5E7EB] rounded p-0.5 bg-[#F7F7F8] self-end sm:self-auto text-xs">
             <button
@@ -218,6 +228,7 @@ export const EmployeeDashboard = () => {
             >
               Card View
             </button>
+          </div>
           </div>
         </div>
       </div>
