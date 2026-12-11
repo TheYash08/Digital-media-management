@@ -28,6 +28,17 @@ const getAssignableEmployee = async (id) => {
   return user && user.role === 'employee' && user.isActive ? user : null;
 };
 
+// A task's client must exist; archived clients can't get new work.
+// Returns an error message or null. clientId null/'' means "no client".
+const checkClient = async (clientId) => {
+  if (clientId === null || clientId === '' || clientId === undefined) return null;
+  if (typeof clientId !== 'string') return 'Invalid client.';
+  const client = await db.getClientById(clientId);
+  if (!client) return 'That client does not exist.';
+  if (client.status === 'archived') return 'That client is archived. Reactivate it to add work.';
+  return null;
+};
+
 const TASK_TYPES = ['video_editing', 'graphic_design', 'motion_graphics'];
 const URGENCIES = ['low', 'medium', 'high'];
 
@@ -50,7 +61,7 @@ const validateTaskFields = (fields) => {
 
 // GET /api/tasks (Filtered by role and query params)
 router.get('/', async (req, res) => {
-  const { status, urgency, type, assignedTo, managerId, search } = req.query;
+  const { status, urgency, type, assignedTo, managerId, search, clientId } = req.query;
 
   const tasks = await db.getTasks({
     role: req.user.role,
@@ -60,7 +71,8 @@ router.get('/', async (req, res) => {
     type,
     assignedTo,
     managerId,
-    search
+    search,
+    clientId
   });
 
   return res.json({
@@ -89,7 +101,7 @@ router.get('/:id', async (req, res) => {
 
 // POST /api/tasks (Manager and Owner only)
 router.post('/', requireRole(['owner', 'manager']), async (req, res) => {
-  const { title, description, type, assignedTo, deadline, urgency } = req.body;
+  const { title, description, type, assignedTo, deadline, urgency, clientId } = req.body;
 
   if (!title || !type || !assignedTo || !deadline) {
     return res.status(400).json({
@@ -104,6 +116,11 @@ router.post('/', requireRole(['owner', 'manager']), async (req, res) => {
   }
 
   // Verify assigned employee exists
+  const clientError = await checkClient(clientId);
+  if (clientError) {
+    return res.status(400).json({ success: false, message: clientError });
+  }
+
   const employee = await getAssignableEmployee(assignedTo);
   if (!employee) {
     return res.status(400).json({ success: false, message: 'Choose an active employee to assign this task to.' });
@@ -116,6 +133,7 @@ router.post('/', requireRole(['owner', 'manager']), async (req, res) => {
     assignedTo,
     deadline,
     urgency: urgency || 'medium',
+    clientId: clientId || null,
     managerId: req.user.role === 'manager' ? req.user.id : (employee.managerId || req.user.id)
   }, req.user);
 
@@ -138,6 +156,13 @@ router.patch('/:id', requireRole(['owner', 'manager']), async (req, res) => {
   const allowedUpdates = {};
   for (const field of ['title', 'description', 'type', 'assignedTo', 'deadline', 'urgency']) {
     if (req.body[field] !== undefined) allowedUpdates[field] = req.body[field];
+  }
+  if (req.body.clientId !== undefined && req.body.clientId !== task.clientId) {
+    const clientError = await checkClient(req.body.clientId);
+    if (clientError) {
+      return res.status(400).json({ success: false, message: clientError });
+    }
+    allowedUpdates.clientId = req.body.clientId || null;
   }
 
   const invalid = validateTaskFields(allowedUpdates);

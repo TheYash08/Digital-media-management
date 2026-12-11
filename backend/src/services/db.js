@@ -32,6 +32,8 @@ const toTask = (r) => r && ({
   createdBy: r.created_by,
   managerId: r.manager_id,
   assignedTo: r.assigned_to,
+  clientId: r.client_id || null,
+  clientName: r.client_name || null,
   status: r.status,
   urgency: r.urgency,
   deadline: r.deadline,
@@ -46,6 +48,78 @@ const toTask = (r) => r && ({
     activity: r.activity || []
   })
 });
+
+const toClient = (r) => r && ({
+  id: r.id,
+  name: r.name,
+  industry: r.industry,
+  contactName: r.contact_name,
+  contactEmail: r.contact_email,
+  contactPhone: r.contact_phone,
+  website: r.website,
+  socials: r.socials || {},
+  notes: r.notes,
+  status: r.status,
+  createdBy: r.created_by,
+  createdAt: r.created_at
+});
+
+// Work numbers for each client, computed from its linked tasks.
+const CLIENT_STATS = `
+  SELECT cl.*,
+    COUNT(t.id)::int AS total_tasks,
+    COUNT(t.id) FILTER (WHERE t.status <> 'finished')::int AS active_tasks,
+    COUNT(t.id) FILTER (WHERE t.status = 'shared_for_approval')::int AS review_tasks,
+    COUNT(t.id) FILTER (WHERE t.status = 'finished')::int AS finished_tasks,
+    COUNT(t.id) FILTER (WHERE t.status <> 'finished' AND t.deadline < NOW())::int AS overdue_tasks,
+    MIN(t.deadline) FILTER (WHERE t.status <> 'finished' AND t.deadline >= NOW()) AS next_deadline,
+    COALESCE((
+      SELECT json_agg(json_build_object('id', u.id, 'name', u.name, 'title', u.title,
+                                        'avatarUrl', u.avatar_url, 'department', u.department,
+                                        'activeTasks', w.active, 'totalTasks', w.total)
+                      ORDER BY w.active DESC, u.name)
+      FROM (SELECT t2.assigned_to AS uid,
+                   COUNT(*) FILTER (WHERE t2.status <> 'finished') AS active,
+                   COUNT(*) AS total
+            FROM tasks t2 WHERE t2.client_id = cl.id AND t2.assigned_to IS NOT NULL
+            GROUP BY t2.assigned_to) w
+      JOIN users u ON u.id = w.uid
+    ), '[]'::json) AS team
+  FROM clients cl
+  LEFT JOIN tasks t ON t.client_id = cl.id`;
+
+const toClientWithStats = (r) => r && ({
+  ...toClient(r),
+  stats: {
+    total: r.total_tasks,
+    active: r.active_tasks,
+    inReview: r.review_tasks,
+    finished: r.finished_tasks,
+    overdue: r.overdue_tasks,
+    nextDeadline: r.next_deadline
+  },
+  team: r.team || []
+});
+
+// Client fields a caller may set (camelCase -> column).
+const CLIENT_COLUMNS = {
+  name: 'name',
+  industry: 'industry',
+  contactName: 'contact_name',
+  contactEmail: 'contact_email',
+  contactPhone: 'contact_phone',
+  website: 'website',
+  socials: 'socials',
+  notes: 'notes',
+  status: 'status'
+};
+
+const clientNameTaken = (err) => {
+  if (err.code !== '23505') return err;
+  const e = new Error('A client with this name already exists.');
+  e.code = 'CLIENT_NAME_TAKEN';
+  return e;
+};
 
 const toComment = (r) => ({
   id: r.id,
@@ -79,8 +153,10 @@ const toNotification = (r) => ({
 });
 
 // Task with its comments, attachments and activity nested as JSON arrays.
+const CLIENT_NAME = '(SELECT cl.name FROM clients cl WHERE cl.id = t.client_id) AS client_name';
+
 const TASK_WITH_DETAILS = `
-  SELECT t.*,
+  SELECT t.*, ${CLIENT_NAME},
     COALESCE((SELECT json_agg(json_build_object(
         'id', c.id, 'userId', c.user_id, 'userName', c.user_name, 'userRole', c.user_role,
         'content', c.content, 'isChangeRequest', c.is_change_request, 'createdAt', c.created_at
@@ -102,6 +178,7 @@ const TASK_UPDATABLE = {
   type: 'type',
   assignedTo: 'assigned_to',
   managerId: 'manager_id',
+  clientId: 'client_id',
   status: 'status',
   urgency: 'urgency',
   deadline: 'deadline',
@@ -246,12 +323,14 @@ const db = {
     if (filter.type) where.push(`LOWER(t.type) = LOWER(${p(filter.type)})`);
     if (filter.assignedTo) where.push(`t.assigned_to = ${p(filter.assignedTo)}`);
     if (filter.managerId) where.push(`t.manager_id = ${p(filter.managerId)}`);
+    if (filter.clientId === 'none') where.push('t.client_id IS NULL');
+    else if (filter.clientId) where.push(`t.client_id = ${p(filter.clientId)}`);
     if (filter.search) {
       const s = p(filter.search.toLowerCase());
       where.push(`(POSITION(${s} IN LOWER(t.title)) > 0 OR POSITION(${s} IN LOWER(t.description)) > 0)`);
     }
 
-    const base = details ? TASK_WITH_DETAILS : 'SELECT t.* FROM tasks t';
+    const base = details ? TASK_WITH_DETAILS : `SELECT t.*, ${CLIENT_NAME} FROM tasks t`;
     const { rows } = await query(
       `${base} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY t.created_at DESC, t.id`,
       params
@@ -267,8 +346,8 @@ const db = {
     return withTransaction(async (client) => {
       const id = newId('task');
       await client.query(
-        `INSERT INTO tasks (id, title, description, type, created_by, manager_id, assigned_to, urgency, deadline)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        `INSERT INTO tasks (id, title, description, type, created_by, manager_id, assigned_to, urgency, deadline, client_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
         [
           id,
           taskData.title,
@@ -278,7 +357,8 @@ const db = {
           taskData.managerId || creatorUser.id,
           taskData.assignedTo,
           taskData.urgency || 'medium',
-          taskData.deadline
+          taskData.deadline,
+          taskData.clientId || null
         ]
       );
 
@@ -412,12 +492,76 @@ const db = {
 
   // Replace everything with a dataset ({ users, tasks, notifications }, same shape
   // as the old data.json). Defaults to the built-in demo seed. Runs in one transaction.
+  // Clients
+  async getClients() {
+    const { rows } = await query(
+      `${CLIENT_STATS}
+       GROUP BY cl.id
+       ORDER BY CASE cl.status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, LOWER(cl.name)`
+    );
+    return rows.map(toClientWithStats);
+  },
+
+  async getClientById(id) {
+    const { rows } = await query(`${CLIENT_STATS} WHERE cl.id = $1 GROUP BY cl.id`, [id]);
+    return toClientWithStats(rows[0]) || null;
+  },
+
+  async createClient(data, creatorUser) {
+    const id = newId('client');
+    const columns = ['id', 'created_by'];
+    const params = [id, creatorUser?.id || null];
+    for (const [key, column] of Object.entries(CLIENT_COLUMNS)) {
+      if (data[key] !== undefined) {
+        columns.push(column);
+        params.push(key === 'socials' ? JSON.stringify(data[key]) : data[key]);
+      }
+    }
+    const placeholders = params.map((_, i) => `$${i + 1}`).join(', ');
+    try {
+      await query(`INSERT INTO clients (${columns.join(', ')}) VALUES (${placeholders})`, params);
+    } catch (err) {
+      throw clientNameTaken(err);
+    }
+    return this.getClientById(id);
+  },
+
+  async updateClient(id, data) {
+    const sets = [];
+    const params = [];
+    for (const [key, column] of Object.entries(CLIENT_COLUMNS)) {
+      if (data[key] !== undefined) {
+        params.push(key === 'socials' ? JSON.stringify(data[key]) : data[key]);
+        sets.push(`${column} = $${params.length}`);
+      }
+    }
+    if (sets.length) {
+      params.push(id);
+      try {
+        const res = await query(`UPDATE clients SET ${sets.join(', ')} WHERE id = $${params.length}`, params);
+        if (res.rowCount === 0) return null;
+      } catch (err) {
+        throw clientNameTaken(err);
+      }
+    }
+    return this.getClientById(id);
+  },
+
+  // Deletes the client. Its tasks stay and just lose the link.
+  async deleteClient(id) {
+    return withTransaction(async (client) => {
+      const unlinked = (await client.query('UPDATE tasks SET client_id = NULL WHERE client_id = $1', [id])).rowCount;
+      const res = await client.query('DELETE FROM clients WHERE id = $1', [id]);
+      return res.rowCount ? { unlinked } : null;
+    });
+  },
+
   async seed(dataset = { users: seedUsers, tasks: seedTasks, notifications: seedNotifications }) {
     const { users = [], tasks = [], notifications = [] } = dataset;
 
     await withTransaction(async (client) => {
       await client.query(
-        'TRUNCATE notifications, task_activity, task_attachments, task_comments, tasks, users'
+        'TRUNCATE notifications, task_activity, task_attachments, task_comments, tasks, clients, users'
       );
 
       for (const u of users) {

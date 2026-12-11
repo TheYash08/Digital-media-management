@@ -13,7 +13,8 @@ import {
   FileCheck2,
   Settings,
   FolderKanban,
-  ShieldAlert
+  ShieldAlert,
+  Building2
 } from 'lucide-react';
 
 export const Sidebar = ({ onOpenCreateTask }) => {
@@ -23,8 +24,9 @@ export const Sidebar = ({ onOpenCreateTask }) => {
   const workspaceNav = [
     { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
     { label: 'Tasks', to: '/tasks', icon: CheckSquare },
+    // Approvals live in the Tasks page's "For Approval" tab, so they have no menu entry.
+    ...(isOwner ? [{ label: 'Clients', to: '/clients', icon: Building2 }] : []),
     ...(isOwner || isManager ? [
-      { label: 'Approvals', to: '/approvals', icon: FileCheck2 },
       { label: 'Team', to: '/team', icon: Users },
       { label: 'Analytics', to: '/analytics', icon: BarChart3 },
     ] : [

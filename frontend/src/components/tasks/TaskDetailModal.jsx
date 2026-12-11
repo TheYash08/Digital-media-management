@@ -449,8 +449,13 @@ export const TaskDetailModal = ({
                   <span className="text-[#6B7280] text-[11px] block mb-1">Assigned Manager</span>
                   <div className="flex items-center gap-1.5 font-medium text-[#111111]">
                     <ShieldCheck className="w-3.5 h-3.5 text-brand-dark" />
-                    <span>{manager?.name || 'Amit (Lead Manager)'}</span>
+                    <span>{manager?.name || 'Not set'}</span>
                   </div>
+                </div>
+
+                <div className="pt-2">
+                  <span className="text-[#6B7280] text-[11px] block mb-1">Client</span>
+                  <div className="font-medium text-[#111111]">{task.clientName || 'No client'}</div>
                 </div>
 
                 <div className="pt-2">

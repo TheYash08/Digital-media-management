@@ -3,9 +3,11 @@ import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import taskService from '../../services/taskService';
 import userService from '../../services/userService';
+import clientService from '../../services/clientService';
 import { X, AlertCircle } from 'lucide-react';
 
-export const TaskCreateModal = ({ isOpen, onClose, onTaskCreated }) => {
+// defaultClientId pre-selects a client, e.g. when creating work from a client's page.
+export const TaskCreateModal = ({ isOpen, onClose, onTaskCreated, defaultClientId = '' }) => {
   const { user } = useAuth();
   const { showToast } = useNotifications();
   const [employees, setEmployees] = useState([]);
@@ -19,6 +21,8 @@ export const TaskCreateModal = ({ isOpen, onClose, onTaskCreated }) => {
   const [urgency, setUrgency] = useState('medium');
   const [deadline, setDeadline] = useState('');
   const [error, setError] = useState('');
+  const [clients, setClients] = useState([]);
+  const [clientId, setClientId] = useState(defaultClientId);
 
   // Fetch employees list
   useEffect(() => {
@@ -37,6 +41,11 @@ export const TaskCreateModal = ({ isOpen, onClose, onTaskCreated }) => {
         }
       };
       loadEmployees();
+
+      setClientId(defaultClientId);
+      clientService.getClients()
+        .then((res) => setClients((res.clients || []).filter((c) => c.status !== 'archived')))
+        .catch(() => setClients([]));
 
       // Set default deadline to 3 days from today at 18:00
       const defaultDate = new Date();
@@ -65,7 +74,8 @@ export const TaskCreateModal = ({ isOpen, onClose, onTaskCreated }) => {
         type,
         assignedTo,
         urgency,
-        deadline: new Date(deadline).toISOString()
+        deadline: new Date(deadline).toISOString(),
+        clientId: clientId || null
       });
 
       if (res.success) {
@@ -171,6 +181,22 @@ export const TaskCreateModal = ({ isOpen, onClose, onTaskCreated }) => {
                 ))}
               </select>
             </div>
+          </div>
+
+          {/* Client */}
+          <div>
+            <label className="block font-medium text-[#111111] mb-1">Client</label>
+            <select
+              value={clientId}
+              onChange={(e) => setClientId(e.target.value)}
+              aria-label="Client"
+              className="w-full text-xs px-2.5 py-1.5 rounded border border-[#E5E7EB] focus:outline-none focus:border-brand-dark bg-white text-[#111111]"
+            >
+              <option value="">No client (internal work)</option>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}{c.status === 'paused' ? ' (paused)' : ''}</option>
+              ))}
+            </select>
           </div>
 
           {/* Urgency & Deadline */}

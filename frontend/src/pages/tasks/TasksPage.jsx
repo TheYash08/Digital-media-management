@@ -5,6 +5,8 @@ import taskService from '../../services/taskService';
 import userService from '../../services/userService';
 import TaskCard from '../../components/tasks/TaskCard';
 import TaskFilters from '../../components/tasks/TaskFilters';
+import clientService from '../../services/clientService';
+import { Building2 } from 'lucide-react';
 import { filterTasksByDate, isValidDay, isValidDateField, formatDay } from '../../utils/taskDateFilter';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
@@ -42,6 +44,9 @@ export const TasksPage = () => {
   const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || '');
   const [urgencyFilter, setUrgencyFilter] = useState(searchParams.get('urgency') || '');
   const [typeFilter, setTypeFilter] = useState(searchParams.get('type') || '');
+  // Client filter (owner/manager): ?clientId=<id>, or "none" for internal work
+  const [clientFilter, setClientFilter] = useState(searchParams.get('clientId') || '');
+  const [clients, setClients] = useState([]);
   // Calendar filter: ?date=2026-12-13&dateBy=due|added
   const [dateDay, setDateDay] = useState(isValidDay(searchParams.get('date')) ? searchParams.get('date') : '');
   const [dateField, setDateField] = useState(isValidDateField(searchParams.get('dateBy')) ? searchParams.get('dateBy') : 'due');
@@ -53,7 +58,8 @@ export const TasksPage = () => {
           status: statusFilter,
           urgency: urgencyFilter,
           type: typeFilter,
-          search
+          search,
+          clientId: clientFilter
         }),
         userService.getUsers()
       ]);
@@ -78,7 +84,12 @@ export const TasksPage = () => {
     loadTasksAndUsers();
     window.addEventListener('task-created', loadTasksAndUsers);
     return () => window.removeEventListener('task-created', loadTasksAndUsers);
-  }, [statusFilter, urgencyFilter, typeFilter, search]);
+  }, [statusFilter, urgencyFilter, typeFilter, search, clientFilter]);
+
+  useEffect(() => {
+    if (!isOwner && !isManager) return;
+    clientService.getClients().then((res) => setClients(res.clients || [])).catch(() => setClients([]));
+  }, [isOwner, isManager]);
 
   const handleResetFilters = () => {
     setSearch('');
@@ -86,6 +97,7 @@ export const TasksPage = () => {
     setUrgencyFilter('');
     setTypeFilter('');
     setDateDay('');
+    setClientFilter('');
     setQuickTab('all');
     setSearchParams({});
   };
@@ -195,6 +207,9 @@ export const TasksPage = () => {
         setTypeFilter={setTypeFilter}
         viewMode={viewMode}
         setViewMode={setViewMode}
+        clients={clients}
+        clientFilter={clientFilter}
+        setClientFilter={(isOwner || isManager) ? setClientFilter : null}
         dateDay={dateDay}
         setDateDay={setDateDay}
         dateField={dateField}
@@ -272,6 +287,12 @@ export const TasksPage = () => {
                         <div className="text-[11px] text-[#6B7280] line-clamp-1 mt-0.5">
                           {task.description || 'No additional details'}
                         </div>
+                        {task.clientName && (
+                          <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-[#EEF2FF] text-[#3730A3] text-[10px] font-medium">
+                            <Building2 className="w-3 h-3" />
+                            {task.clientName}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap text-[#6B7280]">
                         <span className="bg-[#F7F7F8] border border-[#E5E7EB] px-2 py-0.5 rounded text-[11px] font-medium text-[#111111]">

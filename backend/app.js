@@ -8,6 +8,7 @@ const tasksRoutes = require('./src/routes/tasks.routes');
 const usersRoutes = require('./src/routes/users.routes');
 const notificationsRoutes = require('./src/routes/notifications.routes');
 const analyticsRoutes = require('./src/routes/analytics.routes');
+const clientsRoutes = require('./src/routes/clients.routes');
 
 const app = express();
 
@@ -41,6 +42,7 @@ app.use('/api/tasks', tasksRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/clients', clientsRoutes);
 
 // Health Check
 app.get('/api/health', async (req, res) => {

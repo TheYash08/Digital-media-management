@@ -14,13 +14,16 @@ export const TaskFilters = ({
   setTypeFilter,
   viewMode,
   setViewMode,
+  clients = [],
+  clientFilter,
+  setClientFilter,
   dateDay,
   setDateDay,
   dateField,
   setDateField,
   onReset
 }) => {
-  const hasActiveFilters = search || statusFilter || urgencyFilter || typeFilter || dateDay;
+  const hasActiveFilters = search || statusFilter || urgencyFilter || typeFilter || dateDay || clientFilter;
 
   return (
     <div className="bg-white p-3 rounded-md border border-[#E5E7EB] space-y-2.5">
@@ -85,6 +88,21 @@ export const TaskFilters = ({
             <option value="graphic_design">Graphic Design</option>
             <option value="motion_graphics">Motion Graphics</option>
           </select>
+
+          {setClientFilter && (
+            <select
+              value={clientFilter}
+              onChange={(e) => setClientFilter(e.target.value)}
+              aria-label="Filter by client"
+              className="text-xs py-1.5 px-2.5 bg-white border border-[#E5E7EB] rounded focus:outline-none focus:border-brand-dark text-[#111111]"
+            >
+              <option value="">All Clients</option>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+              <option value="none">No client (internal)</option>
+            </select>
+          )}
 
           {setDateDay && (
             <TaskDateFilter day={dateDay} onDayChange={setDateDay} field={dateField} onFieldChange={setDateField} />

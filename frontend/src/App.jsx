@@ -24,6 +24,8 @@ const TeamPage = lazy(() => import('./pages/team/TeamPage'));
 const AnalyticsPage = lazy(() => import('./pages/analytics/AnalyticsPage'));
 const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage'));
 const ProfilePage = lazy(() => import('./pages/profile/ProfilePage'));
+const ClientsPage = lazy(() => import('./pages/clients/ClientsPage'));
+const ClientDetailPage = lazy(() => import('./pages/clients/ClientDetailPage'));
 
 // Lightweight page loader fallback
 const PageLoader = () => (
@@ -171,6 +173,24 @@ function App() {
                 element={
                   <ProtectedRoute allowedRoles={['owner', 'manager']}>
                     <TeamPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/clients"
+                element={
+                  <ProtectedRoute allowedRoles={['owner']}>
+                    <ClientsPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/clients/:id"
+                element={
+                  <ProtectedRoute allowedRoles={['owner']}>
+                    <ClientDetailPage />
                   </ProtectedRoute>
                 }
               />

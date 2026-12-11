@@ -39,6 +39,26 @@ CREATE INDEX IF NOT EXISTS tasks_assigned_idx ON tasks (assigned_to);
 CREATE INDEX IF NOT EXISTS tasks_manager_idx ON tasks (manager_id);
 CREATE INDEX IF NOT EXISTS tasks_created_idx ON tasks (created_at DESC);
 
+-- Agency clients (brands the work is for). Tasks can be linked to one client.
+CREATE TABLE IF NOT EXISTS clients (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  industry      TEXT NOT NULL DEFAULT '',
+  contact_name  TEXT NOT NULL DEFAULT '',
+  contact_email TEXT NOT NULL DEFAULT '',
+  contact_phone TEXT NOT NULL DEFAULT '',
+  website       TEXT NOT NULL DEFAULT '',
+  socials       JSONB NOT NULL DEFAULT '{}'::jsonb,
+  notes         TEXT NOT NULL DEFAULT '',
+  status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'archived')),
+  created_by    TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS clients_name_unique ON clients (LOWER(name));
+
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS client_id TEXT REFERENCES clients(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS tasks_client_idx ON tasks (client_id);
+
 CREATE TABLE IF NOT EXISTS task_comments (
   id                TEXT PRIMARY KEY,
   task_id           TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,

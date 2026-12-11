@@ -8,8 +8,7 @@ import {
   Clock, 
   Paperclip, 
   MessageSquare, 
-  ArrowUpRight 
-} from 'lucide-react';
+  ArrowUpRight, Building2 } from 'lucide-react';
 import { format, isPast, isToday } from 'date-fns';
 
 export const TaskCard = ({ task, onClick, assignee, manager }) => {
@@ -43,6 +42,12 @@ export const TaskCard = ({ task, onClick, assignee, manager }) => {
         <p className="text-[11px] text-[#6B7280] line-clamp-2 leading-relaxed mb-3">
           {task.description || 'No additional instructions provided.'}
         </p>
+        {task.clientName && (
+          <span className="inline-flex items-center gap-1 -mt-2 mb-2 px-1.5 py-0.5 rounded bg-[#EEF2FF] text-[#3730A3] text-[10px] font-medium">
+            <Building2 className="w-3 h-3" />
+            {task.clientName}
+          </span>
+        )}
       </div>
 
       {/* Footer Info: Assignee, Deadline & Status */}

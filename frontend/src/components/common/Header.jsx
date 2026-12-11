@@ -77,6 +77,7 @@ export const Header = () => {
     const path = location.pathname;
     if (path.includes('/dashboard')) return { section: 'Workspace', page: isOwner ? 'Agency Overview' : isManager ? 'Team Dashboard' : 'My Tasks' };
     if (path.includes('/tasks')) return { section: 'Workspace', page: 'Tasks Pipeline' };
+    if (path.includes('/clients')) return { section: 'Management', page: 'Clients' };
     if (path.includes('/approvals')) return { section: 'Management', page: 'Approvals Queue' };
     if (path.includes('/team')) return { section: 'Management', page: 'Team Directory' };
     if (path.includes('/analytics')) return { section: 'Management', page: 'Performance Analytics' };

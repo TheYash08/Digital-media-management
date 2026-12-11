@@ -7,7 +7,8 @@ import {
   FileCheck, 
   Users, 
   Bell, 
-  Plus 
+  Plus,
+  Building2
 } from 'lucide-react';
 
 export const MobileNav = ({ onOpenCreateTask }) => {
@@ -48,17 +49,17 @@ export const MobileNav = ({ onOpenCreateTask }) => {
         </button>
       )}
 
-      {(isOwner || isManager) ? (
+      {isOwner ? (
         <NavLink
-          to="/approvals"
+          to="/clients"
           className={({ isActive }) =>
             `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
               isActive ? 'text-brand-dark font-semibold' : 'text-[#6B7280]'
             }`
           }
         >
-          <FileCheck className="w-4 h-4" />
-          <span>Approvals</span>
+          <Building2 className="w-4 h-4" />
+          <span>Clients</span>
         </NavLink>
       ) : (
         <NavLink
