@@ -5,45 +5,6 @@ const defaultPasswordHash = bcrypt.hashSync('password123', 10);
 
 const seedUsers = [
   {
-    id: 'emp123',
-    name: 'Rahul Patel (Employee Demo)',
-    email: 'emp123@obsidianmedia.test',
-    passwordHash: defaultPasswordHash,
-    role: 'employee',
-    department: 'video_editing',
-    managerId: 'mgr123',
-    avatarUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&auto=format&fit=crop&q=80',
-    title: 'Senior Video Editor',
-    isActive: true,
-    createdAt: '2026-02-01T10:00:00.000Z'
-  },
-  {
-    id: 'mgr123',
-    name: 'Amit Verma (Manager Demo)',
-    email: 'mgr123@obsidianmedia.test',
-    passwordHash: defaultPasswordHash,
-    role: 'manager',
-    department: 'video_editing',
-    managerId: 'owner123',
-    avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
-    title: 'Lead Post-Production Manager',
-    isActive: true,
-    createdAt: '2026-01-15T11:00:00.000Z'
-  },
-  {
-    id: 'owner123',
-    name: 'Aryan Sharma (Owner Demo)',
-    email: 'owner123@obsidianmedia.test',
-    passwordHash: defaultPasswordHash,
-    role: 'owner',
-    department: 'management',
-    managerId: null,
-    avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-    title: 'Founder & Creative Director',
-    isActive: true,
-    createdAt: '2026-01-10T10:00:00.000Z'
-  },
-  {
     id: 'user_owner_01',
     name: 'Aryan Sharma',
     email: 'owner@obsidianmedia.test',

@@ -7,6 +7,14 @@ const { loginRateLimit, signupRateLimit } = require('../middleware/loginRateLimi
 const { validateMember, createMember } = require('../services/members');
 
 // POST /api/auth/login
+// The quick demo IDs shown on the sign-in page are shortcuts for real team members,
+// so tasks assigned to those people show up when you sign in with the shortcut.
+const DEMO_LOGIN_ALIASES = {
+  emp123: 'user_emp_01',
+  mgr123: 'user_mgr_01',
+  owner123: 'user_owner_01'
+};
+
 router.post('/login', loginRateLimit, async (req, res) => {
   try {
     const identifier = (req.body.id || req.body.username || req.body.email || '').toString().trim();
@@ -20,7 +28,7 @@ router.post('/login', loginRateLimit, async (req, res) => {
       });
     }
 
-    const user = await db.getUserByIdOrEmail(identifier);
+    const user = await db.getUserByIdOrEmail(DEMO_LOGIN_ALIASES[identifier.toLowerCase()] || identifier);
     if (!user) {
       return res.status(401).json({ 
         success: false, 
