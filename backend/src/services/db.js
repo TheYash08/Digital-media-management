@@ -205,12 +205,27 @@ const db = {
 
   // Removes a member by deactivating the account: they can no longer sign in,
   // and their task history stays intact.
-  async deactivateUser(id) {
-    const { rows } = await query(
-      'UPDATE users SET is_active = FALSE WHERE id = $1 AND is_active RETURNING *',
-      [id]
-    );
-    return toUser(rows[0]) || null;
+  // Removes someone from the team. Anyone who reported to them, and the reviews of
+  // their unfinished tasks, move to handoverTo so nothing is left without a lead.
+  async deactivateUser(id, handoverTo = null) {
+    return withTransaction(async (client) => {
+      const { rows } = await client.query(
+        'UPDATE users SET is_active = FALSE WHERE id = $1 AND is_active RETURNING *',
+        [id]
+      );
+      if (!rows[0]) return null;
+      let reports = 0;
+      let tasks = 0;
+      if (handoverTo) {
+        reports = (await client.query(
+          'UPDATE users SET manager_id = $2 WHERE manager_id = $1 AND is_active', [id, handoverTo]
+        )).rowCount;
+        tasks = (await client.query(
+          "UPDATE tasks SET manager_id = $2 WHERE manager_id = $1 AND status <> 'finished'", [id, handoverTo]
+        )).rowCount;
+      }
+      return { user: toUser(rows[0]), reports, tasks };
+    });
   },
 
   // Tasks. Pass { details: false } to skip comments/attachments/activity.

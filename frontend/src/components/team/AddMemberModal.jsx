@@ -13,7 +13,7 @@ const inputClass =
   'w-full text-xs px-3 py-1.5 rounded border border-[#E5E7EB] focus:outline-none focus:border-brand-dark bg-white text-[#111111]';
 
 // Owner-only form for adding a manager or employee to the team.
-export const AddMemberModal = ({ managers = [], onClose, onAdded }) => {
+export const AddMemberModal = ({ managers = [], owners = [], onClose, onAdded }) => {
   const { showToast } = useNotifications();
   const [form, setForm] = useState({
     name: '',
@@ -30,6 +30,10 @@ export const AddMemberModal = ({ managers = [], onClose, onAdded }) => {
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
   const departmentManagers = managers.filter((m) => m.department === form.department);
   const otherManagers = managers.filter((m) => m.department !== form.department);
+  // With no manager for this department yet, "Auto" means the employee reports to the owner.
+  const autoLabel = departmentManagers.length
+    ? 'Auto (manager of this department)'
+    : 'Auto (owner, no manager for this department yet)';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -127,9 +131,12 @@ export const AddMemberModal = ({ managers = [], onClose, onAdded }) => {
               <div>
                 <label className="block font-medium text-[#111111] mb-1">Reports To</label>
                 <select value={form.managerId} onChange={set('managerId')} className={inputClass}>
-                  <option value="">Auto (manager of this department)</option>
+                  <option value="">{autoLabel}</option>
                   {[...departmentManagers, ...otherManagers].map((m) => (
                     <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                  {owners.map((o) => (
+                    <option key={o.id} value={o.id}>{o.name} (Owner)</option>
                   ))}
                 </select>
               </div>
@@ -209,6 +216,11 @@ export const RemoveMemberModal = ({ member, onClose, onRemoved }) => {
           {activeTasks > 0 && (
             <span className="block mt-2 text-amber-800">
               They still have {activeTasks} unfinished task{activeTasks === 1 ? '' : 's'}.
+            </span>
+          )}
+          {member.role === 'manager' && (
+            <span className="block mt-2">
+              Anyone who reports to them, and the reviews of their open tasks, will move to you.
             </span>
           )}
         </p>

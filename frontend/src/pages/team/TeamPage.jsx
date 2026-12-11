@@ -113,7 +113,8 @@ export const TeamPage = () => {
           {[
             { id: 'all', label: 'All' },
             { id: 'leadership', label: 'Leadership' },
-            { id: 'management', label: 'Managers' },
+            // A small agency run by the owner has no managers, so the filter would always be empty.
+            ...((managers || []).length ? [{ id: 'management', label: 'Managers' }] : []),
             { id: 'video_editing', label: 'Video Editors' },
             { id: 'graphic_design', label: 'Designers' },
             { id: 'motion_graphics', label: 'Motion Artists' }
@@ -241,6 +242,7 @@ export const TeamPage = () => {
       {showAddModal && (
         <AddMemberModal
           managers={managers || []}
+          owners={owners || []}
           onClose={() => setShowAddModal(false)}
           onAdded={loadTeam}
         />

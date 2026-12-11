@@ -49,11 +49,12 @@ const validateMember = (body) => {
 };
 
 // Picks who a new person reports to when none was chosen: employees go to an
-// active manager in their department, managers report to an active owner.
+// active manager in their department; managers, and employees of a team with no
+// manager yet (a small agency run by the owner), report to an active owner.
 const defaultManagerFor = async (role, department) => {
   if (role === 'employee') {
     const managers = await db.getUsers({ role: 'manager', department, isActive: true });
-    return managers[0]?.id || null;
+    if (managers[0]) return managers[0].id;
   }
   const owners = await db.getUsers({ role: 'owner', isActive: true });
   return owners[0]?.id || null;
@@ -64,9 +65,10 @@ const createMember = async (member) => {
   let managerId = member.managerId || null;
   if (managerId) {
     const manager = await db.getUserById(managerId);
-    const expected = member.role === 'employee' ? 'manager' : 'owner';
-    if (!manager || !manager.isActive || manager.role !== expected) {
-      return { status: 400, error: `Reports-to must be an active ${expected}.` };
+    // Employees can report to a manager or straight to an owner; managers report to an owner.
+    const allowed = member.role === 'employee' ? ['manager', 'owner'] : ['owner'];
+    if (!manager || !manager.isActive || !allowed.includes(manager.role)) {
+      return { status: 400, error: `Reports-to must be an active ${allowed.join(' or ')}.` };
     }
   } else {
     managerId = await defaultManagerFor(member.role, member.department);

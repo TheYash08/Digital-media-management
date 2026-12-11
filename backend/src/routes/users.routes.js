@@ -91,8 +91,18 @@ router.delete('/:id', requireRole(['owner']), async (req, res) => {
     return res.status(400).json({ success: false, message: 'Owners cannot be removed.' });
   }
 
-  await db.deactivateUser(target.id);
-  return res.json({ success: true, message: `${target.name} was removed from the team.` });
+  // A removed manager's people and open reviews move to the owner doing the removal.
+  const result = await db.deactivateUser(target.id, req.user.id);
+  const handedOver = [];
+  if (result?.reports) handedOver.push(`${result.reports} team member${result.reports === 1 ? '' : 's'}`);
+  if (result?.tasks) handedOver.push(`${result.tasks} open task${result.tasks === 1 ? '' : 's'}`);
+  return res.json({
+    success: true,
+    reassigned: { reports: result?.reports || 0, tasks: result?.tasks || 0 },
+    message: handedOver.length
+      ? `${target.name} was removed. ${handedOver.join(' and ')} now report to you.`
+      : `${target.name} was removed from the team.`
+  });
 });
 
 // GET /api/users/:id
