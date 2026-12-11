@@ -15,8 +15,8 @@ import {
   ArrowUpRight
 } from 'lucide-react';
 import TaskCard from '../../components/tasks/TaskCard';
-import TaskSortSelect from '../../components/tasks/TaskSortSelect';
-import { sortTasks, loadSavedTaskSort, saveTaskSort } from '../../utils/taskSort';
+import TaskDateFilter from '../../components/tasks/TaskDateFilter';
+import { filterTasksByDate, formatDay } from '../../utils/taskDateFilter';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import EmptyState from '../../components/common/EmptyState';
 import { TaskCardSkeleton } from '../../components/common/Skeleton';
@@ -30,11 +30,8 @@ export const EmployeeDashboard = () => {
   const [selectedTask, setSelectedTask] = useState(null);
   const [activeCategory, setActiveCategory] = useState('all'); // 'all' | 'today' | 'in_progress' | 'shared_for_approval' | 'changes_requested' | 'finished'
   const [viewMode, setViewMode] = useState('table'); // 'table' | 'grid'
-  const [sortBy, setSortByState] = useState(loadSavedTaskSort);
-  const setSortBy = (value) => {
-    setSortByState(value);
-    saveTaskSort(value);
-  };
+  const [dateDay, setDateDay] = useState('');
+  const [dateField, setDateField] = useState('due');
   const [isLoading, setIsLoading] = useState(true);
 
   const loadEmployeeData = async () => {
@@ -89,7 +86,9 @@ export const EmployeeDashboard = () => {
     }
   };
 
-  const displayedTasks = sortTasks(getFilteredTasks(), sortBy);
+  // The calendar narrows the list only; the summary cards above still count all work.
+  const displayedTasks = filterTasksByDate(getFilteredTasks(), dateDay, dateField);
+  const dateLabel = dateDay ? `${dateField === 'added' ? 'added on' : 'due on'} ${formatDay(dateDay)}` : '';
 
   return (
     <div className="space-y-5">
@@ -211,8 +210,8 @@ export const EmployeeDashboard = () => {
             ))}
           </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-auto">
-          <TaskSortSelect value={sortBy} onChange={setSortBy} />
+          <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
+          <TaskDateFilter day={dateDay} onDayChange={setDateDay} field={dateField} onFieldChange={setDateField} />
 
           {/* View mode toggle */}
           <div className="flex items-center gap-1 border border-[#E5E7EB] rounded p-0.5 bg-[#F7F7F8] self-end sm:self-auto text-xs">
@@ -237,8 +236,8 @@ export const EmployeeDashboard = () => {
       {displayedTasks.length === 0 ? (
         <div className="bg-white border border-[#E5E7EB] rounded-md p-8 text-center">
           <EmptyState
-            title="No tasks in this category"
-            description="All clear here. Switch categories to view other assigned work."
+            title={dateLabel ? `No tasks ${dateLabel}` : 'No tasks in this category'}
+            description={dateLabel ? 'Pick another date or clear the date filter.' : 'All clear here. Switch categories to view other assigned work.'}
           />
         </div>
       ) : viewMode === 'table' ? (

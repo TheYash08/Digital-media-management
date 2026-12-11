@@ -5,7 +5,7 @@ import taskService from '../../services/taskService';
 import userService from '../../services/userService';
 import TaskCard from '../../components/tasks/TaskCard';
 import TaskFilters from '../../components/tasks/TaskFilters';
-import { sortTasks, isValidTaskSort, loadSavedTaskSort, saveTaskSort } from '../../utils/taskSort';
+import { filterTasksByDate, isValidDay, isValidDateField, formatDay } from '../../utils/taskDateFilter';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
 import EmptyState from '../../components/common/EmptyState';
@@ -42,15 +42,9 @@ export const TasksPage = () => {
   const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || '');
   const [urgencyFilter, setUrgencyFilter] = useState(searchParams.get('urgency') || '');
   const [typeFilter, setTypeFilter] = useState(searchParams.get('type') || '');
-  // A ?sort= link wins; otherwise use the order this person picked last time.
-  const [sortBy, setSortByState] = useState(() => {
-    const fromUrl = searchParams.get('sort');
-    return isValidTaskSort(fromUrl) ? fromUrl : loadSavedTaskSort();
-  });
-  const setSortBy = (value) => {
-    setSortByState(value);
-    saveTaskSort(value);
-  };
+  // Calendar filter: ?date=2026-12-13&dateBy=due|added
+  const [dateDay, setDateDay] = useState(isValidDay(searchParams.get('date')) ? searchParams.get('date') : '');
+  const [dateField, setDateField] = useState(isValidDateField(searchParams.get('dateBy')) ? searchParams.get('dateBy') : 'due');
 
   const loadTasksAndUsers = async () => {
     try {
@@ -91,6 +85,7 @@ export const TasksPage = () => {
     setStatusFilter('');
     setUrgencyFilter('');
     setTypeFilter('');
+    setDateDay('');
     setQuickTab('all');
     setSearchParams({});
   };
@@ -109,7 +104,8 @@ export const TasksPage = () => {
     return tasks;
   };
 
-  const filteredTasks = sortTasks(getTabFilteredTasks(), sortBy);
+  const filteredTasks = filterTasksByDate(getTabFilteredTasks(), dateDay, dateField);
+  const dateLabel = dateDay ? `${dateField === 'added' ? 'added on' : 'due on'} ${formatDay(dateDay)}` : '';
 
   const handleSelectAll = (e) => {
     if (e.target.checked) {
@@ -183,7 +179,7 @@ export const TasksPage = () => {
         </div>
 
         <div className="text-[11px] text-[#6B7280] hidden sm:block">
-          Showing <strong>{filteredTasks.length}</strong> tasks
+          Showing <strong>{filteredTasks.length}</strong> {filteredTasks.length === 1 ? 'task' : 'tasks'}{dateLabel && <> {dateLabel}</>}
         </div>
       </div>
 
@@ -199,8 +195,10 @@ export const TasksPage = () => {
         setTypeFilter={setTypeFilter}
         viewMode={viewMode}
         setViewMode={setViewMode}
-        sortBy={sortBy}
-        setSortBy={setSortBy}
+        dateDay={dateDay}
+        setDateDay={setDateDay}
+        dateField={dateField}
+        setDateField={setDateField}
         onReset={handleResetFilters}
       />
 
@@ -215,8 +213,8 @@ export const TasksPage = () => {
       ) : filteredTasks.length === 0 ? (
         <div className="bg-white border border-[#E5E7EB] rounded-md p-8 text-center">
           <EmptyState
-            title="No tasks found"
-            description="Try adjusting your search criteria or create a new task assignment."
+            title={dateLabel ? `No tasks ${dateLabel}` : 'No tasks found'}
+            description={dateLabel ? 'Pick another date or clear the date filter.' : 'Try adjusting your search criteria or create a new task assignment.'}
             actionLabel={(isOwner || isManager) ? "Create Task" : undefined}
             onAction={(isOwner || isManager) ? () => setIsCreateModalOpen(true) : undefined}
           />
@@ -330,7 +328,7 @@ export const TasksPage = () => {
               {selectedTaskIds.length > 0 ? (
                 <span className="font-semibold text-brand-dark">{selectedTaskIds.length} tasks selected</span>
               ) : (
-                <span>Total: <strong>{filteredTasks.length}</strong> tasks</span>
+                <span>Total: <strong>{filteredTasks.length}</strong> {filteredTasks.length === 1 ? 'task' : 'tasks'}</span>
               )}
             </div>
             <div className="text-[11px]">

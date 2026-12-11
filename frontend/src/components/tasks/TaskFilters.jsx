@@ -1,7 +1,7 @@
 import React from 'react';
 import { Search, X, LayoutGrid, List } from 'lucide-react';
 import { TASK_STATUSES, TASK_URGENCIES, DEPARTMENTS } from '../../utils/formatters';
-import TaskSortSelect from './TaskSortSelect';
+import TaskDateFilter from './TaskDateFilter';
 
 export const TaskFilters = ({ 
   search, 
@@ -14,11 +14,13 @@ export const TaskFilters = ({
   setTypeFilter,
   viewMode,
   setViewMode,
-  sortBy,
-  setSortBy,
+  dateDay,
+  setDateDay,
+  dateField,
+  setDateField,
   onReset
 }) => {
-  const hasActiveFilters = search || statusFilter || urgencyFilter || typeFilter;
+  const hasActiveFilters = search || statusFilter || urgencyFilter || typeFilter || dateDay;
 
   return (
     <div className="bg-white p-3 rounded-md border border-[#E5E7EB] space-y-2.5">
@@ -84,7 +86,9 @@ export const TaskFilters = ({
             <option value="motion_graphics">Motion Graphics</option>
           </select>
 
-          {setSortBy && <TaskSortSelect value={sortBy} onChange={setSortBy} />}
+          {setDateDay && (
+            <TaskDateFilter day={dateDay} onDayChange={setDateDay} field={dateField} onFieldChange={setDateField} />
+          )}
 
           {hasActiveFilters && (
             <button
