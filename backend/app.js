@@ -9,6 +9,7 @@ const usersRoutes = require('./src/routes/users.routes');
 const notificationsRoutes = require('./src/routes/notifications.routes');
 const analyticsRoutes = require('./src/routes/analytics.routes');
 const clientsRoutes = require('./src/routes/clients.routes');
+const filesRoutes = require('./src/routes/files.routes');
 
 const app = express();
 
@@ -43,6 +44,7 @@ app.use('/api/users', usersRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/clients', clientsRoutes);
+app.use('/api/files', filesRoutes);
 
 // Health Check
 app.get('/api/health', async (req, res) => {
@@ -68,6 +70,13 @@ app.use('/api/*', (req, res) => {
 
 // Global Error Handler
 app.use((err, req, res, next) => {
+  // Body too big (e.g. an upload over the limit) or unreadable JSON: the client's fault, say so.
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ success: false, message: 'That file or request is too large. The limit for uploads is 4 MB.' });
+  }
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, message: 'The request body could not be read.' });
+  }
   console.error('Server error:', err);
   res.status(500).json({
     success: false,

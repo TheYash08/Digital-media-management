@@ -144,6 +144,84 @@ router.post('/', requireRole(['owner', 'manager']), async (req, res) => {
   });
 });
 
+// POST /api/tasks/bulk (Manager and Owner): create up to 50 tasks at once.
+// Body: { tasks: [{ title, description, type, assignedTo, deadline, urgency, clientId }], attachFileId? }
+// Every row is checked first; if any row is invalid nothing is created.
+const BULK_LIMIT = 50;
+router.post('/bulk', requireRole(['owner', 'manager']), async (req, res) => {
+  const rows = Array.isArray(req.body?.tasks) ? req.body.tasks : null;
+  if (!rows || rows.length === 0) {
+    return res.status(400).json({ success: false, message: 'Add at least one task.' });
+  }
+  if (rows.length > BULK_LIMIT) {
+    return res.status(400).json({ success: false, message: `You can create up to ${BULK_LIMIT} tasks at a time.` });
+  }
+
+  const employees = new Map();
+  const clientChecks = new Map();
+  const prepared = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i] || {};
+    const fail = (message) => res.status(400).json({ success: false, row: i + 1, message: `Row ${i + 1}: ${message}` });
+    const title = typeof row.title === 'string' ? row.title.trim() : '';
+    if (!title) return fail('Title is required.');
+    if (title.length > 200) return fail('Title is too long (max 200 characters).');
+    if (!row.type || !row.assignedTo || !row.deadline) return fail('Type, assignee and deadline are required.');
+    if (row.description !== undefined && typeof row.description !== 'string') return fail('Description must be text.');
+    if ((row.description || '').length > 20000) return fail('Description is too long.');
+    const invalid = validateTaskFields({ title, type: row.type, deadline: row.deadline, urgency: row.urgency || 'medium' });
+    if (invalid) return fail(invalid);
+
+    if (!employees.has(row.assignedTo)) employees.set(row.assignedTo, await getAssignableEmployee(row.assignedTo));
+    const employee = employees.get(row.assignedTo);
+    if (!employee) return fail('Choose an active employee to assign this task to.');
+
+    const clientId = row.clientId || null;
+    if (clientId) {
+      if (!clientChecks.has(clientId)) clientChecks.set(clientId, await checkClient(clientId));
+      if (clientChecks.get(clientId)) return fail(clientChecks.get(clientId));
+    }
+
+    prepared.push({
+      title,
+      description: (row.description || '').trim(),
+      type: row.type,
+      assignedTo: employee.id,
+      assigneeName: employee.name,
+      deadline: new Date(row.deadline).toISOString(),
+      urgency: row.urgency || 'medium',
+      clientId,
+      managerId: req.user.role === 'manager' ? req.user.id : (employee.managerId || req.user.id)
+    });
+  }
+
+  // Optionally attach one uploaded file (e.g. the client's script PDF) to every task.
+  let attachment = null;
+  if (req.body.attachFileId) {
+    const file = await db.getFileById(req.body.attachFileId);
+    if (!file) return res.status(400).json({ success: false, message: 'The file to attach was not found.' });
+    attachment = { name: file.name, size: formatBytes(file.size), type: file.mimeType, url: `/api/files/${file.id}` };
+  }
+
+  const clientIds = [...new Set(prepared.map((t) => t.clientId).filter(Boolean))];
+  const clientName = clientIds.length === 1 ? (await db.getClientById(clientIds[0]))?.name : null;
+
+  const tasks = await db.createTasksBulk(prepared, req.user, { attachment, clientName });
+  return res.status(201).json({
+    success: true,
+    message: `${tasks.length} task${tasks.length === 1 ? '' : 's'} created.`,
+    count: tasks.length,
+    tasks
+  });
+});
+
+const formatBytes = (bytes) => {
+  if (!bytes) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
 // PATCH /api/tasks/:id (Edit metadata: Title, description, deadline, urgency, assignee)
 router.patch('/:id', requireRole(['owner', 'manager']), async (req, res) => {
   const task = await db.getTaskById(req.params.id);

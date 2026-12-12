@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import RequestChangesModal from './RequestChangesModal';
 import taskService from '../../services/taskService';
+import fileService, { isProtectedFileUrl } from '../../services/fileService';
 import { format, isPast, isToday } from 'date-fns';
 
 export const TaskDetailModal = ({ 
@@ -348,6 +349,12 @@ export const TaskDetailModal = ({
                               href={/^(https?:\/\/|\/(?!\/)|#)/i.test(file.url || '') ? file.url : '#'}
                               target="_blank"
                               rel="noreferrer"
+                              onClick={(e) => {
+                                // Uploaded files need the user's sign-in, so fetch them instead of linking.
+                                if (!isProtectedFileUrl(file.url)) return;
+                                e.preventDefault();
+                                fileService.open(file.url, file.name).catch((err) => showToast(err.message, 'error'));
+                              }}
                               className="p-1 text-[#6B7280] hover:text-brand-dark rounded transition"
                               title="Download"
                             >

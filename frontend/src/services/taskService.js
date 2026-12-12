@@ -4,6 +4,7 @@ export const taskService = {
   getTasks: (params = {}) => api.get('/tasks', params),
   getTaskById: (id) => api.get(`/tasks/${id}`),
   createTask: (taskData) => api.post('/tasks', taskData),
+  createTasksBulk: (tasks, { attachFileId } = {}) => api.post('/tasks/bulk', { tasks, attachFileId }),
   updateTask: (id, updates) => api.patch(`/tasks/${id}`, updates),
   deleteTask: (id) => api.delete(`/tasks/${id}`),
 

@@ -29,3 +29,6 @@ Thumbs.db
 
 # Reports and other documents stay out of the repo
 *.pdf
+
+# Files uploaded while running locally (production uses Vercel Blob)
+backend/uploads/

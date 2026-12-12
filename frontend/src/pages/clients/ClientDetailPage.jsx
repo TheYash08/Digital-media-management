@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Pencil, Trash2, Plus, Mail, Phone, Globe, User, ExternalLink, AlertCircle } from 'lucide-react';
+import { ArrowLeft, Pencil, Trash2, Plus, Mail, Phone, Globe, User, ExternalLink, AlertCircle, Layers, FileText, Upload, Loader2, Wand2 } from 'lucide-react';
+import fileService, { formatFileSize } from '../../services/fileService';
 import { format, isPast, isToday } from 'date-fns';
 import clientService from '../../services/clientService';
 import userService from '../../services/userService';
@@ -47,13 +48,25 @@ export const ClientDetailPage = () => {
   const [selectedTask, setSelectedTask] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [files, setFiles] = useState([]);
+  const [uploadsEnabled, setUploadsEnabled] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [fileToDelete, setFileToDelete] = useState(null);
+  const fileInputRef = useRef(null);
 
   const load = useCallback(async () => {
     try {
-      const [clientRes, usersRes] = await Promise.all([clientService.getClient(id), userService.getUsers()]);
+      const [clientRes, usersRes, filesRes, statusRes] = await Promise.all([
+        clientService.getClient(id),
+        userService.getUsers(),
+        fileService.listClientFiles(id).catch(() => ({ files: [] })),
+        fileService.status().catch(() => ({ uploads: false }))
+      ]);
       setClient(clientRes.client);
       setTasks(clientRes.tasks || []);
       setUsers(usersRes.users || []);
+      setFiles(filesRes.files || []);
+      setUploadsEnabled(!!statusRes.uploads);
       setNotFound(false);
     } catch (err) {
       if (err.status === 404) setNotFound(true);
@@ -76,6 +89,35 @@ export const ClientDetailPage = () => {
       setIsDeleting(false);
     }
   };
+
+  const handleUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploading(true);
+    try {
+      const res = await fileService.upload(file, { clientId: id });
+      toastRef.current(res.message || 'File uploaded', 'success');
+      load();
+    } catch (err) {
+      toastRef.current(err.message || 'Upload failed', 'error');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleDeleteFile = async (file) => {
+    try {
+      const res = await fileService.deleteFile(file.id);
+      toastRef.current(res.message || 'File deleted', 'success');
+      setFileToDelete(null);
+      load();
+    } catch (err) {
+      toastRef.current(err.message || 'Could not delete the file', 'error');
+    }
+  };
+
+  const openFile = (file) => fileService.open(file.url, file.name).catch((err) => toastRef.current(err.message, 'error'));
 
   if (isLoading) return <div className="text-xs text-[#6B7280] p-6 text-center">Loading client...</div>;
   if (notFound || !client) {
@@ -120,6 +162,11 @@ export const ClientDetailPage = () => {
           >
             <Plus className="w-3.5 h-3.5" /> New Task
           </button>
+          {client.status !== 'archived' && (
+            <Link to={`/tasks/bulk?clientId=${client.id}`} className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#E5E7EB] hover:border-brand-dark text-xs font-medium rounded">
+              <Layers className="w-3.5 h-3.5" /> Bulk Tasks
+            </Link>
+          )}
           <button onClick={() => setShowEdit(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#E5E7EB] hover:bg-gray-50 text-xs font-medium rounded">
             <Pencil className="w-3.5 h-3.5" /> Edit
           </button>
@@ -183,6 +230,66 @@ export const ClientDetailPage = () => {
                     </li>
                   );
                 })}
+              </ul>
+            )}
+          </section>
+
+          <section className="bg-white rounded-md border border-[#E5E7EB] p-4">
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="text-xs font-semibold text-[#111111]">Files &amp; scripts</h2>
+              {uploadsEnabled && (
+                <>
+                  <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" onChange={handleUpload} className="hidden" aria-label="Upload PDF" />
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isUploading}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-brand-dark hover:underline disabled:opacity-60"
+                  >
+                    {isUploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
+                    {isUploading ? 'Uploading…' : 'Upload PDF'}
+                  </button>
+                </>
+              )}
+            </div>
+            {!uploadsEnabled && (
+              <p className="text-[11px] text-[#9CA3AF] mb-2">File storage isn't switched on for this server yet. You can still import a script PDF from Bulk Tasks; its text is saved in the tasks.</p>
+            )}
+            {files.length === 0 ? (
+              uploadsEnabled && <p className="text-[11px] text-[#9CA3AF]">No files yet. Upload the client's script PDF (up to 4 MB) to keep it here and turn it into tasks.</p>
+            ) : (
+              <ul className="space-y-2">
+                {files.map((file) => (
+                  <li key={file.id} className="p-2 rounded border border-[#F3F4F6]">
+                    <button onClick={() => openFile(file)} className="flex items-start gap-2 text-left w-full group">
+                      <FileText className="w-4 h-4 text-brand-dark mt-0.5 flex-shrink-0" />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-medium text-[#111111] group-hover:text-brand-dark truncate">{file.name}</span>
+                        <span className="block text-[10px] text-[#9CA3AF]">
+                          {formatFileSize(file.size)} · {file.uploadedByName || 'Unknown'} · {format(new Date(file.uploadedAt), 'dd MMM yyyy')}
+                        </span>
+                      </span>
+                    </button>
+                    <div className="flex items-center gap-3 mt-1.5 pl-6 text-[11px]">
+                      {client.status !== 'archived' && (
+                        <Link
+                          to={`/tasks/bulk?clientId=${client.id}&fileId=${file.id}&fileName=${encodeURIComponent(file.name)}`}
+                          className="inline-flex items-center gap-1 font-medium text-brand-dark hover:underline"
+                        >
+                          <Wand2 className="w-3 h-3" /> Create tasks
+                        </Link>
+                      )}
+                      <button onClick={() => openFile(file)} className="text-[#6B7280] hover:text-brand-dark">Open</button>
+                      {fileToDelete === file.id ? (
+                        <>
+                          <button onClick={() => handleDeleteFile(file)} className="font-semibold text-red-600 hover:underline">Confirm delete</button>
+                          <button onClick={() => setFileToDelete(null)} className="text-[#6B7280]">Cancel</button>
+                        </>
+                      ) : (
+                        <button onClick={() => setFileToDelete(file.id)} className="text-[#6B7280] hover:text-red-600">Delete</button>
+                      )}
+                    </div>
+                  </li>
+                ))}
               </ul>
             )}
           </section>
@@ -309,7 +416,7 @@ export const ClientDetailPage = () => {
           <div className="bg-white rounded-md max-w-sm w-full p-5 border border-[#E5E7EB] shadow-lg">
             <h3 className="text-sm font-bold text-[#111111]">Delete {client.name}?</h3>
             <p className="text-xs text-[#6B7280] mt-2 leading-relaxed">
-              The client and its details will be removed for good.
+              The client, its details{files.length ? ` and its ${files.length} uploaded file${files.length === 1 ? '' : 's'}` : ''} will be removed for good.
               {tasks.length > 0 && (
                 <span className="block mt-2 text-amber-800">
                   <AlertCircle className="inline w-3.5 h-3.5 mr-1 -mt-0.5" />

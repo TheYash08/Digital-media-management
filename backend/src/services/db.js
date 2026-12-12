@@ -121,6 +121,19 @@ const clientNameTaken = (err) => {
   return e;
 };
 
+const toFile = (r) => r && ({
+  id: r.id,
+  clientId: r.client_id,
+  name: r.name,
+  size: Number(r.size),
+  mimeType: r.mime_type,
+  storageKey: r.storage_key,
+  storageUrl: r.storage_url,
+  uploadedBy: r.uploaded_by,
+  uploadedByName: r.uploaded_by_name,
+  uploadedAt: r.uploaded_at
+});
+
 const toComment = (r) => ({
   id: r.id,
   userId: r.user_id,
@@ -492,6 +505,88 @@ const db = {
 
   // Replace everything with a dataset ({ users, tasks, notifications }, same shape
   // as the old data.json). Defaults to the built-in demo seed. Runs in one transaction.
+  // Creates many tasks in one go: all or nothing. Each assignee gets one notification
+  // for the batch instead of one per task. `attachment` (optional) is added to every task.
+  async createTasksBulk(tasks, creatorUser, { attachment = null, clientName = null } = {}) {
+    return withTransaction(async (client) => {
+      const created = [];
+      const byAssignee = new Map();
+
+      for (const t of tasks) {
+        const id = newId('task');
+        await client.query(
+          `INSERT INTO tasks (id, title, description, type, created_by, manager_id, assigned_to, urgency, deadline, client_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [id, t.title, t.description || '', t.type, creatorUser.id, t.managerId || creatorUser.id,
+           t.assignedTo, t.urgency || 'medium', t.deadline, t.clientId || null]
+        );
+        await insertActivity(client, id, creatorUser, 'TASK_CREATED', `Task created in a batch and assigned to ${t.assigneeName || 'employee'}.`);
+        if (attachment) {
+          await client.query(
+            `INSERT INTO task_attachments (id, task_id, name, size, type, url, uploaded_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [newId('att'), id, attachment.name, attachment.size || '', attachment.type || '', attachment.url, creatorUser.name]
+          );
+        }
+        created.push(id);
+        if (!byAssignee.has(t.assignedTo)) byAssignee.set(t.assignedTo, []);
+        byAssignee.get(t.assignedTo).push({ id, title: t.title });
+      }
+
+      for (const [recipientId, list] of byAssignee) {
+        const forClient = clientName ? ` for ${clientName}` : '';
+        await insertNotification(client, list.length === 1
+          ? { recipientId, type: 'TASK_ASSIGNED', title: 'New Task Assigned',
+              message: `${creatorUser.name} assigned you "${list[0].title}"${forClient}.`, taskId: list[0].id }
+          : { recipientId, type: 'TASK_ASSIGNED', title: `${list.length} New Tasks Assigned`,
+              message: `${creatorUser.name} assigned you ${list.length} tasks${forClient}, starting with "${list[0].title}".`,
+              taskId: list[0].id });
+      }
+
+      const { rows } = await client.query(
+        `SELECT t.*, ${CLIENT_NAME} FROM tasks t WHERE t.id = ANY($1) ORDER BY t.deadline, t.created_at`,
+        [created]
+      );
+      return rows.map(toTask);
+    });
+  },
+
+  // Uploaded files (client scripts, briefs). The bytes live in the storage service.
+  async createFile(data) {
+    const { rows } = await query(
+      `INSERT INTO files (id, client_id, name, size, mime_type, storage_key, storage_url, uploaded_by, uploaded_by_name)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [data.id, data.clientId || null, data.name, data.size, data.mimeType, data.storageKey,
+       data.storageUrl || null, data.uploadedBy, data.uploadedByName]
+    );
+    return toFile(rows[0]);
+  },
+
+  async getFileById(id) {
+    const { rows } = await query('SELECT * FROM files WHERE id = $1', [id]);
+    return toFile(rows[0]) || null;
+  },
+
+  async getClientFiles(clientId) {
+    const { rows } = await query('SELECT * FROM files WHERE client_id = $1 ORDER BY uploaded_at DESC', [clientId]);
+    return rows.map(toFile);
+  },
+
+  async deleteFile(id) {
+    const { rows } = await query('DELETE FROM files WHERE id = $1 RETURNING *', [id]);
+    return toFile(rows[0]) || null;
+  },
+
+  // Whether an employee may open a file: only if it's attached to one of their tasks.
+  async isFileAttachedToUserTask(fileId, userId) {
+    const { rowCount } = await query(
+      `SELECT 1 FROM task_attachments a JOIN tasks t ON t.id = a.task_id
+       WHERE a.url = $1 AND t.assigned_to = $2 LIMIT 1`,
+      [`/api/files/${fileId}`, userId]
+    );
+    return rowCount > 0;
+  },
+
   // Clients
   async getClients() {
     const { rows } = await query(
@@ -561,7 +656,7 @@ const db = {
 
     await withTransaction(async (client) => {
       await client.query(
-        'TRUNCATE notifications, task_activity, task_attachments, task_comments, tasks, clients, users'
+        'TRUNCATE notifications, task_activity, task_attachments, task_comments, tasks, files, clients, users'
       );
 
       for (const u of users) {

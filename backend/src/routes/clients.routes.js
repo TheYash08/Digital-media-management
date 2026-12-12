@@ -1,5 +1,6 @@
 const router = require('../utils/asyncRouter')();
 const db = require('../services/db');
+const storage = require('../services/storage');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
 router.use(authenticateToken);
@@ -122,8 +123,11 @@ router.patch('/:id', requireRole(['owner']), async (req, res) => {
 
 // DELETE /api/clients/:id (owner). Tasks stay, without a client.
 router.delete('/:id', requireRole(['owner']), async (req, res) => {
+  const files = await db.getClientFiles(req.params.id);
   const result = await db.deleteClient(req.params.id);
   if (!result) return res.status(404).json({ success: false, message: 'Client not found.' });
+  // The file records went with the client; remove the stored bytes too.
+  await Promise.all(files.map((f) => storage.remove({ key: f.storageKey, url: f.storageUrl })));
   return res.json({
     success: true,
     unlinkedTasks: result.unlinked,

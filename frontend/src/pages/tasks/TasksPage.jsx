@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import taskService from '../../services/taskService';
 import userService from '../../services/userService';
 import TaskCard from '../../components/tasks/TaskCard';
 import TaskFilters from '../../components/tasks/TaskFilters';
 import clientService from '../../services/clientService';
-import { Building2 } from 'lucide-react';
+import { Building2, Layers } from 'lucide-react';
 import { filterTasksByDate, isValidDay, isValidDateField, formatDay } from '../../utils/taskDateFilter';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
@@ -152,6 +152,15 @@ export const TasksPage = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          {(isOwner || isManager) && (
+            <Link
+              to={clientFilter && clientFilter !== 'none' ? `/tasks/bulk?clientId=${clientFilter}` : '/tasks/bulk'}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#E5E7EB] hover:border-brand-dark text-[#111111] text-xs font-medium rounded shadow-xs transition"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Bulk Create</span>
+            </Link>
+          )}
           {(isOwner || isManager) && (
             <button
               onClick={() => setIsCreateModalOpen(true)}

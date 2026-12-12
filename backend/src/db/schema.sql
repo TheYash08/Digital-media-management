@@ -59,6 +59,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS clients_name_unique ON clients (LOWER(name));
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS client_id TEXT REFERENCES clients(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS tasks_client_idx ON tasks (client_id);
 
+-- Uploaded files (e.g. a client's script PDFs). The bytes live in file storage
+-- (Vercel Blob in production, a local folder in development); this is the record.
+CREATE TABLE IF NOT EXISTS files (
+  id               TEXT PRIMARY KEY,
+  client_id        TEXT REFERENCES clients(id) ON DELETE CASCADE,
+  name             TEXT NOT NULL,
+  size             BIGINT NOT NULL DEFAULT 0,
+  mime_type        TEXT NOT NULL DEFAULT 'application/pdf',
+  storage_key      TEXT NOT NULL,
+  storage_url      TEXT,
+  uploaded_by      TEXT REFERENCES users(id) ON DELETE SET NULL,
+  uploaded_by_name TEXT,
+  uploaded_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS files_client_idx ON files (client_id);
+
 CREATE TABLE IF NOT EXISTS task_comments (
   id                TEXT PRIMARY KEY,
   task_id           TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,

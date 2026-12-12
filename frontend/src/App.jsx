@@ -25,6 +25,7 @@ const AnalyticsPage = lazy(() => import('./pages/analytics/AnalyticsPage'));
 const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage'));
 const ProfilePage = lazy(() => import('./pages/profile/ProfilePage'));
 const ClientsPage = lazy(() => import('./pages/clients/ClientsPage'));
+const BulkCreatePage = lazy(() => import('./pages/tasks/BulkCreatePage'));
 const ClientDetailPage = lazy(() => import('./pages/clients/ClientDetailPage'));
 
 // Lightweight page loader fallback
@@ -155,6 +156,15 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <TasksPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/tasks/bulk"
+                element={
+                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                    <BulkCreatePage />
                   </ProtectedRoute>
                 }
               />
