@@ -23,11 +23,17 @@ import {
   Upload, 
   History,
   CheckCircle2,
-  Trash2
+  Trash2,
+  Link2,
+  ExternalLink,
+  Eye
 } from 'lucide-react';
 import RequestChangesModal from './RequestChangesModal';
 import taskService from '../../services/taskService';
 import fileService, { isProtectedFileUrl } from '../../services/fileService';
+import AddFilesModal from '../files/AddFilesModal';
+import FilePreviewModal from '../files/FilePreviewModal';
+import { FileTile, previewType, linkProvider } from '../files/fileUtils';
 import { format, isPast, isToday } from 'date-fns';
 
 export const TaskDetailModal = ({ 
@@ -47,15 +53,18 @@ export const TaskDetailModal = ({
   const [showSubmitPrompt, setShowSubmitPrompt] = useState(false);
   const [showRequestChangesModal, setShowRequestChangesModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [addFiles, setAddFiles] = useState(null); // { mode, files }
+  const [previewFile, setPreviewFile] = useState(null);
+  const [dropActive, setDropActive] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return undefined;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape' && !showRequestChangesModal) onClose();
+      if (e.key === 'Escape' && !showRequestChangesModal && !addFiles && !previewFile) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, showRequestChangesModal, onClose]);
+  }, [isOpen, showRequestChangesModal, addFiles, previewFile, onClose]);
 
   if (!isOpen || !task) return null;
 
@@ -169,79 +178,93 @@ export const TaskDetailModal = ({
     }
   };
 
-  const handleSimulateFileUpload = async () => {
-    const fileName = prompt('Enter attachment file name:', `Deliverable_${Date.now().toString().slice(-4)}.mp4`);
-    if (!fileName) return;
+  // Attachments that are library files: uploads stream through /api/files,
+  // links open where they live.
+  const asLibraryFile = (a) => ({
+    ...a,
+    kind: isProtectedFileUrl(a.url) ? 'upload' : 'link',
+    size: 0,
+    clientName: task.clientName,
+    category: 'other'
+  });
 
+  const reloadTask = async () => {
     try {
-      const res = await taskService.addAttachment(task.id, {
-        name: fileName,
-        size: '14.5 MB',
-        type: 'video/mp4',
-        url: '#'
-      });
-      if (res.success) {
-        const updatedTask = {
-          ...task,
-          attachments: [...(task.attachments || []), res.attachment]
-        };
-        onTaskUpdated(updatedTask);
-        showToast('Attachment uploaded successfully', 'success');
-      }
-    } catch (err) {
-      showToast('Failed to upload attachment', 'error');
+      const res = await taskService.getTaskById(task.id);
+      if (res.task) onTaskUpdated(res.task);
+    } catch {
+      /* the list refreshes on next load */
     }
+  };
+
+  const canRemoveAttachment = (a) => a.fileId && (isOwner || a.uploadedBy === user?.name);
+
+  const removeAttachment = async (a) => {
+    if (!window.confirm(`Remove "${a.name}" from this task? ${isProtectedFileUrl(a.url) ? 'The file is deleted too.' : 'Only the link is removed.'}`)) return;
+    try {
+      await fileService.deleteFile(a.fileId);
+      onTaskUpdated({ ...task, attachments: (task.attachments || []).filter((x) => x.id !== a.id) });
+      showToast(`${a.name} removed`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const openAttachment = (a) => {
+    const f = asLibraryFile(a);
+    if (previewType(f)) setPreviewFile(f);
+    else fileService.open(a.url, a.name).catch((err) => showToast(err.message, 'error'));
   };
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/30 backdrop-blur-[2px]">
-        <div className="bg-white rounded-md max-w-4xl w-full max-h-[92vh] flex flex-col border border-[#E5E7EB] shadow-lg overflow-hidden">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-ink/40 backdrop-blur-[2px]">
+        <div className="bg-card rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col border border-[#E3DCCD] shadow-lg overflow-hidden">
           
           {/* Header */}
-          <div className="px-5 py-3.5 border-b border-[#E5E7EB] flex items-center justify-between bg-[#F7F7F8]">
+          <div className="px-5 py-3.5 border-b border-[#E3DCCD] flex items-center justify-between bg-[#F7F6F3]">
             <div className="flex items-center gap-3">
-              <span className="text-[11px] font-semibold text-brand-dark bg-[#F3E8FF] px-2 py-0.5 rounded border border-brand-light">
+              <span className="text-[11px] font-semibold text-brand-dark bg-[#F0EADF] px-2 py-0.5 rounded border border-brand-light">
                 {dept.label}
               </span>
-              <h2 className="text-sm font-bold text-[#111111] truncate max-w-lg">
+              <h2 className="text-sm font-bold text-[#17140F] truncate max-w-lg">
                 {task.title}
               </h2>
             </div>
 
             <button
               onClick={onClose}
-              className="p-1 rounded text-[#6B7280] hover:text-[#111111] hover:bg-gray-200/60 transition"
+              className="p-1 rounded text-[#6F6758] hover:text-[#17140F] hover:bg-gray-200/60 transition"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           {/* 2-Column Body Content */}
-          <div className="flex-1 overflow-y-auto grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#E5E7EB]">
+          <div className="flex-1 overflow-y-auto grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#E3DCCD]">
             
             {/* Left Column (2 Cols): Description, Attachments, Comments */}
             <div className="md:col-span-2 p-5 space-y-5 overflow-y-auto">
               
               {/* Description */}
               <div>
-                <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-1.5">
+                <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#6F6758] mb-1.5">
                   Description & Brief
                 </h4>
-                <div className="text-xs text-[#111111] bg-[#F7F7F8] p-3 rounded border border-[#E5E7EB] leading-relaxed whitespace-pre-wrap">
+                <div className="text-xs text-[#17140F] bg-[#F7F6F3] p-3 rounded border border-[#E3DCCD] leading-relaxed whitespace-pre-wrap">
                   {task.description || 'No description provided for this task.'}
                 </div>
               </div>
 
               {/* Tabs for Comments, Attachments, Activity */}
               <div>
-                <div className="flex items-center gap-2 border-b border-[#E5E7EB] pb-2 mb-3 text-xs">
+                <div className="flex items-center gap-2 border-b border-[#E3DCCD] pb-2 mb-3 text-xs">
                   <button
                     onClick={() => setActiveTab('comments')}
                     className={`flex items-center gap-1 px-2.5 py-1 rounded font-medium transition ${
                       activeTab === 'comments'
-                        ? 'bg-[#F3E8FF] text-brand-dark font-semibold'
-                        : 'text-[#6B7280] hover:text-[#111111]'
+                        ? 'bg-[#F0EADF] text-brand-dark font-semibold'
+                        : 'text-[#6F6758] hover:text-[#17140F]'
                     }`}
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
@@ -252,8 +275,8 @@ export const TaskDetailModal = ({
                     onClick={() => setActiveTab('attachments')}
                     className={`flex items-center gap-1 px-2.5 py-1 rounded font-medium transition ${
                       activeTab === 'attachments'
-                        ? 'bg-[#F3E8FF] text-brand-dark font-semibold'
-                        : 'text-[#6B7280] hover:text-[#111111]'
+                        ? 'bg-[#F0EADF] text-brand-dark font-semibold'
+                        : 'text-[#6F6758] hover:text-[#17140F]'
                     }`}
                   >
                     <Paperclip className="w-3.5 h-3.5" />
@@ -264,8 +287,8 @@ export const TaskDetailModal = ({
                     onClick={() => setActiveTab('history')}
                     className={`flex items-center gap-1 px-2.5 py-1 rounded font-medium transition ${
                       activeTab === 'history'
-                        ? 'bg-[#F3E8FF] text-brand-dark font-semibold'
-                        : 'text-[#6B7280] hover:text-[#111111]'
+                        ? 'bg-[#F0EADF] text-brand-dark font-semibold'
+                        : 'text-[#6F6758] hover:text-[#17140F]'
                     }`}
                   >
                     <History className="w-3.5 h-3.5" />
@@ -278,7 +301,7 @@ export const TaskDetailModal = ({
                   <div className="space-y-3">
                     <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                       {(!task.comments || task.comments.length === 0) ? (
-                        <p className="text-xs text-[#6B7280] py-3 text-center">No comments yet.</p>
+                        <p className="text-xs text-[#6F6758] py-3 text-center">No comments yet.</p>
                       ) : (
                         task.comments.map((com) => (
                           <div
@@ -286,12 +309,12 @@ export const TaskDetailModal = ({
                             className={`p-2.5 rounded border text-xs ${
                               com.isChangeRequest
                                 ? 'bg-red-50/70 border-red-200 text-red-900'
-                                : 'bg-[#F7F7F8] border-[#E5E7EB] text-[#111111]'
+                                : 'bg-[#F7F6F3] border-[#E3DCCD] text-[#17140F]'
                             }`}
                           >
                             <div className="flex items-center justify-between text-[11px] mb-1">
-                              <span className="font-semibold">{com.userName} <span className="text-[#6B7280] font-normal">({com.userRole})</span></span>
-                              <span className="text-[10px] text-[#6B7280]">{com.createdAt ? format(new Date(com.createdAt), 'dd MMM, HH:mm') : ''}</span>
+                              <span className="font-semibold">{com.userName} <span className="text-[#6F6758] font-normal">({com.userRole})</span></span>
+                              <span className="text-[10px] text-[#6F6758]">{com.createdAt ? format(new Date(com.createdAt), 'dd MMM, HH:mm') : ''}</span>
                             </div>
                             <p className="leading-relaxed whitespace-pre-wrap">{com.content}</p>
                           </div>
@@ -299,13 +322,13 @@ export const TaskDetailModal = ({
                       )}
                     </div>
 
-                    <form onSubmit={handleAddComment} className="flex items-center gap-2 pt-2 border-t border-[#E5E7EB]">
+                    <form onSubmit={handleAddComment} className="flex items-center gap-2 pt-2 border-t border-[#E3DCCD]">
                       <input
                         type="text"
                         value={commentInput}
                         onChange={(e) => setCommentInput(e.target.value)}
                         placeholder="Add a comment or update..."
-                        className="flex-1 text-xs px-3 py-1.5 bg-white rounded border border-[#E5E7EB] focus:outline-none focus:border-brand-dark text-[#111111]"
+                        className="flex-1 text-xs px-3 py-1.5 bg-card rounded border border-[#E3DCCD] focus:outline-none focus:border-brand-dark text-[#17140F]"
                       />
                       <button
                         type="submit"
@@ -320,48 +343,94 @@ export const TaskDetailModal = ({
 
                 {/* Tab 2: Attachments */}
                 {activeTab === 'attachments' && (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] text-[#6B7280]">Deliverables, media files, and briefs</span>
-                      <button
-                        onClick={handleSimulateFileUpload}
-                        className="flex items-center gap-1 px-2.5 py-1 bg-white border border-[#E5E7EB] hover:bg-gray-50 text-[#111111] text-xs font-medium rounded transition"
-                      >
-                        <Upload className="w-3 h-3" />
-                        <span>Upload File</span>
-                      </button>
+                  <div
+                    className={`space-y-3 rounded-lg transition ${dropActive ? 'ring-2 ring-signal-500 ring-offset-4 ring-offset-card' : ''}`}
+                    onDragOver={(e) => { if (Array.from(e.dataTransfer.types || []).includes('Files')) { e.preventDefault(); setDropActive(true); } }}
+                    onDragLeave={() => setDropActive(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDropActive(false);
+                      const dropped = Array.from(e.dataTransfer.files || []);
+                      if (dropped.length) setAddFiles({ mode: 'upload', files: dropped });
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#6F6758]">Briefs, references and drafts. Drop files here.</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => setAddFiles({ mode: 'link', files: [] })}
+                          className="flex items-center gap-1 px-2.5 py-1 bg-card border border-[#E3DCCD] hover:border-ink/40 text-[#17140F] text-xs font-medium rounded transition"
+                        >
+                          <Link2 className="w-3 h-3" />
+                          <span>Add link</span>
+                        </button>
+                        <button
+                          onClick={() => setAddFiles({ mode: 'upload', files: [] })}
+                          className="flex items-center gap-1 px-2.5 py-1 bg-ink text-[#FFFDF8] hover:bg-ink-2 text-xs font-medium rounded transition"
+                        >
+                          <Upload className="w-3 h-3" />
+                          <span>Upload</span>
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto">
                       {(!task.attachments || task.attachments.length === 0) ? (
-                        <p className="text-xs text-[#6B7280] py-3 text-center">No files attached.</p>
+                        <button
+                          onClick={() => setAddFiles({ mode: 'upload', files: [] })}
+                          className="w-full text-xs text-[#6F6758] py-5 text-center border border-dashed border-line rounded-lg hover:border-ink/40"
+                        >
+                          No files yet. Upload the draft, or link the Drive / Frame.io folder.
+                        </button>
                       ) : (
-                        task.attachments.map((file) => (
-                          <div key={file.id} className="flex items-center justify-between p-2 rounded bg-[#F7F7F8] border border-[#E5E7EB] text-xs">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <FileText className="w-3.5 h-3.5 text-brand-dark flex-shrink-0" />
-                              <div className="min-w-0">
-                                <p className="font-medium text-[#111111] truncate">{file.name}</p>
-                                <span className="text-[10px] text-[#6B7280]">{file.size}</span>
+                        task.attachments.map((a) => {
+                          const lib = asLibraryFile(a);
+                          const isLink = lib.kind === 'link';
+                          const usable = /^(https?:\/\/|\/(?!\/))/i.test(a.url || '');
+                          return (
+                            <div key={a.id} className="flex items-center gap-2.5 p-2 rounded-lg bg-[#F7F6F3] border border-[#E3DCCD] text-xs">
+                              <FileTile file={lib} size="sm" />
+                              <div className="min-w-0 flex-1">
+                                {usable ? (
+                                  <button onClick={() => openAttachment(a)} className="block max-w-full truncate text-left font-medium text-[#17140F] hover:underline underline-offset-2">
+                                    {a.name}
+                                  </button>
+                                ) : (
+                                  <p className="font-medium text-[#17140F] truncate">{a.name}</p>
+                                )}
+                                <span className="text-[10px] text-[#6F6758]">
+                                  {isLink && usable ? linkProvider(a.url) : a.size}
+                                  {a.uploadedBy && !String(a.uploadedBy).startsWith('user_') ? ` · ${a.uploadedBy}` : ''}
+                                  {a.uploadedAt ? ` · ${format(new Date(a.uploadedAt), 'd MMM')}` : ''}
+                                </span>
                               </div>
+                              {usable && (isLink ? (
+                                <button onClick={() => fileService.open(a.url)} className="p-1 text-[#6F6758] hover:text-ink rounded transition" aria-label={`Open ${a.name}`} title="Open">
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <>
+                                  {previewType(lib) && (
+                                    <button onClick={() => setPreviewFile(lib)} className="p-1 text-[#6F6758] hover:text-ink rounded transition" aria-label={`Preview ${a.name}`} title="Preview">
+                                      <Eye className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  <button
+                                    onClick={() => fileService.download(a.url, a.name).catch((err) => showToast(err.message, 'error'))}
+                                    className="p-1 text-[#6F6758] hover:text-ink rounded transition" aria-label={`Download ${a.name}`} title="Download"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              ))}
+                              {canRemoveAttachment(a) && (
+                                <button onClick={() => removeAttachment(a)} className="p-1 text-[#6F6758] hover:text-signal-600 rounded transition" aria-label={`Remove ${a.name}`} title="Remove">
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
-                            <a
-                              href={/^(https?:\/\/|\/(?!\/)|#)/i.test(file.url || '') ? file.url : '#'}
-                              target="_blank"
-                              rel="noreferrer"
-                              onClick={(e) => {
-                                // Uploaded files need the user's sign-in, so fetch them instead of linking.
-                                if (!isProtectedFileUrl(file.url)) return;
-                                e.preventDefault();
-                                fileService.open(file.url, file.name).catch((err) => showToast(err.message, 'error'));
-                              }}
-                              className="p-1 text-[#6B7280] hover:text-brand-dark rounded transition"
-                              title="Download"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                            </a>
-                          </div>
-                        ))
+                          );
+                        })
                       )}
                     </div>
                   </div>
@@ -371,14 +440,14 @@ export const TaskDetailModal = ({
                 {activeTab === 'history' && (
                   <div className="space-y-2 max-h-56 overflow-y-auto">
                     {(!task.activity || task.activity.length === 0) ? (
-                      <p className="text-xs text-[#6B7280] py-3 text-center">No activity history recorded.</p>
+                      <p className="text-xs text-[#6F6758] py-3 text-center">No activity history recorded.</p>
                     ) : (
                       task.activity.map((act) => (
-                        <div key={act.id} className="flex items-start gap-2 text-xs p-2 bg-[#F7F7F8] rounded border border-[#E5E7EB]">
+                        <div key={act.id} className="flex items-start gap-2 text-xs p-2 bg-[#F7F6F3] rounded border border-[#E3DCCD]">
                           <div className="w-1.5 h-1.5 rounded-full bg-brand-dark mt-1.5 flex-shrink-0" />
                           <div className="flex-1">
-                            <p className="text-[#111111] font-medium">{act.message}</p>
-                            <span className="text-[10px] text-[#6B7280]">{act.timestamp ? format(new Date(act.timestamp), 'dd MMM yyyy, HH:mm') : ''}</span>
+                            <p className="text-[#17140F] font-medium">{act.message}</p>
+                            <span className="text-[10px] text-[#6F6758]">{act.timestamp ? format(new Date(act.timestamp), 'dd MMM yyyy, HH:mm') : ''}</span>
                           </div>
                         </div>
                       ))
@@ -389,7 +458,7 @@ export const TaskDetailModal = ({
 
               {/* Submission Prompt */}
               {showSubmitPrompt && (
-                <div className="p-3 bg-[#F3E8FF]/50 border border-brand-light rounded-md space-y-2 text-xs">
+                <div className="p-3 bg-[#F0EADF]/50 border border-brand-light rounded-md space-y-2 text-xs">
                   <h5 className="font-semibold text-brand-dark flex items-center gap-1.5">
                     <Send className="w-3.5 h-3.5" />
                     Submit work for Manager Review
@@ -399,12 +468,12 @@ export const TaskDetailModal = ({
                     value={submissionNote}
                     onChange={(e) => setSubmissionNote(e.target.value)}
                     placeholder="Optional submission note (e.g. Exported final cut in 4k)..."
-                    className="w-full text-xs p-2 rounded border border-[#E5E7EB] bg-white focus:outline-none focus:border-brand-dark"
+                    className="w-full text-xs p-2 rounded border border-[#E3DCCD] bg-card focus:outline-none focus:border-brand-dark"
                   />
                   <div className="flex justify-end gap-2">
                     <button
                       onClick={() => setShowSubmitPrompt(false)}
-                      className="px-2.5 py-1 text-xs text-[#6B7280] hover:bg-gray-100 rounded"
+                      className="px-2.5 py-1 text-xs text-[#6F6758] hover:bg-gray-100 rounded"
                     >
                       Cancel
                     </button>
@@ -422,25 +491,25 @@ export const TaskDetailModal = ({
             </div>
 
             {/* Right Column (1 Col): TASK INFORMATION */}
-            <div className="p-5 bg-[#F7F7F8] space-y-4 text-xs">
-              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+            <div className="p-5 bg-[#F7F6F3] space-y-4 text-xs">
+              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#6F6758]">
                 Task Information
               </h4>
 
-              <div className="space-y-3 divide-y divide-[#E5E7EB]">
+              <div className="space-y-3 divide-y divide-[#E3DCCD]">
                 <div className="pt-2 first:pt-0">
-                  <span className="text-[#6B7280] text-[11px] block mb-1">Status</span>
+                  <span className="text-[#6F6758] text-[11px] block mb-1">Status</span>
                   <div>{formatStatusBadge(task.status)}</div>
                 </div>
 
                 <div className="pt-2">
-                  <span className="text-[#6B7280] text-[11px] block mb-1">Priority / Urgency</span>
+                  <span className="text-[#6F6758] text-[11px] block mb-1">Priority / Urgency</span>
                   <div>{formatUrgencyDot(task.urgency)}</div>
                 </div>
 
                 <div className="pt-2">
-                  <span className="text-[#6B7280] text-[11px] block mb-1">Assigned Employee</span>
-                  <div className="flex items-center gap-2 font-medium text-[#111111]">
+                  <span className="text-[#6F6758] text-[11px] block mb-1">Assigned Employee</span>
+                  <div className="flex items-center gap-2 font-medium text-[#17140F]">
                     {assignee?.avatarUrl ? (
                       <img src={assignee.avatarUrl} alt="" className="w-4 h-4 rounded-full object-cover" />
                     ) : (
@@ -453,28 +522,28 @@ export const TaskDetailModal = ({
                 </div>
 
                 <div className="pt-2">
-                  <span className="text-[#6B7280] text-[11px] block mb-1">Assigned Manager</span>
-                  <div className="flex items-center gap-1.5 font-medium text-[#111111]">
+                  <span className="text-[#6F6758] text-[11px] block mb-1">Assigned Manager</span>
+                  <div className="flex items-center gap-1.5 font-medium text-[#17140F]">
                     <ShieldCheck className="w-3.5 h-3.5 text-brand-dark" />
                     <span>{manager?.name || 'Not set'}</span>
                   </div>
                 </div>
 
                 <div className="pt-2">
-                  <span className="text-[#6B7280] text-[11px] block mb-1">Client</span>
-                  <div className="font-medium text-[#111111]">{task.clientName || 'No client'}</div>
+                  <span className="text-[#6F6758] text-[11px] block mb-1">Client</span>
+                  <div className="font-medium text-[#17140F]">{task.clientName || 'No client'}</div>
                 </div>
 
                 <div className="pt-2">
-                  <span className="text-[#6B7280] text-[11px] block mb-1">Deadline</span>
-                  <div className={`font-medium ${isOverdue ? 'text-red-600 font-semibold' : isDueToday ? 'text-amber-700 font-semibold' : 'text-[#111111]'}`}>
+                  <span className="text-[#6F6758] text-[11px] block mb-1">Deadline</span>
+                  <div className={`font-medium ${isOverdue ? 'text-red-600 font-semibold' : isDueToday ? 'text-amber-700 font-semibold' : 'text-[#17140F]'}`}>
                     {task.deadline ? format(new Date(task.deadline), 'dd MMMM yyyy') : 'No deadline'}
                   </div>
                 </div>
 
                 <div className="pt-2">
-                  <span className="text-[#6B7280] text-[11px] block mb-1">Created At</span>
-                  <div className="text-[#6B7280]">
+                  <span className="text-[#6F6758] text-[11px] block mb-1">Created At</span>
+                  <div className="text-[#6F6758]">
                     {task.createdAt ? format(new Date(task.createdAt), 'dd MMM yyyy, HH:mm') : '—'}
                   </div>
                 </div>
@@ -485,9 +554,9 @@ export const TaskDetailModal = ({
           </div>
 
           {/* Modal Footer Actions */}
-          <div className="px-5 py-3 border-t border-[#E5E7EB] bg-white flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs text-[#6B7280]">
-              Status: <span className="font-semibold text-[#111111]">{task.status.replace(/_/g, ' ')}</span>
+          <div className="px-5 py-3 border-t border-[#E3DCCD] bg-card flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-[#6F6758]">
+              Status: <span className="font-semibold text-[#17140F]">{task.status.replace(/_/g, ' ')}</span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -534,7 +603,7 @@ export const TaskDetailModal = ({
                 <button
                   onClick={handleDelete}
                   disabled={isSubmitting}
-                  className="mr-auto px-3 py-1.5 bg-white border border-red-300 text-red-700 hover:bg-red-50 text-xs font-medium rounded transition inline-flex items-center gap-1 disabled:opacity-50"
+                  className="mr-auto px-3 py-1.5 bg-card border border-red-300 text-red-700 hover:bg-red-50 text-xs font-medium rounded transition inline-flex items-center gap-1 disabled:opacity-50"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Delete Task</span>
@@ -549,7 +618,7 @@ export const TaskDetailModal = ({
                       <button
                         onClick={() => setShowRequestChangesModal(true)}
                         disabled={isSubmitting}
-                        className="px-3 py-1.5 bg-white border border-red-300 text-red-700 hover:bg-red-50 text-xs font-medium rounded transition"
+                        className="px-3 py-1.5 bg-card border border-red-300 text-red-700 hover:bg-red-50 text-xs font-medium rounded transition"
                       >
                         Request Changes
                       </button>
@@ -569,7 +638,7 @@ export const TaskDetailModal = ({
 
               <button
                 onClick={onClose}
-                className="px-3 py-1.5 text-xs text-[#6B7280] bg-[#F7F7F8] hover:bg-gray-200/70 rounded transition"
+                className="px-3 py-1.5 text-xs text-[#6F6758] bg-[#F7F6F3] hover:bg-gray-200/70 rounded transition"
               >
                 Close
               </button>
@@ -578,6 +647,28 @@ export const TaskDetailModal = ({
 
         </div>
       </div>
+
+      {addFiles && (
+
+        <AddFilesModal
+
+          taskId={task.id}
+
+          taskTitle={task.title}
+
+          initialMode={addFiles.mode}
+
+          initialFiles={addFiles.files}
+
+          onClose={() => setAddFiles(null)}
+
+          onAdded={(added) => { reloadTask(); showToast(added.length === 1 ? `${added[0].name} added` : `${added.length} files added`, 'success'); }}
+
+        />
+
+      )}
+
+      {previewFile && <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />}
 
       {/* Request Changes Modal */}
       <RequestChangesModal

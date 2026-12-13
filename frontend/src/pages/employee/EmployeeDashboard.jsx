@@ -57,10 +57,10 @@ export const EmployeeDashboard = () => {
     return (
       <div className="space-y-4">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="h-20 bg-white border border-[#E5E7EB] rounded animate-pulse" />
-          <div className="h-20 bg-white border border-[#E5E7EB] rounded animate-pulse" />
-          <div className="h-20 bg-white border border-[#E5E7EB] rounded animate-pulse" />
-          <div className="h-20 bg-white border border-[#E5E7EB] rounded animate-pulse" />
+          <div className="h-20 bg-card border border-[#E3DCCD] rounded animate-pulse" />
+          <div className="h-20 bg-card border border-[#E3DCCD] rounded animate-pulse" />
+          <div className="h-20 bg-card border border-[#E3DCCD] rounded animate-pulse" />
+          <div className="h-20 bg-card border border-[#E3DCCD] rounded animate-pulse" />
         </div>
         <TaskCardSkeleton />
       </div>
@@ -94,19 +94,19 @@ export const EmployeeDashboard = () => {
     <div className="space-y-5">
       
       {/* Header Info Banner */}
-      <div className="bg-white border border-[#E5E7EB] rounded-md p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="panel p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-[#111111] tracking-tight">
+          <h1 className="page-title">
             My Workspace
           </h1>
-          <p className="text-xs sm:text-sm text-[#6B7280] mt-0.5">
-            Signed in as <span className="font-semibold text-[#111111]">{user?.name}</span> ({user?.title || user?.department || 'Production Artist'}). Focus on your active assignments and review feedback.
+          <p className="text-xs sm:text-sm text-[#6F6758] mt-0.5">
+            Signed in as <span className="font-semibold text-[#17140F]">{user?.name}</span> ({user?.title || user?.department || 'Production Artist'}). Focus on your active assignments and review feedback.
           </p>
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="px-3 py-1.5 bg-[#F7F7F8] border border-[#E5E7EB] rounded text-xs text-[#111111] font-medium">
-            <span className="text-[#6B7280]">Active Queue:</span> <strong className="font-bold text-brand-dark">{activeTasks.length} Tasks</strong>
+          <div className="px-3 py-1.5 bg-[#F7F6F3] border border-[#E3DCCD] rounded text-xs text-[#17140F] font-medium">
+            <span className="text-[#6F6758]">Active Queue:</span> <strong className="font-bold text-brand-dark">{activeTasks.length} Tasks</strong>
           </div>
         </div>
       </div>
@@ -138,47 +138,47 @@ export const EmployeeDashboard = () => {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div 
           onClick={() => setActiveCategory('today')}
-          className={`bg-white border rounded-md p-3.5 cursor-pointer transition ${activeCategory === 'today' ? 'border-brand-dark ring-1 ring-brand-dark' : 'border-[#E5E7EB] hover:border-gray-300'}`}
+          className={`bg-card border rounded-md p-3.5 cursor-pointer transition ${activeCategory === 'today' ? 'border-brand-dark ring-1 ring-brand-dark' : 'border-[#E3DCCD] hover:border-gray-300'}`}
         >
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Due Today</div>
-          <div className="text-2xl font-bold text-[#111111] mt-1">{dueTodayTasks.length}</div>
-          <div className="text-[11px] text-[#6B7280] mt-0.5">High priority action</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6F6758]">Due Today</div>
+          <div className="font-display text-[30px] leading-none font-semibold num mt-1 text-[#17140F] mt-1">{dueTodayTasks.length}</div>
+          <div className="text-[11px] text-[#6F6758] mt-0.5">High priority action</div>
         </div>
 
         <div 
           onClick={() => setActiveCategory('in_progress')}
-          className={`bg-white border rounded-md p-3.5 cursor-pointer transition ${activeCategory === 'in_progress' ? 'border-brand-dark ring-1 ring-brand-dark' : 'border-[#E5E7EB] hover:border-gray-300'}`}
+          className={`bg-card border rounded-md p-3.5 cursor-pointer transition ${activeCategory === 'in_progress' ? 'border-brand-dark ring-1 ring-brand-dark' : 'border-[#E3DCCD] hover:border-gray-300'}`}
         >
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">In Progress</div>
-          <div className="text-2xl font-bold text-[#111111] mt-1">{inProgressTasks.length}</div>
-          <div className="text-[11px] text-[#6B7280] mt-0.5">Currently working on</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6F6758]">In Progress</div>
+          <div className="font-display text-[30px] leading-none font-semibold num mt-1 text-[#17140F] mt-1">{inProgressTasks.length}</div>
+          <div className="text-[11px] text-[#6F6758] mt-0.5">Currently working on</div>
         </div>
 
         <div 
           onClick={() => setActiveCategory('shared_for_approval')}
-          className={`bg-white border rounded-md p-3.5 cursor-pointer transition ${activeCategory === 'shared_for_approval' ? 'border-brand-dark ring-1 ring-brand-dark' : 'border-[#E5E7EB] hover:border-gray-300'}`}
+          className={`bg-card border rounded-md p-3.5 cursor-pointer transition ${activeCategory === 'shared_for_approval' ? 'border-brand-dark ring-1 ring-brand-dark' : 'border-[#E3DCCD] hover:border-gray-300'}`}
         >
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Under Review</div>
-          <div className="text-2xl font-bold text-[#111111] mt-1">{forApprovalTasks.length}</div>
-          <div className="text-[11px] text-[#6B7280] mt-0.5">Awaiting manager sign-off</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6F6758]">Under Review</div>
+          <div className="font-display text-[30px] leading-none font-semibold num mt-1 text-[#17140F] mt-1">{forApprovalTasks.length}</div>
+          <div className="text-[11px] text-[#6F6758] mt-0.5">Awaiting manager sign-off</div>
         </div>
 
         <div 
           onClick={() => setActiveCategory('finished')}
-          className={`bg-white border rounded-md p-3.5 cursor-pointer transition ${activeCategory === 'finished' ? 'border-brand-dark ring-1 ring-brand-dark' : 'border-[#E5E7EB] hover:border-gray-300'}`}
+          className={`bg-card border rounded-md p-3.5 cursor-pointer transition ${activeCategory === 'finished' ? 'border-brand-dark ring-1 ring-brand-dark' : 'border-[#E3DCCD] hover:border-gray-300'}`}
         >
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Completed</div>
-          <div className="text-2xl font-bold text-emerald-700 mt-1">{finishedTasks.length}</div>
-          <div className="text-[11px] text-[#6B7280] mt-0.5">Successfully delivered</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6F6758]">Completed</div>
+          <div className="font-display text-[30px] leading-none font-semibold num mt-1 text-emerald-700 mt-1">{finishedTasks.length}</div>
+          <div className="text-[11px] text-[#6F6758] mt-0.5">Successfully delivered</div>
         </div>
       </div>
 
       {/* Task Filters and View Toggle */}
-      <div className="bg-white border border-[#E5E7EB] rounded-md p-3">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      <div className="bg-card border border-[#E3DCCD] rounded-md p-3">
+        <div className="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3">
           
           {/* Horizontal category tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto scrollbar-none text-xs">
+          <div className="flex items-center gap-1.5 overflow-x-auto w-full xl:w-auto min-w-0 scrollbar-none text-xs">
             {[
               { id: 'all', label: 'All Tasks', count: tasks.length },
               { id: 'today', label: 'Due Today', count: dueTodayTasks.length },
@@ -192,8 +192,8 @@ export const EmployeeDashboard = () => {
                 onClick={() => setActiveCategory(tab.id)}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded font-medium text-xs transition flex-shrink-0 border ${
                   activeCategory === tab.id
-                    ? 'bg-[#F3E8FF] text-brand-dark border-brand-light font-semibold'
-                    : 'bg-white text-[#6B7280] border-transparent hover:bg-gray-50 hover:text-[#111111]'
+                    ? 'bg-[#F0EADF] text-brand-dark border-brand-light font-semibold'
+                    : 'bg-card text-[#6F6758] border-transparent hover:bg-gray-50 hover:text-[#17140F]'
                 }`}
               >
                 <span>{tab.label}</span>
@@ -214,16 +214,16 @@ export const EmployeeDashboard = () => {
           <TaskDateFilter day={dateDay} onDayChange={setDateDay} field={dateField} onFieldChange={setDateField} />
 
           {/* View mode toggle */}
-          <div className="flex items-center gap-1 border border-[#E5E7EB] rounded p-0.5 bg-[#F7F7F8] self-end sm:self-auto text-xs">
+          <div className="flex items-center gap-1 border border-[#E3DCCD] rounded p-0.5 bg-[#F7F6F3] self-end sm:self-auto text-xs">
             <button
               onClick={() => setViewMode('table')}
-              className={`px-2.5 py-1 rounded font-medium ${viewMode === 'table' ? 'bg-white text-[#111111] shadow-xs' : 'text-[#6B7280] hover:text-[#111111]'}`}
+              className={`px-2.5 py-1 rounded font-medium ${viewMode === 'table' ? 'bg-card text-[#17140F] shadow-xs' : 'text-[#6F6758] hover:text-[#17140F]'}`}
             >
               Table View
             </button>
             <button
               onClick={() => setViewMode('grid')}
-              className={`px-2.5 py-1 rounded font-medium ${viewMode === 'grid' ? 'bg-white text-[#111111] shadow-xs' : 'text-[#6B7280] hover:text-[#111111]'}`}
+              className={`px-2.5 py-1 rounded font-medium ${viewMode === 'grid' ? 'bg-card text-[#17140F] shadow-xs' : 'text-[#6F6758] hover:text-[#17140F]'}`}
             >
               Card View
             </button>
@@ -234,17 +234,17 @@ export const EmployeeDashboard = () => {
 
       {/* Task Content */}
       {displayedTasks.length === 0 ? (
-        <div className="bg-white border border-[#E5E7EB] rounded-md p-8 text-center">
+        <div className="bg-card border border-[#E3DCCD] rounded-md p-8 text-center">
           <EmptyState
             title={dateLabel ? `No tasks ${dateLabel}` : 'No tasks in this category'}
             description={dateLabel ? 'Pick another date or clear the date filter.' : 'All clear here. Switch categories to view other assigned work.'}
           />
         </div>
       ) : viewMode === 'table' ? (
-        <div className="bg-white border border-[#E5E7EB] rounded-md overflow-hidden">
+        <div className="bg-card border border-[#E3DCCD] rounded-md overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-[#111111]">
-              <thead className="bg-[#F7F7F8] border-b border-[#E5E7EB] text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider">
+            <table className="w-full text-left text-xs text-[#17140F]">
+              <thead className="bg-[#F7F6F3] border-b border-[#E3DCCD] eyebrow">
                 <tr>
                   <th className="px-4 py-3">Task Details</th>
                   <th className="px-4 py-3">Manager</th>
@@ -254,7 +254,7 @@ export const EmployeeDashboard = () => {
                   <th className="px-4 py-3 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E5E7EB]">
+              <tbody className="divide-y divide-[#E3DCCD]">
                 {displayedTasks.map((task) => {
                   const manager = managers.find(m => m.id === task.managerId);
                   const isOverdue = task.deadline && new Date(task.deadline) < new Date() && task.status !== 'finished';
@@ -267,14 +267,14 @@ export const EmployeeDashboard = () => {
                       className="hover:bg-gray-50/80 cursor-pointer transition"
                     >
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-xs text-[#111111] hover:text-brand-dark">
+                        <div className="font-semibold text-xs text-[#17140F] hover:text-brand-dark">
                           {task.title}
                         </div>
-                        <div className="text-[11px] text-[#6B7280] mt-0.5 line-clamp-1">
+                        <div className="text-[11px] text-[#6F6758] mt-0.5 line-clamp-1">
                           {task.description || 'No description provided'}
                         </div>
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-[#6B7280]">
+                      <td className="px-4 py-3 whitespace-nowrap text-[#6F6758]">
                         {manager?.name || 'Assigned Manager'}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
@@ -284,14 +284,14 @@ export const EmployeeDashboard = () => {
                         {formatStatusBadge(task.status)}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
-                        <span className={`text-xs ${isOverdue ? 'text-red-600 font-semibold' : isDueToday ? 'text-amber-700 font-medium' : 'text-[#6B7280]'}`}>
+                        <span className={`text-xs ${isOverdue ? 'text-red-600 font-semibold' : isDueToday ? 'text-amber-700 font-medium' : 'text-[#6F6758]'}`}>
                           {task.deadline ? format(new Date(task.deadline), 'dd MMM yyyy') : 'No date'}
                         </span>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
                         <button
                           onClick={() => setSelectedTask(task)}
-                          className="px-2.5 py-1 text-xs font-medium text-brand-dark bg-[#F3E8FF] hover:bg-brand-light/30 rounded transition inline-flex items-center gap-1"
+                          className="px-2.5 py-1 text-xs font-medium text-brand-dark bg-[#F0EADF] hover:bg-brand-light/30 rounded transition inline-flex items-center gap-1"
                         >
                           <span>Open</span>
                           <ArrowUpRight className="w-3 h-3" />

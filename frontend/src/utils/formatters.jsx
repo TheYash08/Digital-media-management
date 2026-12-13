@@ -1,36 +1,37 @@
 import React from 'react';
 import { format, isToday, isTomorrow, isPast, formatDistanceToNow } from 'date-fns';
 
+// Status chips: a coloured dot plus a mono label, like a tally light on a slate.
 export const TASK_STATUSES = {
   NOT_STARTED: {
     key: 'not_started',
     label: 'Not Started',
-    badgeClass: 'bg-[#F3F4F6] text-[#374151] border-[#E5E7EB]',
-    dotClass: 'bg-gray-400'
+    badgeClass: 'bg-[#EEE9DE] text-[#575043] border-transparent',
+    dotClass: 'bg-[#A29A89]'
   },
   IN_PROGRESS: {
     key: 'in_progress',
     label: 'In Progress',
-    badgeClass: 'bg-[#F3E8FF] text-[#4C1D95] border-[#E9D5FF]',
-    dotClass: 'bg-[#4C1D95]'
+    badgeClass: 'bg-[#E4ECFA] text-[#1F4AA8] border-transparent',
+    dotClass: 'bg-[#2C5FD3]'
   },
   SHARED_FOR_APPROVAL: {
     key: 'shared_for_approval',
     label: 'For Approval',
-    badgeClass: 'bg-[#FEF3C7] text-[#92400E] border-[#FDE68A]',
-    dotClass: 'bg-[#D97706]'
+    badgeClass: 'bg-[#FBEFD5] text-[#8A5A08] border-transparent',
+    dotClass: 'bg-[#D99A16]'
   },
   CHANGES_REQUESTED: {
     key: 'changes_requested',
     label: 'Changes Requested',
-    badgeClass: 'bg-[#FEE2E2] text-[#991B1B] border-[#FECACA]',
-    dotClass: 'bg-[#DC2626]'
+    badgeClass: 'bg-[#FCE6DB] text-[#A8300F] border-transparent',
+    dotClass: 'bg-[#E5461C]'
   },
   FINISHED: {
     key: 'finished',
     label: 'Finished',
-    badgeClass: 'bg-[#D1FAE5] text-[#065F46] border-[#A7F3D0]',
-    dotClass: 'bg-[#059669]'
+    badgeClass: 'bg-[#E2F0E6] text-[#22663E] border-transparent',
+    dotClass: 'bg-[#2F8A55]'
   }
 };
 
@@ -66,25 +67,25 @@ export const DEPARTMENTS = {
     key: 'video_editing',
     label: 'Video Editing',
     icon: 'Film',
-    color: '#4C1D95'
+    color: '#2C5FD3'
   },
   graphic_design: {
     key: 'graphic_design',
     label: 'Graphic Design',
     icon: 'Palette',
-    color: '#7C3AED'
+    color: '#3D372D'
   },
   motion_graphics: {
     key: 'motion_graphics',
     label: 'Motion Graphics',
     icon: 'Sparkles',
-    color: '#A78BFA'
+    color: '#E5461C'
   },
   management: {
     key: 'management',
     label: 'Management',
     icon: 'Briefcase',
-    color: '#1E293B'
+    color: '#17140F'
   }
 };
 
@@ -103,7 +104,8 @@ export const getUrgencyConfig = (urgency) => {
 export const formatStatusBadge = (status) => {
   const config = getStatusConfig(status);
   return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium border ${config.badgeClass}`}>
+    <span className={`inline-flex items-center gap-1.5 pl-1.5 pr-2 py-[3px] rounded-md font-mono text-[10px] font-medium uppercase tracking-[0.06em] whitespace-nowrap ${config.badgeClass}`}>
+      <span className={`w-1.5 h-1.5 rounded-full ${config.dotClass}`} />
       {config.label}
     </span>
   );
@@ -112,7 +114,7 @@ export const formatStatusBadge = (status) => {
 export const formatUrgencyDot = (urgency) => {
   const config = getUrgencyConfig(urgency);
   return (
-    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#111111]">
+    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-medium tracking-[0.06em] text-[#3D372D]">
       <span className={`w-1.5 h-1.5 rounded-full ${config.dotClass}`} />
       <span>{config.shortLabel}</span>
     </span>

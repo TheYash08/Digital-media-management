@@ -37,7 +37,7 @@ export const PwaInstallBanner = () => {
   if (!isVisible) return null;
 
   return (
-    <div className="bg-gradient-to-r from-[#4C1D95] to-[#6D28D9] text-white px-4 py-2.5 flex items-center justify-between shadow-sm text-xs md:text-sm">
+    <div className="bg-gradient-to-r from-[#17140F] to-[#2A251D] text-white px-4 py-2.5 flex items-center justify-between shadow-sm text-xs md:text-sm">
       <div className="flex items-center gap-2.5">
         <div className="w-7 h-7 bg-brand-light/20 rounded-lg flex items-center justify-center text-brand-light">
           <Download className="w-4 h-4" />
@@ -50,7 +50,7 @@ export const PwaInstallBanner = () => {
       <div className="flex items-center gap-2">
         <button
           onClick={handleInstallClick}
-          className="px-3 py-1 bg-brand-light hover:bg-white text-brand-dark font-semibold rounded-lg text-xs transition"
+          className="px-3 py-1 bg-brand-light hover:bg-card text-brand-dark font-semibold rounded-lg text-xs transition"
         >
           Install App
         </button>

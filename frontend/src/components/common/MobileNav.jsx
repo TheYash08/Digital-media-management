@@ -8,19 +8,20 @@ import {
   Users, 
   Bell, 
   Plus,
-  Building2
+  Building2,
+  FolderOpen
 } from 'lucide-react';
 
 export const MobileNav = ({ onOpenCreateTask }) => {
   const { isOwner, isManager } = useAuth();
 
   return (
-    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-[#E5E7EB] px-2 py-1.5 flex items-center justify-around">
+    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-card border-t border-[#E3DCCD] px-2 py-1.5 flex items-center justify-around">
       <NavLink
         to="/dashboard"
         className={({ isActive }) =>
           `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-            isActive ? 'text-brand-dark font-semibold' : 'text-[#6B7280]'
+            isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
           }`
         }
       >
@@ -32,7 +33,7 @@ export const MobileNav = ({ onOpenCreateTask }) => {
         to="/tasks"
         className={({ isActive }) =>
           `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-            isActive ? 'text-brand-dark font-semibold' : 'text-[#6B7280]'
+            isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
           }`
         }
       >
@@ -54,7 +55,7 @@ export const MobileNav = ({ onOpenCreateTask }) => {
           to="/clients"
           className={({ isActive }) =>
             `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-              isActive ? 'text-brand-dark font-semibold' : 'text-[#6B7280]'
+              isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
             }`
           }
         >
@@ -66,7 +67,7 @@ export const MobileNav = ({ onOpenCreateTask }) => {
           to="/tasks?status=shared_for_approval"
           className={({ isActive }) =>
             `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-              isActive ? 'text-brand-dark font-semibold' : 'text-[#6B7280]'
+              isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
             }`
           }
         >
@@ -76,10 +77,22 @@ export const MobileNav = ({ onOpenCreateTask }) => {
       )}
 
       <NavLink
+        to="/files"
+        className={({ isActive }) =>
+          `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
+            isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
+          }`
+        }
+      >
+        <FolderOpen className="w-4 h-4" />
+        <span>Files</span>
+      </NavLink>
+
+      <NavLink
         to="/notifications"
         className={({ isActive }) =>
           `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-            isActive ? 'text-brand-dark font-semibold' : 'text-[#6B7280]'
+            isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
           }`
         }
       >

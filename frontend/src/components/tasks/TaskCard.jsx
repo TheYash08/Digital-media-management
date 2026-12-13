@@ -20,12 +20,12 @@ export const TaskCard = ({ task, onClick, assignee, manager }) => {
   return (
     <div
       onClick={() => onClick(task)}
-      className="bg-white rounded-md p-3.5 border border-[#E5E7EB] hover:border-brand-dark/50 transition cursor-pointer flex flex-col justify-between"
+      className="bg-card rounded-md p-3.5 border border-[#E3DCCD] hover:border-brand-dark/50 transition cursor-pointer flex flex-col justify-between"
     >
       <div>
         {/* Top: Category & Urgency */}
         <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="text-[11px] font-medium text-[#6B7280] bg-[#F7F7F8] px-2 py-0.5 rounded border border-[#E5E7EB]">
+          <span className="text-[11px] font-medium text-[#6F6758] bg-[#F7F6F3] px-2 py-0.5 rounded border border-[#E3DCCD]">
             {dept.label}
           </span>
           <div>
@@ -34,16 +34,16 @@ export const TaskCard = ({ task, onClick, assignee, manager }) => {
         </div>
 
         {/* Task Title */}
-        <h4 className="text-xs font-semibold text-[#111111] hover:text-brand-dark transition line-clamp-2 leading-snug mb-1">
+        <h4 className="text-xs font-semibold text-[#17140F] hover:text-brand-dark transition line-clamp-2 leading-snug mb-1">
           {task.title}
         </h4>
 
         {/* Short Description */}
-        <p className="text-[11px] text-[#6B7280] line-clamp-2 leading-relaxed mb-3">
+        <p className="text-[11px] text-[#6F6758] line-clamp-2 leading-relaxed mb-3">
           {task.description || 'No additional instructions provided.'}
         </p>
         {task.clientName && (
-          <span className="inline-flex items-center gap-1 -mt-2 mb-2 px-1.5 py-0.5 rounded bg-[#EEF2FF] text-[#3730A3] text-[10px] font-medium">
+          <span className="inline-flex items-center gap-1 -mt-2 mb-2 px-1.5 py-0.5 rounded bg-[#FCE6DB] text-[#A8300F] text-[10px] font-medium">
             <Building2 className="w-3 h-3" />
             {task.clientName}
           </span>
@@ -51,9 +51,9 @@ export const TaskCard = ({ task, onClick, assignee, manager }) => {
       </div>
 
       {/* Footer Info: Assignee, Deadline & Status */}
-      <div className="pt-2.5 border-t border-[#E5E7EB] space-y-2">
+      <div className="pt-2.5 border-t border-[#E3DCCD] space-y-2">
         <div className="flex items-center justify-between text-[11px]">
-          <div className="flex items-center gap-1.5 text-[#6B7280] truncate">
+          <div className="flex items-center gap-1.5 text-[#6F6758] truncate">
             {assignee?.avatarUrl ? (
               <img
                 src={assignee.avatarUrl}
@@ -65,12 +65,12 @@ export const TaskCard = ({ task, onClick, assignee, manager }) => {
                 {assignee?.name?.charAt(0) || 'U'}
               </div>
             )}
-            <span className="truncate font-medium text-[#111111]">
+            <span className="truncate font-medium text-[#17140F]">
               {assignee?.name || 'Unassigned'}
             </span>
           </div>
 
-          <div className="flex items-center gap-2 text-[#6B7280]">
+          <div className="flex items-center gap-2 text-[#6F6758]">
             {task.attachments?.length > 0 && (
               <span className="flex items-center gap-0.5 text-[10px]" title={`${task.attachments.length} attachments`}>
                 <Paperclip className="w-3 h-3" />
@@ -87,7 +87,7 @@ export const TaskCard = ({ task, onClick, assignee, manager }) => {
         </div>
 
         <div className="flex items-center justify-between gap-2 pt-1">
-          <span className={`text-[11px] font-medium ${isOverdue ? 'text-red-600 font-semibold' : isDueToday ? 'text-amber-700 font-semibold' : 'text-[#6B7280]'}`}>
+          <span className={`text-[11px] font-medium ${isOverdue ? 'text-red-600 font-semibold' : isDueToday ? 'text-amber-700 font-semibold' : 'text-[#6F6758]'}`}>
             {task.deadline ? format(new Date(task.deadline), 'dd MMM yyyy') : 'No deadline'}
           </span>
 

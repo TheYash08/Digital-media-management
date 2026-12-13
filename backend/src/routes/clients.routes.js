@@ -64,6 +64,14 @@ const validateClient = (body, { partial = false } = {}) => {
     data.socials = socials;
   }
 
+  if (body.monthlyTarget !== undefined && body.monthlyTarget !== null && body.monthlyTarget !== '') {
+    if (!['number', 'string'].includes(typeof body.monthlyTarget)) return { error: 'Monthly deliverables must be a number.' };
+    const n = Number(body.monthlyTarget);
+    if (!Number.isInteger(n) || n < 0 || n > 500) return { error: 'Monthly deliverables must be a whole number from 0 to 500.' };
+    data.monthlyTarget = n;
+  } else if (body.monthlyTarget === '' || body.monthlyTarget === null) {
+    data.monthlyTarget = 0;
+  }
   if (body.status !== undefined) {
     if (!STATUSES.includes(body.status)) return { error: `Status must be one of: ${STATUSES.join(', ')}.` };
     data.status = body.status;
@@ -127,7 +135,7 @@ router.delete('/:id', requireRole(['owner']), async (req, res) => {
   const result = await db.deleteClient(req.params.id);
   if (!result) return res.status(404).json({ success: false, message: 'Client not found.' });
   // The file records went with the client; remove the stored bytes too.
-  await Promise.all(files.map((f) => storage.remove({ key: f.storageKey, url: f.storageUrl })));
+  await Promise.all(files.filter((f) => f.kind === 'upload').map((f) => storage.remove({ key: f.storageKey, url: f.storageUrl })));
   return res.json({
     success: true,
     unlinkedTasks: result.unlinked,

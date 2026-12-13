@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ListOrdered, ClipboardPaste, FileText, Trash2, Upload, AlertCircle, Users, CalendarRange, Paperclip, Loader2 } from 'lucide-react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, ListOrdered, ClipboardPaste, FileText, Trash2, Upload, AlertCircle, Paperclip, Loader2, ChevronDown } from 'lucide-react';
+import api from '../../services/api';
+import PageHeader from '../../components/common/PageHeader';
+import Avatar from '../../components/common/Avatar';
 import { addDays, format } from 'date-fns';
 import taskService from '../../services/taskService';
 import userService from '../../services/userService';
@@ -10,8 +13,8 @@ import { extractPdfLines, splitScripts, SPLIT_METHOD_LABELS } from '../../utils/
 import { useNotifications } from '../../context/NotificationContext';
 
 const MAX_ROWS = 50;
-const inputClass = 'w-full text-xs px-2.5 py-1.5 rounded border border-[#E5E7EB] focus:outline-none focus:border-brand-dark bg-white text-[#111111]';
-const labelClass = 'block text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider mb-1';
+const inputClass = 'w-full text-[12.5px] px-2.5 py-[7px] rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-ink';
+const labelClass = 'block eyebrow mb-1.5';
 
 let rowSeq = 0;
 const newRow = (title, description = '') => ({ key: ++rowSeq, title, description, assignedTo: '', deadline: '', touchedAssignee: false, touchedDeadline: false });
@@ -26,6 +29,7 @@ const defaultFirstDeadline = () => {
 export const BulkCreatePage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const { showToast } = useNotifications();
   const toastRef = useRef(showToast);
   toastRef.current = showToast;
@@ -44,9 +48,18 @@ export const BulkCreatePage = () => {
 
   // Rows and how to fill them
   const [rows, setRows] = useState([]);
-  const [method, setMethod] = useState(searchParams.get('fileId') ? 'pdf' : 'numbered');
+  const [method, setMethod] = useState(
+    searchParams.get('fileId') || searchParams.get('method') === 'pdf' ? 'pdf'
+      : searchParams.get('method') === 'paste' ? 'paste' : 'numbered'
+  );
   const [baseTitle, setBaseTitle] = useState('');
-  const [count, setCount] = useState(5);
+  // ?count=N comes from a client's retainer ("brief the remaining N").
+  const [count, setCount] = useState(() => {
+    const n = Number(searchParams.get('count'));
+    return Number.isInteger(n) && n >= 1 ? Math.min(n, MAX_ROWS) : 5;
+  });
+  const [showMore, setShowMore] = useState(false);
+  const [load, setLoad] = useState({});
   const [startAt, setStartAt] = useState(1);
   const [pasteText, setPasteText] = useState('');
 
@@ -63,7 +76,19 @@ export const BulkCreatePage = () => {
 
   useEffect(() => {
     userService.getUsers({ role: 'employee' }).then((r) => setEmployees(r.users || [])).catch(() => {});
-    clientService.getClients().then((r) => setClients((r.clients || []).filter((c) => c.status !== 'archived'))).catch(() => {});
+    // Open-task counts, so work goes to whoever has room.
+    api.get('/users/team').then((r) => {
+      const m = {};
+      (r.employees || []).forEach((e) => { m[e.id] = { active: e.taskStats?.active || 0, overdue: e.taskStats?.overdue || 0 }; });
+      setLoad(m);
+    }).catch(() => {});
+    clientService.getClients().then((r) => {
+      const list = (r.clients || []).filter((c) => c.status !== 'archived');
+      setClients(list);
+      // Coming from a client: suggest "<Client> Reel" as the base title.
+      const preset = list.find((c) => c.id === searchParams.get('clientId'));
+      if (preset) setBaseTitle((t) => t || `${preset.name} Reel`);
+    }).catch(() => {});
     fileService.status().then((r) => setUploadsEnabled(!!r.uploads)).catch(() => setUploadsEnabled(false));
   }, []);
 
@@ -72,7 +97,15 @@ export const BulkCreatePage = () => {
   const importedFileRef = useRef(false);
   useEffect(() => {
     const fileId = searchParams.get('fileId');
-    if (!fileId || importedFileRef.current) return;
+    const handedOver = location.state?.pdfFile;
+    if (importedFileRef.current) return;
+    // A PDF dropped on a client page when file storage is off: read it from memory.
+    if (!fileId && handedOver instanceof Blob) {
+      importedFileRef.current = true;
+      readPdf(handedOver, { name: handedOver.name || 'Client script.pdf', size: handedOver.size, file: handedOver });
+      return;
+    }
+    if (!fileId) return;
     importedFileRef.current = true;
     (async () => {
       setIsReading(true);
@@ -225,99 +258,39 @@ export const BulkCreatePage = () => {
     { id: 'pdf', label: 'Import script PDF', icon: FileText }
   ];
 
+  const sortedEmployees = [...employees].sort((a, b) => (load[a.id]?.active || 0) - (load[b.id]?.active || 0));
+  const stepTitle = 'font-display text-[16px] font-semibold text-ink';
+
   return (
-    <div className="space-y-4 pb-24">
-      <Link to={clientId ? `/clients/${clientId}` : '/tasks'} className="inline-flex items-center gap-1 text-xs text-[#6B7280] hover:text-brand-dark">
+    <div className="space-y-5 pb-28">
+      <Link to={clientId ? `/clients/${clientId}` : '/tasks'} className="inline-flex items-center gap-1 text-[12px] text-mute hover:text-ink">
         <ArrowLeft className="w-3.5 h-3.5" /> Back
       </Link>
-      <div className="border-b border-[#E5E7EB] pb-4">
-        <h1 className="text-xl font-bold text-[#111111]">Bulk Create Tasks</h1>
-        <p className="text-xs text-[#6B7280] mt-0.5">Set things once, add many tasks, check them, then create them all in one go (up to {MAX_ROWS}).</p>
-      </div>
+      <PageHeader
+        eyebrow="New tasks"
+        title="Several tasks at once"
+        note={`Type a name and a number, paste a list, or drop in the client's script PDF. Check the list, then create them all (up to ${MAX_ROWS}).`}
+      />
 
-      {/* 1. Shared settings */}
-      <section className="bg-white rounded-md border border-[#E5E7EB] p-4 space-y-4">
-        <h2 className="text-xs font-semibold text-[#111111]">1. Settings for every task</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label className={labelClass}>Client</label>
-            <select value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass} aria-label="Client">
-              <option value="">No client (internal work)</option>
-              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>Task type</label>
-            <select value={type} onChange={(e) => setType(e.target.value)} className={inputClass} aria-label="Task type">
-              <option value="video_editing">Video Editing</option>
-              <option value="graphic_design">Graphic Design</option>
-              <option value="motion_graphics">Motion Graphics</option>
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>Priority</label>
-            <select value={urgency} onChange={(e) => setUrgency(e.target.value)} className={inputClass} aria-label="Priority">
-              <option value="low">Low</option>
-              <option value="medium">Medium</option>
-              <option value="high">High</option>
-            </select>
+      {/* 1. What */}
+      <section className="panel overflow-hidden">
+        <div className="px-5 pt-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className={stepTitle}><span className="num text-faint mr-2">01</span>What are the tasks?</h2>
+          <div className="inline-flex p-0.5 rounded-lg bg-paper-2 border border-line" role="tablist">
+            {tabs.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={method === id}
+                onClick={() => setMethod(id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] rounded-md whitespace-nowrap transition-colors ${method === id ? 'bg-card text-ink shadow-xs font-medium' : 'text-mute hover:text-ink'}`}
+              >
+                <Icon className="w-3.5 h-3.5" /> {label}
+              </button>
+            ))}
           </div>
         </div>
-
-        <div>
-          <label className={labelClass}><Users className="inline w-3.5 h-3.5 mr-1 -mt-0.5" />Assign to</label>
-          <p className="text-[11px] text-[#6B7280] mb-2">Pick one person for all tasks, or several to share them out evenly.</p>
-          <div className="flex flex-wrap gap-1.5">
-            {employees.map((emp) => {
-              const on = assignees.includes(emp.id);
-              return (
-                <button
-                  key={emp.id}
-                  type="button"
-                  onClick={() => toggleAssignee(emp.id)}
-                  aria-pressed={on}
-                  className={`px-2.5 py-1 rounded-full border text-xs transition ${on ? 'bg-brand-dark text-white border-brand-dark' : 'bg-white text-[#374151] border-[#E5E7EB] hover:border-brand-dark'}`}
-                >
-                  {emp.name}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className={labelClass}><CalendarRange className="inline w-3.5 h-3.5 mr-1 -mt-0.5" />First due date</label>
-            <input type="datetime-local" value={firstDeadline} onChange={(e) => setFirstDeadline(e.target.value)} className={inputClass} aria-label="First due date" />
-          </div>
-          <div>
-            <label className={labelClass}>Then one every</label>
-            <select value={spacingDays} onChange={(e) => setSpacingDays(Number(e.target.value))} className={inputClass} aria-label="Days between due dates">
-              <option value={0}>Same day for all</option>
-              <option value={1}>1 day</option>
-              <option value={2}>2 days</option>
-              <option value={3}>3 days</option>
-              <option value={7}>Week</option>
-            </select>
-          </div>
-        </div>
-      </section>
-
-      {/* 2. Add tasks */}
-      <section className="bg-white rounded-md border border-[#E5E7EB] overflow-hidden">
-        <div className="flex gap-1 px-4 pt-3 border-b border-[#E5E7EB] overflow-x-auto">
-          {tabs.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              onClick={() => setMethod(id)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium border-b-2 -mb-px whitespace-nowrap ${method === id ? 'border-brand-dark text-brand-dark' : 'border-transparent text-[#6B7280] hover:text-[#111111]'}`}
-            >
-              <Icon className="w-3.5 h-3.5" /> {label}
-            </button>
-          ))}
-        </div>
-        <div className="p-4">
-          <h2 className="text-xs font-semibold text-[#111111] mb-3">2. Add tasks</h2>
+        <div className="p-5">
           {method === 'numbered' && (
             <div className="grid grid-cols-1 sm:grid-cols-[1fr_100px_100px_auto] gap-2 items-end">
               <div>
@@ -332,11 +305,11 @@ export const BulkCreatePage = () => {
                 <label className={labelClass}>Start at #</label>
                 <input type="number" min={1} value={startAt} onChange={(e) => setStartAt(e.target.value)} className={inputClass} aria-label="Start number" />
               </div>
-              <button onClick={addNumbered} className="px-3 py-1.5 bg-brand-dark hover:bg-brand-darker text-white text-xs font-medium rounded h-[30px]">
+              <button onClick={addNumbered} className="px-3 py-1.5 bg-ink hover:bg-ink-2 text-card text-[12.5px] font-medium rounded-lg h-[34px]">
                 Add {Math.min(Math.max(1, Number(count) || 0), MAX_ROWS)} tasks
               </button>
               {baseTitle.trim() && (
-                <p className="sm:col-span-4 text-[11px] text-[#6B7280]">
+                <p className="sm:col-span-4 text-[11px] text-[#6F6758]">
                   Gives: {baseTitle.trim()} #{Math.max(1, Number(startAt) || 1)}, {baseTitle.trim()} #{Math.max(1, Number(startAt) || 1) + 1}, …
                 </p>
               )}
@@ -354,8 +327,8 @@ export const BulkCreatePage = () => {
                 aria-label="Paste task titles"
               />
               <div className="flex items-center justify-between">
-                <span className="text-[11px] text-[#6B7280]">{pasteText.split(/\r?\n/).filter((l) => l.trim()).length} lines</span>
-                <button onClick={addPasted} className="px-3 py-1.5 bg-brand-dark hover:bg-brand-darker text-white text-xs font-medium rounded">Add as tasks</button>
+                <span className="text-[11px] text-[#6F6758]">{pasteText.split(/\r?\n/).filter((l) => l.trim()).length} lines</span>
+                <button onClick={addPasted} className="px-3 py-1.5 bg-ink hover:bg-ink-2 text-card text-[12.5px] font-medium rounded-lg">Add as tasks</button>
               </div>
             </div>
           )}
@@ -367,19 +340,19 @@ export const BulkCreatePage = () => {
                 <button
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isReading}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-dark hover:bg-brand-darker text-white text-xs font-medium rounded disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-ink hover:bg-ink-2 text-card text-[12.5px] font-medium rounded-lg disabled:opacity-60"
                 >
                   {isReading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
                   {isReading ? 'Reading PDF…' : 'Choose script PDF'}
                 </button>
-                {pdf && <span className="text-xs text-[#374151]"><FileText className="inline w-3.5 h-3.5 mr-1 -mt-0.5" />{pdf.name} {pdf.size ? `(${formatFileSize(pdf.size)})` : ''}</span>}
+                {pdf && <span className="text-xs text-[#3D372D]"><FileText className="inline w-3.5 h-3.5 mr-1 -mt-0.5" />{pdf.name} {pdf.size ? `(${formatFileSize(pdf.size)})` : ''}</span>}
               </div>
-              <p className="text-[11px] text-[#6B7280]">
+              <p className="text-[11px] text-[#6F6758]">
                 The PDF is read in your browser. Headings like "Reel 1" or "Script 2" (or numbered sections) start a new task; the text under each becomes its brief. Without headings, each page becomes a task.
               </p>
-              {pdfNote && <div className="p-2.5 rounded bg-[#F5F3FF] border border-[#DDD6FE] text-[#4C1D95] text-xs">{pdfNote}</div>}
+              {pdfNote && <div className="p-2.5 rounded bg-[#F8F4EC] border border-[#E3DCCD] text-[#17140F] text-xs">{pdfNote}</div>}
               {pdf && (
-                <label className={`flex items-start gap-2 text-xs ${canAttach ? 'text-[#111111]' : 'text-[#9CA3AF]'}`}>
+                <label className={`flex items-start gap-2 text-xs ${canAttach ? 'text-[#17140F]' : 'text-[#A29A89]'}`}>
                   <input type="checkbox" checked={attachPdf && !!canAttach} disabled={!canAttach} onChange={(e) => setAttachPdf(e.target.checked)} className="mt-0.5" />
                   <span>
                     <Paperclip className="inline w-3.5 h-3.5 mr-0.5 -mt-0.5" />
@@ -394,20 +367,111 @@ export const BulkCreatePage = () => {
         </div>
       </section>
 
+      {/* 2. Who and when */}
+      <section className="panel p-5 space-y-4">
+        <h2 className={stepTitle}><span className="num text-faint mr-2">02</span>Who does them, and by when?</h2>
+        <div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-2">
+            <label className={`${labelClass} whitespace-nowrap`}>Assign to</label>
+            <span className="text-[11px] text-mute">Pick one person, or several to share the work evenly. Number = open tasks now.</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {sortedEmployees.map((emp) => {
+              const on = assignees.includes(emp.id);
+              const l = load[emp.id];
+              return (
+                <button
+                  key={emp.id}
+                  type="button"
+                  onClick={() => toggleAssignee(emp.id)}
+                  aria-pressed={on}
+                  className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border text-[12px] transition ${on ? 'bg-ink text-card border-ink' : 'bg-card text-ink-3 border-line hover:border-ink/40'}`}
+                >
+                  <Avatar name={emp.name} src={emp.avatarUrl} size={20} />
+                  {emp.name}
+                  {l && (
+                    <span className={`num text-[10px] px-1 rounded ${on ? 'bg-card/15' : l.overdue ? 'bg-signal-100 text-signal-700' : 'bg-paper-2 text-mute'}`} title={`${l.active} open${l.overdue ? `, ${l.overdue} late` : ''}`}>
+                      {l.active}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className={labelClass}>Client</label>
+            <select value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass} aria-label="Client">
+              <option value="">No client (internal work)</option>
+              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={labelClass}>First due date</label>
+            <input type="datetime-local" value={firstDeadline} onChange={(e) => setFirstDeadline(e.target.value)} className={inputClass} aria-label="First due date" />
+          </div>
+        </div>
+
+        <div>
+          <button
+            type="button"
+            onClick={() => setShowMore((v) => !v)}
+            aria-expanded={showMore}
+            className="inline-flex items-center gap-1 text-[12px] text-mute hover:text-ink"
+          >
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMore ? 'rotate-180' : ''}`} />
+            More options
+            <span className="text-faint">· {type.replace('_', ' ')}, {urgency} priority, {spacingDays === 0 ? 'all due the same day' : spacingDays === 7 ? 'one a week' : `one every ${spacingDays} day${spacingDays === 1 ? '' : 's'}`}</span>
+          </button>
+          {showMore && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3 p-3 rounded-lg bg-paper-2/70 border border-dashed border-line-strong">
+              <div>
+                <label className={labelClass}>Task type</label>
+                <select value={type} onChange={(e) => setType(e.target.value)} className={inputClass} aria-label="Task type">
+                  <option value="video_editing">Video Editing</option>
+                  <option value="graphic_design">Graphic Design</option>
+                  <option value="motion_graphics">Motion Graphics</option>
+                </select>
+              </div>
+              <div>
+                <label className={labelClass}>Priority</label>
+                <select value={urgency} onChange={(e) => setUrgency(e.target.value)} className={inputClass} aria-label="Priority">
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </div>
+              <div>
+                <label className={labelClass}>Spread due dates</label>
+                <select value={spacingDays} onChange={(e) => setSpacingDays(Number(e.target.value))} className={inputClass} aria-label="Days between due dates">
+                  <option value={0}>Same day for all</option>
+                  <option value={1}>One every day</option>
+                  <option value={2}>One every 2 days</option>
+                  <option value={3}>One every 3 days</option>
+                  <option value={7}>One a week</option>
+                </select>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* 3. Review */}
-      <section className="bg-white rounded-md border border-[#E5E7EB] overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-[#E5E7EB]">
-          <h2 className="text-xs font-semibold text-[#111111]">3. Check the tasks ({rows.length}/{MAX_ROWS})</h2>
+      <section className="panel overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-line">
+          <h2 className={stepTitle}><span className="num text-faint mr-2">03</span>Check the list <span className="num text-[12px] text-mute font-normal">({rows.length}/{MAX_ROWS})</span></h2>
           {rows.length > 0 && (
             <button onClick={() => { setRows([]); setError(''); }} className="text-[11px] text-red-600 hover:underline">Clear all</button>
           )}
         </div>
         {rows.length === 0 ? (
-          <div className="p-8 text-center text-xs text-[#9CA3AF]">No tasks yet. Add some above.</div>
+          <div className="p-10 text-center"><div className="font-display text-[16px] font-semibold">Nothing in the list yet.</div><p className="text-[12px] text-mute mt-1">Add tasks in step 01 and they'll appear here to check and edit.</p></div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
-              <thead className="bg-[#F7F7F8] text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider text-left">
+              <thead className="bg-[#F7F6F3] text-[11px] font-semibold text-[#6F6758] uppercase tracking-wider text-left">
                 <tr>
                   <th className="py-2 px-3 w-8">#</th>
                   <th className="py-2 px-3 min-w-[240px]">Title &amp; brief</th>
@@ -416,10 +480,10 @@ export const BulkCreatePage = () => {
                   <th className="py-2 px-3 w-8"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#F3F4F6]">
+              <tbody className="divide-y divide-[#EEE9DE]">
                 {rows.map((row, i) => (
                   <tr key={row.key} className="align-top">
-                    <td className="py-2 px-3 text-[#9CA3AF]">{i + 1}</td>
+                    <td className="py-2 px-3 text-[#A29A89]">{i + 1}</td>
                     <td className="py-2 px-3">
                       <input
                         value={row.title}
@@ -438,7 +502,7 @@ export const BulkCreatePage = () => {
                           className={`${inputClass} mt-1`}
                         />
                       ) : (
-                        <button onClick={() => setExpandedKey(row.key)} className="mt-1 block w-full text-left text-[11px] text-[#6B7280] hover:text-brand-dark line-clamp-2">
+                        <button onClick={() => setExpandedKey(row.key)} className="mt-1 block w-full text-left text-[11px] text-[#6F6758] hover:text-brand-dark line-clamp-2">
                           {row.description || '+ Add a brief'}
                         </button>
                       )}
@@ -464,7 +528,7 @@ export const BulkCreatePage = () => {
                       />
                     </td>
                     <td className="py-2 px-3">
-                      <button onClick={() => removeRow(row.key)} aria-label={`Remove task ${i + 1}`} className="p-1 text-[#9CA3AF] hover:text-red-600">
+                      <button onClick={() => removeRow(row.key)} aria-label={`Remove task ${i + 1}`} className="p-1 text-[#A29A89] hover:text-red-600">
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </td>
@@ -477,14 +541,14 @@ export const BulkCreatePage = () => {
       </section>
 
       {/* Sticky footer */}
-      <div className="fixed bottom-14 lg:bottom-0 left-0 lg:left-[230px] right-0 bg-white border-t border-[#E5E7EB] px-4 py-3 z-30">
+      <div className="fixed bottom-14 lg:bottom-0 left-0 lg:left-[232px] right-0 bg-card/95 backdrop-blur border-t border-line px-4 lg:px-10 py-3 z-30">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 max-w-6xl mx-auto">
-          <div className="text-[11px] text-[#6B7280] min-w-0">
+          <div className="text-[11px] text-[#6F6758] min-w-0">
             {error ? (
               <span className="text-red-700 inline-flex items-center gap-1"><AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />{error}</span>
             ) : rows.length ? (
               <span>
-                <strong className="text-[#111111]">{rows.length} task{rows.length === 1 ? '' : 's'}</strong>
+                <strong className="text-[#17140F]">{rows.length} task{rows.length === 1 ? '' : 's'}</strong>
                 {Object.keys(summary.per).length > 0 && <> · {Object.entries(summary.per).map(([id, n]) => `${employeeName(id)} ${n}`).join(', ')}</>}
                 {summary.first && <> · due {format(new Date(summary.first), 'dd MMM')}{summary.last !== summary.first ? ` → ${format(new Date(summary.last), 'dd MMM')}` : ''}</>}
               </span>
@@ -493,7 +557,7 @@ export const BulkCreatePage = () => {
           <button
             onClick={handleCreate}
             disabled={isCreating || rows.length === 0}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-brand-dark hover:bg-brand-darker text-white text-xs font-semibold rounded disabled:opacity-50"
+            className="btn-ink !bg-signal-500 hover:!bg-signal-600 !px-5"
           >
             {isCreating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             {isCreating ? 'Creating…' : `Create ${rows.length || ''} task${rows.length === 1 ? '' : 's'}`}

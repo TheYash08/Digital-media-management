@@ -1,24 +1,26 @@
 import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { 
-  LayoutDashboard, 
-  CheckSquare, 
-  Clock, 
-  Users, 
-  BarChart3, 
-  Bell, 
-  User, 
+import { useNotifications } from '../../context/NotificationContext';
+import {
+  LayoutDashboard,
+  CheckSquare,
+  Clock,
+  Users,
+  BarChart3,
+  Bell,
+  User,
   Plus,
   FileCheck2,
-  Settings,
-  FolderKanban,
-  ShieldAlert,
-  Building2
+  Building2,
+  FolderOpen
 } from 'lucide-react';
+import BrandMark from './BrandMark';
+import Avatar from './Avatar';
 
 export const Sidebar = ({ onOpenCreateTask }) => {
-  const { user, isOwner, isManager, isEmployee } = useAuth();
+  const { user, isOwner, isManager } = useAuth();
+  const { unreadCount } = useNotifications();
   const location = useLocation();
 
   const workspaceNav = [
@@ -26,6 +28,7 @@ export const Sidebar = ({ onOpenCreateTask }) => {
     { label: 'Tasks', to: '/tasks', icon: CheckSquare },
     // Approvals live in the Tasks page's "For Approval" tab, so they have no menu entry.
     ...(isOwner ? [{ label: 'Clients', to: '/clients', icon: Building2 }] : []),
+    { label: 'Files', to: '/files', icon: FolderOpen },
     ...(isOwner || isManager ? [
       { label: 'Team', to: '/team', icon: Users },
       { label: 'Analytics', to: '/analytics', icon: BarChart3 },
@@ -36,95 +39,89 @@ export const Sidebar = ({ onOpenCreateTask }) => {
   ];
 
   const systemNav = [
-    { label: 'Notifications', to: '/notifications', icon: Bell },
+    { label: 'Notifications', to: '/notifications', icon: Bell, badge: unreadCount },
     { label: 'Profile', to: '/profile', icon: User }
   ];
 
   const renderNavLink = (item) => {
     const Icon = item.icon;
-    const isExact = item.to.includes('?') 
+    const isExact = item.to.includes('?')
       ? location.pathname + location.search === item.to
-      : location.pathname === item.to && !location.search;
+      : location.pathname.startsWith(item.to.split('?')[0]) && !location.search.includes('status=');
 
     return (
       <NavLink
         key={item.label + item.to}
         to={item.to}
         className={({ isActive }) => {
-          const active = item.to.includes('?') ? isExact : isActive;
-          return `flex items-center justify-between px-3 py-2 rounded text-[13px] font-medium transition-colors ${
+          const active = item.to.includes('?') ? isExact : isActive && isExact;
+          return `group relative flex items-center gap-2.5 pl-3 pr-2 py-[7px] rounded-lg text-[13px] transition-colors ${
             active
-              ? 'bg-[#F3E8FF] text-[#4C1D95] font-semibold'
-              : 'text-[#374151] hover:text-[#111111] hover:bg-[#F3F4F6]'
+              ? 'bg-[#FFFDF8]/[0.08] text-[#FFFDF8] font-medium'
+              : 'text-[#FFFDF8]/55 hover:text-[#FFFDF8] hover:bg-[#FFFDF8]/[0.05]'
           }`;
         }}
       >
-        <div className="flex items-center gap-2.5">
-          <Icon className="w-4 h-4 text-current flex-shrink-0" strokeWidth={1.75} />
-          <span className="truncate">{item.label}</span>
-        </div>
+        {({ isActive }) => {
+          const active = item.to.includes('?') ? isExact : isActive && isExact;
+          return (
+            <>
+              <span className={`absolute left-0 top-1/2 -translate-y-1/2 h-4 w-[3px] rounded-r bg-signal-500 transition-opacity ${active ? 'opacity-100' : 'opacity-0'}`} />
+              <Icon className="w-[15px] h-[15px] flex-shrink-0" strokeWidth={1.75} />
+              <span className="truncate flex-1">{item.label}</span>
+              {item.badge > 0 && (
+                <span className="num text-[10px] px-1.5 py-[1px] rounded bg-signal-500 text-white">{item.badge > 9 ? '9+' : item.badge}</span>
+              )}
+            </>
+          );
+        }}
       </NavLink>
     );
   };
 
   return (
-    <aside className="hidden lg:flex flex-col w-[230px] bg-white border-r border-[#E5E7EB] min-h-[calc(100vh-56px)] select-none">
-      
-      {/* Sidebar Content */}
-      <div className="p-3 flex-1 flex flex-col justify-between space-y-4">
-        <div className="space-y-4">
-          
-          {/* Create Task Button */}
-          {(isOwner || isManager) && (
-            <button
-              onClick={onOpenCreateTask}
-              className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-[#4C1D95] hover:bg-[#3B0764] text-white text-[13px] font-medium rounded shadow-subtle transition-colors"
-            >
-              <Plus className="w-4 h-4 text-white" />
-              <span>New Task</span>
-            </button>
-          )}
+    <aside className="hidden lg:flex flex-col w-[232px] shrink-0 bg-ink text-[#FFFDF8] h-screen sticky top-0 select-none">
+      {/* Brand */}
+      <div className="h-14 px-4 flex items-center gap-2.5 border-b border-[#FFFDF8]/[0.07]">
+        <BrandMark size={26} tone="light" />
+        <div className="leading-none">
+          <div className="font-display font-semibold text-[15px] tracking-tight">Obsidian</div>
+          <div className="font-mono text-[9px] tracking-eyebrow text-[#FFFDF8]/40 mt-1">MEDIA · STUDIO OS</div>
+        </div>
+      </div>
 
-          {/* Section: Workspace */}
-          <div>
-            <span className="px-3 text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider block mb-1.5">
-              Workspace
-            </span>
-            <nav className="space-y-0.5">
-              {workspaceNav.map(renderNavLink)}
-            </nav>
-          </div>
+      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+        {(isOwner || isManager) && (
+          <button
+            onClick={onOpenCreateTask}
+            className="w-full flex items-center justify-between gap-1.5 py-2 pl-3 pr-2 bg-signal-500 hover:bg-signal-600 text-white text-[13px] font-medium rounded-lg shadow-press transition-colors"
+          >
+            <span className="flex items-center gap-2"><Plus className="w-4 h-4" strokeWidth={2.25} /> New task</span>
+            <kbd className="font-mono text-[9.5px] px-1.5 py-0.5 rounded bg-black/15 text-white/80">N</kbd>
+          </button>
+        )}
 
-          {/* Section: System */}
-          <div className="pt-2 border-t border-[#E5E7EB]">
-            <span className="px-3 text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider block mb-1.5">
-              System
-            </span>
-            <nav className="space-y-0.5">
-              {systemNav.map(renderNavLink)}
-            </nav>
-          </div>
-
+        <div>
+          <div className="px-3 mb-2 font-mono text-[9.5px] tracking-eyebrow text-[#FFFDF8]/35">WORKSPACE</div>
+          <nav className="space-y-0.5">{workspaceNav.map(renderNavLink)}</nav>
         </div>
 
-        {/* Footer info pill */}
-        <div className="pt-3 border-t border-[#E5E7EB]">
-          <div className="p-2.5 bg-[#F9FAFB] rounded border border-[#E5E7EB] text-[11px] text-[#6B7280]">
-            <div className="font-semibold text-[#111111] mb-0.5">Obsidian Media OS</div>
-            <div className="flex items-center justify-between text-[10px]">
-              <span>Internal v1.2</span>
-              <span className="inline-flex items-center gap-1 text-[#059669] font-medium">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#059669]" />
-                Online
-              </span>
-            </div>
-          </div>
+        <div>
+          <div className="px-3 mb-2 font-mono text-[9.5px] tracking-eyebrow text-[#FFFDF8]/35">YOU</div>
+          <nav className="space-y-0.5">{systemNav.map(renderNavLink)}</nav>
         </div>
+      </div>
 
+      {/* Signed-in person */}
+      <div className="m-3 p-2.5 rounded-lg bg-[#FFFDF8]/[0.05] flex items-center gap-2.5">
+        <Avatar name={user?.name} src={user?.avatarUrl} size={28} />
+        <div className="min-w-0 flex-1">
+          <div className="text-[12.5px] font-medium truncate">{user?.name}</div>
+          <div className="font-mono text-[9.5px] tracking-eyebrow text-[#FFFDF8]/45 uppercase">{user?.role}</div>
+        </div>
       </div>
     </aside>
   );
 };
 
 export default Sidebar;
-

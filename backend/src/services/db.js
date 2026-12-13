@@ -60,9 +60,17 @@ const toClient = (r) => r && ({
   socials: r.socials || {},
   notes: r.notes,
   status: r.status,
+  monthlyTarget: r.monthly_target || 0,
   createdBy: r.created_by,
   createdAt: r.created_at
 });
+
+// Months are counted in the agency's time zone, so "this month" matches the owner's calendar.
+const AGENCY_TZ = /^[A-Za-z_]+\/[A-Za-z_]+$/.test(process.env.AGENCY_TIMEZONE || '') ? process.env.AGENCY_TIMEZONE : 'Asia/Kolkata';
+const MONTH_START = `(date_trunc('month', NOW() AT TIME ZONE '${AGENCY_TZ}') AT TIME ZONE '${AGENCY_TZ}')`;
+// Add the month in local time: adding it to a UTC instant goes wrong when the
+// previous month is shorter (1 Dec IST = 30 Nov UTC, and 30 Nov + 1 month = 30 Dec).
+const MONTH_END = `((date_trunc('month', NOW() AT TIME ZONE '${AGENCY_TZ}') + INTERVAL '1 month') AT TIME ZONE '${AGENCY_TZ}')`;
 
 // Work numbers for each client, computed from its linked tasks.
 const CLIENT_STATS = `
@@ -73,6 +81,13 @@ const CLIENT_STATS = `
     COUNT(t.id) FILTER (WHERE t.status = 'finished')::int AS finished_tasks,
     COUNT(t.id) FILTER (WHERE t.status <> 'finished' AND t.deadline < NOW())::int AS overdue_tasks,
     MIN(t.deadline) FILTER (WHERE t.status <> 'finished' AND t.deadline >= NOW()) AS next_deadline,
+    -- This calendar month (agency time zone): what was delivered, and what is planned.
+    COUNT(t.id) FILTER (WHERE t.status = 'finished'
+      AND COALESCE(t.finished_at, t.approved_at) >= ${MONTH_START})::int AS month_delivered,
+    COUNT(t.id) FILTER (WHERE t.deadline >= ${MONTH_START}
+      AND t.deadline < ${MONTH_END})::int AS month_planned,
+    COUNT(t.id) FILTER (WHERE t.status <> 'finished' AND t.deadline >= ${MONTH_START}
+      AND t.deadline < ${MONTH_END})::int AS month_open,
     COALESCE((
       SELECT json_agg(json_build_object('id', u.id, 'name', u.name, 'title', u.title,
                                         'avatarUrl', u.avatar_url, 'department', u.department,
@@ -98,6 +113,12 @@ const toClientWithStats = (r) => r && ({
     overdue: r.overdue_tasks,
     nextDeadline: r.next_deadline
   },
+  month: {
+    target: r.monthly_target || 0,
+    delivered: r.month_delivered || 0,
+    planned: r.month_planned || 0,
+    open: r.month_open || 0
+  },
   team: r.team || []
 });
 
@@ -111,7 +132,8 @@ const CLIENT_COLUMNS = {
   website: 'website',
   socials: 'socials',
   notes: 'notes',
-  status: 'status'
+  status: 'status',
+  monthlyTarget: 'monthly_target'
 };
 
 const clientNameTaken = (err) => {
@@ -119,6 +141,17 @@ const clientNameTaken = (err) => {
   const e = new Error('A client with this name already exists.');
   e.code = 'CLIENT_NAME_TAKEN';
   return e;
+};
+
+// Files with the client and task they belong to.
+const FILE_SELECT = `f.*, c.name AS client_name, t.title AS task_title, t.assigned_to AS task_assigned_to
+  FROM files f LEFT JOIN clients c ON c.id = f.client_id LEFT JOIN tasks t ON t.id = f.task_id`;
+
+const formatBytes = (bytes) => {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 };
 
 const toFile = (r) => r && ({
@@ -131,7 +164,14 @@ const toFile = (r) => r && ({
   storageUrl: r.storage_url,
   uploadedBy: r.uploaded_by,
   uploadedByName: r.uploaded_by_name,
-  uploadedAt: r.uploaded_at
+  uploadedAt: r.uploaded_at,
+  kind: r.kind || 'upload',
+  linkUrl: r.link_url || null,
+  category: r.category || 'other',
+  taskId: r.task_id || null,
+  clientName: r.client_name || null,
+  taskTitle: r.task_title || null,
+  taskAssignedTo: r.task_assigned_to || null
 });
 
 const toComment = (r) => ({
@@ -176,7 +216,7 @@ const TASK_WITH_DETAILS = `
       ) ORDER BY c.created_at, c.id) FROM task_comments c WHERE c.task_id = t.id), '[]'::json) AS comments,
     COALESCE((SELECT json_agg(json_build_object(
         'id', a.id, 'name', a.name, 'size', a.size, 'type', a.type, 'url', a.url,
-        'uploadedBy', a.uploaded_by, 'uploadedAt', a.uploaded_at
+        'uploadedBy', a.uploaded_by, 'uploadedAt', a.uploaded_at, 'fileId', a.file_id
       ) ORDER BY a.uploaded_at, a.id) FROM task_attachments a WHERE a.task_id = t.id), '[]'::json) AS attachments,
     COALESCE((SELECT json_agg(json_build_object(
         'id', act.id, 'userId', act.user_id, 'userName', act.user_name, 'action', act.action,
@@ -523,9 +563,10 @@ const db = {
         await insertActivity(client, id, creatorUser, 'TASK_CREATED', `Task created in a batch and assigned to ${t.assigneeName || 'employee'}.`);
         if (attachment) {
           await client.query(
-            `INSERT INTO task_attachments (id, task_id, name, size, type, url, uploaded_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-            [newId('att'), id, attachment.name, attachment.size || '', attachment.type || '', attachment.url, creatorUser.name]
+            `INSERT INTO task_attachments (id, task_id, name, size, type, url, uploaded_by, file_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            [newId('att'), id, attachment.name, attachment.size || '', attachment.type || '', attachment.url,
+             creatorUser.name, attachment.fileId || null]
           );
         }
         created.push(id);
@@ -551,38 +592,110 @@ const db = {
     });
   },
 
-  // Uploaded files (client scripts, briefs). The bytes live in the storage service.
-  async createFile(data) {
-    const { rows } = await query(
-      `INSERT INTO files (id, client_id, name, size, mime_type, storage_key, storage_url, uploaded_by, uploaded_by_name)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-      [data.id, data.clientId || null, data.name, data.size, data.mimeType, data.storageKey,
-       data.storageUrl || null, data.uploadedBy, data.uploadedByName]
-    );
-    return toFile(rows[0]);
+  // File library. Uploads keep their bytes in the storage service; links point
+  // at a file kept elsewhere (Drive, Frame.io...). The row is the record.
+  async createFile(data, user = null) {
+    return withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `INSERT INTO files (id, client_id, name, size, mime_type, storage_key, storage_url, uploaded_by,
+                            uploaded_by_name, kind, link_url, category, task_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+        [data.id, data.clientId || null, data.name, data.size || 0, data.mimeType || 'application/octet-stream',
+         data.storageKey || '', data.storageUrl || null, data.uploadedBy, data.uploadedByName,
+         data.kind || 'upload', data.linkUrl || null, data.category || 'other', data.taskId || null]
+      );
+      const { rows: full } = await client.query(`SELECT ${FILE_SELECT} WHERE f.id = $1`, [rows[0].id]);
+      const file = toFile(full[0]);
+      // A file added to a task also shows in the task's attachments.
+      if (file.taskId) {
+        const isLink = file.kind === 'link';
+        await client.query(
+          `INSERT INTO task_attachments (id, task_id, name, size, type, url, uploaded_by, file_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [newId('att'), file.taskId, file.name, isLink ? 'Link' : formatBytes(file.size),
+           isLink ? 'link' : file.mimeType, isLink ? file.linkUrl : `/api/files/${file.id}`,
+           user ? user.name : data.uploadedByName, file.id]
+        );
+        if (user) {
+          await insertActivity(client, file.taskId, user, 'FILE_UPLOADED',
+            `${user.name} ${isLink ? 'linked' : 'uploaded'} ${file.name}`);
+        }
+      }
+      return file;
+    });
   },
 
   async getFileById(id) {
-    const { rows } = await query('SELECT * FROM files WHERE id = $1', [id]);
+    const { rows } = await query(`SELECT ${FILE_SELECT} WHERE f.id = $1`, [id]);
     return toFile(rows[0]) || null;
   },
 
   async getClientFiles(clientId) {
-    const { rows } = await query('SELECT * FROM files WHERE client_id = $1 ORDER BY uploaded_at DESC', [clientId]);
+    const { rows } = await query(`SELECT ${FILE_SELECT} WHERE f.client_id = $1 ORDER BY f.uploaded_at DESC`, [clientId]);
     return rows.map(toFile);
   },
 
-  async deleteFile(id) {
-    const { rows } = await query('DELETE FROM files WHERE id = $1 RETURNING *', [id]);
-    return toFile(rows[0]) || null;
+  // Every file a person may see. Owners and managers see the whole library;
+  // employees see files on their own tasks and files they added.
+  async getFilesForUser(user) {
+    if (user.role === 'employee') {
+      const { rows } = await query(
+        `SELECT ${FILE_SELECT}
+          WHERE f.uploaded_by = $1
+             OR t.assigned_to = $1
+             OR EXISTS (SELECT 1 FROM task_attachments a JOIN tasks tt ON tt.id = a.task_id
+                         WHERE (a.file_id = f.id OR a.url = '/api/files/' || f.id) AND tt.assigned_to = $1)
+          ORDER BY f.uploaded_at DESC`,
+        [user.id]
+      );
+      return rows.map(toFile);
+    }
+    const { rows } = await query(`SELECT ${FILE_SELECT} ORDER BY f.uploaded_at DESC`);
+    return rows.map(toFile);
   },
 
-  // Whether an employee may open a file: only if it's attached to one of their tasks.
-  async isFileAttachedToUserTask(fileId, userId) {
+  // Rename, re-file under another client, or change the category.
+  async updateFile(id, changes) {
+    const map = { name: 'name', clientId: 'client_id', category: 'category' };
+    const sets = [];
+    const values = [];
+    for (const [key, col] of Object.entries(map)) {
+      if (changes[key] !== undefined) {
+        values.push(changes[key]);
+        sets.push(`${col} = $${values.length}`);
+      }
+    }
+    if (sets.length === 0) return this.getFileById(id);
+    values.push(id);
+    return withTransaction(async (client) => {
+      const { rowCount } = await client.query(`UPDATE files SET ${sets.join(', ')} WHERE id = $${values.length}`, values);
+      if (rowCount === 0) return null;
+      if (changes.name !== undefined) {
+        await client.query('UPDATE task_attachments SET name = $1 WHERE file_id = $2', [changes.name, id]);
+      }
+      const { rows } = await client.query(`SELECT ${FILE_SELECT} WHERE f.id = $1`, [id]);
+      return toFile(rows[0]);
+    });
+  },
+
+  async deleteFile(id) {
+    // Task attachments that point at the file go with it.
+    return withTransaction(async (client) => {
+      await client.query(`DELETE FROM task_attachments WHERE file_id = $1 OR url = '/api/files/' || $1`, [id]);
+      const { rows } = await client.query('DELETE FROM files WHERE id = $1 RETURNING *', [id]);
+      return toFile(rows[0]) || null;
+    });
+  },
+
+  // Whether an employee may open a file: it's on one of their tasks, or they added it.
+  async canEmployeeSeeFile(fileId, userId) {
     const { rowCount } = await query(
-      `SELECT 1 FROM task_attachments a JOIN tasks t ON t.id = a.task_id
-       WHERE a.url = $1 AND t.assigned_to = $2 LIMIT 1`,
-      [`/api/files/${fileId}`, userId]
+      `SELECT 1 FROM files f LEFT JOIN tasks t ON t.id = f.task_id
+        WHERE f.id = $1 AND (f.uploaded_by = $2 OR t.assigned_to = $2 OR EXISTS (
+          SELECT 1 FROM task_attachments a JOIN tasks tt ON tt.id = a.task_id
+           WHERE (a.file_id = f.id OR a.url = '/api/files/' || f.id) AND tt.assigned_to = $2))
+        LIMIT 1`,
+      [fileId, userId]
     );
     return rowCount > 0;
   },

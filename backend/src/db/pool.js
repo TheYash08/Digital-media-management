@@ -1,4 +1,6 @@
 const { Pool } = require('pg');
+const dns = require('dns');
+const net = require('net');
 
 if (!process.env.DATABASE_URL) {
   throw new Error(
@@ -19,10 +21,44 @@ const normalizeConnectionString = (raw) => {
   return url.toString();
 };
 
+// Some networks (college and office Wi-Fi) run DNS servers that refuse to look up
+// the Neon host while the rest of the internet works. On your own computer, fall
+// back to public DNS when that happens. The connection still goes to the same
+// hostname over TLS with full certificate checks; only the address lookup changes.
+const FALLBACK_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'EREFUSED', 'ESERVFAIL']);
+const publicResolver = new dns.Resolver();
+publicResolver.setServers(['1.1.1.1', '8.8.8.8']);
+
+const lookupWithFallback = (hostname, options, callback) => {
+  if (typeof options === 'function') { callback = options; options = {}; }
+  dns.lookup(hostname, options, (err, address, family) => {
+    if (!err || !FALLBACK_CODES.has(err.code)) return callback(err, address, family);
+    publicResolver.resolve4(hostname, (err2, addresses) => {
+      if (err2 || !addresses?.length) return callback(err);
+      if (!fallbackLogged) {
+        fallbackLogged = true;
+        console.warn(`This network's DNS could not find ${hostname}; using public DNS instead.`);
+      }
+      if (options?.all) return callback(null, addresses.map((a) => ({ address: a, family: 4 })));
+      return callback(null, addresses[0], 4);
+    });
+  });
+};
+let fallbackLogged = false;
+
+// pg calls socket.connect(port, host); add the fallback lookup to that call.
+const socketWithFallbackDns = () => {
+  const socket = new net.Socket();
+  const connect = socket.connect.bind(socket);
+  socket.connect = (port, host) => connect({ port, host, lookup: lookupWithFallback });
+  return socket;
+};
+
 // A small pool: on Vercel each serverless instance keeps its own pool, and Neon's
 // pooled endpoint (the "-pooler" host) multiplexes them on the database side.
 const pool = new Pool({
   connectionString: normalizeConnectionString(process.env.DATABASE_URL),
+  ...(process.env.VERCEL ? {} : { stream: socketWithFallbackDns }),
   max: Number(process.env.PG_POOL_MAX || 5),
   // Keep connections across requests on a warm instance; reconnecting to Neon
   // costs a TLS handshake each time.

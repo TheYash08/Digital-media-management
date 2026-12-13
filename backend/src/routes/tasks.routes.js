@@ -200,7 +200,7 @@ router.post('/bulk', requireRole(['owner', 'manager']), async (req, res) => {
   if (req.body.attachFileId) {
     const file = await db.getFileById(req.body.attachFileId);
     if (!file) return res.status(400).json({ success: false, message: 'The file to attach was not found.' });
-    attachment = { name: file.name, size: formatBytes(file.size), type: file.mimeType, url: `/api/files/${file.id}` };
+    attachment = { name: file.name, size: formatBytes(file.size), type: file.mimeType, url: `/api/files/${file.id}`, fileId: file.id };
   }
 
   const clientIds = [...new Set(prepared.map((t) => t.clientId).filter(Boolean))];

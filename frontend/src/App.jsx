@@ -27,28 +27,46 @@ const ProfilePage = lazy(() => import('./pages/profile/ProfilePage'));
 const ClientsPage = lazy(() => import('./pages/clients/ClientsPage'));
 const BulkCreatePage = lazy(() => import('./pages/tasks/BulkCreatePage'));
 const ClientDetailPage = lazy(() => import('./pages/clients/ClientDetailPage'));
+const FilesPage = lazy(() => import('./pages/files/FilesPage'));
 
 // Lightweight page loader fallback
 const PageLoader = () => (
   <div className="min-h-[50vh] flex flex-col items-center justify-center p-8 space-y-3">
-    <div className="w-8 h-8 rounded-full border-2 border-brand-dark/20 border-t-brand-dark animate-spin" />
-    <span className="text-xs font-semibold text-slate-400 animate-pulse">Loading view...</span>
+    <div className="w-7 h-7 rounded-full border-2 border-ink/15 border-t-signal-500 animate-spin" />
+    <span className="eyebrow">Loading</span>
   </div>
 );
 
 // Authenticated Layout Wrapper
 const AppLayout = ({ children }) => {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const { isOwner, isManager } = useAuth();
+
+  // "N" opens a new task from anywhere (not while typing in a field).
+  React.useEffect(() => {
+    if (!isOwner && !isManager) return undefined;
+    const onKey = (e) => {
+      if (e.key !== 'n' && e.key !== 'N') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (document.querySelector('[role="dialog"], .fixed.inset-0.z-50')) return;
+      e.preventDefault();
+      setIsCreateModalOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOwner, isManager]);
 
   return (
-    <div className="min-h-screen bg-[#F7F7F8] flex flex-col text-[#111111]">
-      <OfflineBanner />
-      <PwaInstallBanner />
-      <Header />
+    <div className="min-h-screen bg-paper flex text-ink">
+      <Sidebar onOpenCreateTask={() => setIsCreateModalOpen(true)} />
 
-      <div className="flex-1 flex w-full">
-        <Sidebar onOpenCreateTask={() => setIsCreateModalOpen(true)} />
-        <main className="flex-1 p-4 sm:p-6 lg:p-7 pb-20 lg:pb-7 min-w-0 max-w-full overflow-x-hidden">
+      <div className="flex-1 min-w-0 flex flex-col">
+        <OfflineBanner />
+        <PwaInstallBanner />
+        <Header />
+        <main className="flex-1 px-4 sm:px-6 lg:px-10 pt-6 lg:pt-8 pb-24 lg:pb-12 min-w-0 max-w-[1320px] w-full mx-auto overflow-x-hidden">
           <Suspense fallback={<PageLoader />}>
             {children}
           </Suspense>
@@ -78,7 +96,7 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F8FAFC] space-y-3">
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F6F3] space-y-3">
         <div className="w-9 h-9 rounded-full border-2 border-brand-dark/20 border-t-brand-dark animate-spin" />
         <span className="text-xs font-semibold text-slate-400">Initializing Obsidian Media...</span>
       </div>
@@ -131,7 +149,7 @@ function App() {
         <BrowserRouter>
           <Suspense
             fallback={
-              <div className="min-h-screen flex flex-col items-center justify-center bg-[#F8FAFC]">
+              <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F6F3]">
                 <div className="w-8 h-8 rounded-full border-2 border-brand-dark/20 border-t-brand-dark animate-spin" />
               </div>
             }
@@ -156,6 +174,15 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <TasksPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/files"
+                element={
+                  <ProtectedRoute>
+                    <FilesPage />
                   </ProtectedRoute>
                 }
               />

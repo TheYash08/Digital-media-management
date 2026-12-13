@@ -15,7 +15,7 @@ export const Skeleton = ({ className = '', variant = 'text' }) => {
 };
 
 export const TaskCardSkeleton = () => (
-  <div className="bg-white p-4 rounded-md border border-[#E5E7EB] space-y-3">
+  <div className="bg-card p-4 rounded-md border border-[#E3DCCD] space-y-3">
     <div className="flex justify-between items-start">
       <Skeleton className="w-1/2 h-4" />
       <Skeleton className="w-16 h-4 rounded" />
@@ -34,7 +34,7 @@ export const TaskCardSkeleton = () => (
 export const DashboardStatsSkeleton = () => (
   <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
     {[...Array(6)].map((_, i) => (
-      <div key={i} className="bg-white p-3 rounded-md border border-[#E5E7EB] space-y-2">
+      <div key={i} className="bg-card p-3 rounded-md border border-[#E3DCCD] space-y-2">
         <Skeleton className="w-16 h-3" />
         <Skeleton className="w-10 h-6" />
       </div>

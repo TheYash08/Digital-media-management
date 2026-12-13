@@ -6,7 +6,10 @@ import userService from '../../services/userService';
 import TaskCard from '../../components/tasks/TaskCard';
 import TaskFilters from '../../components/tasks/TaskFilters';
 import clientService from '../../services/clientService';
-import { Building2, Layers } from 'lucide-react';
+import { Building2 } from 'lucide-react';
+import PageHeader from '../../components/common/PageHeader';
+import NewTaskMenu from '../../components/tasks/NewTaskMenu';
+import Avatar from '../../components/common/Avatar';
 import { filterTasksByDate, isValidDay, isValidDateField, formatDay } from '../../utils/taskDateFilter';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
@@ -136,70 +139,47 @@ export const TasksPage = () => {
   return (
     <div className="space-y-4">
       
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5E7EB]">
-        <div>
-          <h1 className="text-xl font-bold text-[#111111] tracking-tight">
-            {isOwner ? 'Agency Tasks' : isManager ? 'Team Tasks' : 'My Tasks'}
-          </h1>
-          <p className="text-xs text-[#6B7280] mt-0.5">
-            {isOwner 
-              ? 'Complete operational oversight of all client briefs and creative deliverables.' 
-              : isManager 
-              ? 'Manage briefs, assignees, deadlines, and approval cycles.' 
-              : 'Tasks and creative assignments allocated to your workspace.'}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {(isOwner || isManager) && (
-            <Link
-              to={clientFilter && clientFilter !== 'none' ? `/tasks/bulk?clientId=${clientFilter}` : '/tasks/bulk'}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#E5E7EB] hover:border-brand-dark text-[#111111] text-xs font-medium rounded shadow-xs transition"
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Bulk Create</span>
-            </Link>
-          )}
-          {(isOwner || isManager) && (
-            <button
-              onClick={() => setIsCreateModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-dark hover:bg-brand-darker text-white text-xs font-medium rounded shadow-xs transition"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Create Task</span>
-            </button>
-          )}
-        </div>
-      </div>
+      <PageHeader
+        eyebrow={isOwner ? 'Agency' : isManager ? 'Your team' : 'Your work'}
+        title={isOwner ? 'All tasks' : isManager ? 'Team tasks' : 'My tasks'}
+        note={isOwner
+          ? 'Every brief across every client. Click a row to open it.'
+          : isManager
+          ? 'Briefs, deadlines and reviews for the people you lead.'
+          : 'Everything assigned to you, soonest deadline first.'}
+        actions={(isOwner || isManager) ? (
+          <NewTaskMenu onSingle={() => setIsCreateModalOpen(true)} clientId={clientFilter} />
+        ) : null}
+      />
 
       {/* Quick Navigation Tabs */}
-      <div className="flex items-center justify-between border-b border-[#E5E7EB] text-xs">
-        <div className="flex items-center gap-1 -mb-px">
+      <div className="flex items-center justify-between border-b border-line text-[12.5px] overflow-x-auto">
+        <div className="flex items-center gap-4 -mb-px">
           {[
-            { id: 'all', label: 'All Tasks', count: tasks.length },
-            { id: 'my', label: 'My Tasks', count: tasks.filter(t => t.assignedTo === user?.id).length },
+            { id: 'all', label: 'All', count: tasks.length },
+            // The owner is never assigned work, so "My Tasks" would always be empty for them.
+            ...(isOwner ? [] : [{ id: 'my', label: 'Assigned to me', count: tasks.filter(t => t.assignedTo === user?.id).length }]),
             { id: 'approval', label: 'For Approval', count: tasks.filter(t => t.status === 'shared_for_approval').length },
             { id: 'completed', label: 'Finished', count: tasks.filter(t => t.status === 'finished').length }
           ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => setQuickTab(tab.id)}
-              className={`px-3 py-2 border-b-2 font-medium transition flex items-center gap-1.5 ${
+              className={`py-2.5 border-b-2 transition flex items-center gap-1.5 whitespace-nowrap ${
                 quickTab === tab.id
-                  ? 'border-brand-dark text-brand-dark font-semibold'
-                  : 'border-transparent text-[#6B7280] hover:text-[#111111]'
+                  ? 'border-signal-500 text-ink font-medium'
+                  : 'border-transparent text-mute hover:text-ink'
               }`}
             >
               <span>{tab.label}</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded ${quickTab === tab.id ? 'bg-[#F3E8FF] text-brand-dark font-bold' : 'bg-gray-100 text-gray-600'}`}>
+              <span className={`num text-[10px] px-1.5 rounded ${quickTab === tab.id ? 'bg-ink text-card' : 'bg-paper-2 text-mute'}`}>
                 {tab.count}
               </span>
             </button>
           ))}
         </div>
 
-        <div className="text-[11px] text-[#6B7280] hidden sm:block">
+        <div className="text-[11px] text-[#6F6758] hidden sm:block">
           Showing <strong>{filteredTasks.length}</strong> {filteredTasks.length === 1 ? 'task' : 'tasks'}{dateLabel && <> {dateLabel}</>}
         </div>
       </div>
@@ -228,14 +208,14 @@ export const TasksPage = () => {
 
       {/* Loading Skeleton */}
       {isLoading ? (
-        <div className="bg-white border border-[#E5E7EB] rounded-md p-4 space-y-2">
-          <div className="h-8 bg-[#F7F7F8] rounded animate-pulse" />
-          <div className="h-8 bg-[#F7F7F8] rounded animate-pulse" />
-          <div className="h-8 bg-[#F7F7F8] rounded animate-pulse" />
-          <div className="h-8 bg-[#F7F7F8] rounded animate-pulse" />
+        <div className="panel p-4 space-y-2">
+          <div className="h-8 bg-[#F7F6F3] rounded animate-pulse" />
+          <div className="h-8 bg-[#F7F6F3] rounded animate-pulse" />
+          <div className="h-8 bg-[#F7F6F3] rounded animate-pulse" />
+          <div className="h-8 bg-[#F7F6F3] rounded animate-pulse" />
         </div>
       ) : filteredTasks.length === 0 ? (
-        <div className="bg-white border border-[#E5E7EB] rounded-md p-8 text-center">
+        <div className="panel p-8 text-center">
           <EmptyState
             title={dateLabel ? `No tasks ${dateLabel}` : 'No tasks found'}
             description={dateLabel ? 'Pick another date or clear the date filter.' : 'Try adjusting your search criteria or create a new task assignment.'}
@@ -245,17 +225,17 @@ export const TasksPage = () => {
         </div>
       ) : viewMode === 'table' ? (
         /* TABLE VIEW (PRIMARY ENTERPRISE BROWSING) */
-        <div className="bg-white rounded-md border border-[#E5E7EB] overflow-hidden">
+        <div className="panel overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-[#111111]">
-              <thead className="bg-[#F7F7F8] border-b border-[#E5E7EB] text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider select-none">
+            <table className="w-full min-w-[860px] text-left text-[12.5px] text-ink">
+              <thead className="border-b border-line font-mono text-[10px] font-medium text-mute uppercase tracking-[0.1em] select-none">
                 <tr>
                   <th className="py-2.5 px-3 w-8">
                     <input
                       type="checkbox"
                       checked={selectedTaskIds.length > 0 && selectedTaskIds.length === filteredTasks.length}
                       onChange={handleSelectAll}
-                      className="rounded border-[#E5E7EB] text-brand-dark focus:ring-brand-dark w-3.5 h-3.5"
+                      className="rounded border-[#E3DCCD] text-brand-dark focus:ring-brand-dark w-3.5 h-3.5"
                     />
                   </th>
                   <th className="py-2.5 px-4 font-semibold">Task</th>
@@ -267,7 +247,7 @@ export const TasksPage = () => {
                   <th className="py-2.5 px-3 text-right font-semibold">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E5E7EB]">
+              <tbody className="divide-y divide-[#E3DCCD]">
                 {filteredTasks.map((task) => {
                   const assignee = users.find(u => u.id === task.assignedTo);
                   const isOverdue = task.deadline && isPast(new Date(task.deadline)) && !isToday(new Date(task.deadline)) && task.status !== 'finished';
@@ -279,44 +259,38 @@ export const TasksPage = () => {
                     <tr
                       key={task.id}
                       onClick={() => setSelectedTask(task)}
-                      className={`hover:bg-[#F7F7F8] cursor-pointer transition ${isSelected ? 'bg-purple-50/50' : ''}`}
+                      className={`group hover:bg-paper-2/70 cursor-pointer transition ${isSelected ? 'bg-signal-50' : ''}`}
                     >
                       <td className="py-3 px-3" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => handleToggleSelect(task.id)}
-                          className="rounded border-[#E5E7EB] text-brand-dark focus:ring-brand-dark w-3.5 h-3.5"
+                          className="rounded border-[#E3DCCD] text-brand-dark focus:ring-brand-dark w-3.5 h-3.5"
                         />
                       </td>
                       <td className="py-3 px-4 max-w-sm">
-                        <div className="font-semibold text-xs text-[#111111] hover:text-brand-dark">
+                        <div className="font-medium text-[13px] text-ink group-hover:underline underline-offset-2 decoration-line-strong">
                           {task.title}
                         </div>
-                        <div className="text-[11px] text-[#6B7280] line-clamp-1 mt-0.5">
+                        <div className="text-[11px] text-[#6F6758] line-clamp-1 mt-0.5">
                           {task.description || 'No additional details'}
                         </div>
                         {task.clientName && (
-                          <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-[#EEF2FF] text-[#3730A3] text-[10px] font-medium">
+                          <span className="inline-flex items-center gap-1 mt-1.5 px-1.5 py-0.5 rounded-md bg-signal-50 text-signal-700 text-[10.5px] font-medium">
                             <Building2 className="w-3 h-3" />
                             {task.clientName}
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-[#6B7280]">
-                        <span className="bg-[#F7F7F8] border border-[#E5E7EB] px-2 py-0.5 rounded text-[11px] font-medium text-[#111111]">
+                      <td className="py-3 px-3 whitespace-nowrap text-[#6F6758]">
+                        <span className="text-[12px] text-ink-3">
                           {dept.label}
                         </span>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5 text-xs text-[#111111]">
-                          {assignee?.avatarUrl ? (
-                            <img src={assignee.avatarUrl} alt="" className="w-4 h-4 rounded-full object-cover" />
-                          ) : (
-                            <div className="w-4 h-4 rounded-full bg-brand-light/30 text-brand-dark font-bold text-[9px] flex items-center justify-center">
-                              {assignee?.name?.charAt(0) || 'U'}
-                            </div>
-                          )}
+                        <div className="flex items-center gap-1.5 text-xs text-[#17140F]">
+                          <Avatar name={assignee?.name || '?'} src={assignee?.avatarUrl} size={20} />
                           <span>{assignee?.name || 'Unassigned'}</span>
                         </div>
                       </td>
@@ -327,11 +301,13 @@ export const TasksPage = () => {
                         {formatStatusBadge(task.status)}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <span className={`text-xs ${isOverdue ? 'text-red-600 font-semibold' : isDueToday ? 'text-amber-700 font-semibold' : 'text-[#6B7280]'}`}>
-                          {task.deadline ? format(new Date(task.deadline), 'dd MMM yyyy') : 'No deadline'}
+                        <span className={`num text-[12px] ${isOverdue ? 'text-signal-600 font-medium' : isDueToday ? 'text-[#8A5A08] font-medium' : 'text-ink-3'}`}>
+                          {task.deadline ? format(new Date(task.deadline), 'dd MMM yy') : 'No deadline'}
                         </span>
+                        {isOverdue && <span className="ml-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-signal-600">Late</span>}
+                        {isDueToday && <span className="ml-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#8A5A08]">Today</span>}
                         {task.createdAt && (
-                          <span className="block text-[10px] text-[#9CA3AF] mt-0.5">
+                          <span className="block num text-[10px] text-faint mt-0.5">
                             Added {format(new Date(task.createdAt), 'dd MMM yyyy')}
                           </span>
                         )}
@@ -339,7 +315,7 @@ export const TasksPage = () => {
                       <td className="py-3 px-3 whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
                         <button
                           onClick={() => setSelectedTask(task)}
-                          className="px-2 py-1 text-xs font-medium text-brand-dark bg-[#F3E8FF] hover:bg-brand-light/30 rounded transition inline-flex items-center gap-1"
+                          className="px-2 py-1 text-[12px] text-mute group-hover:text-ink rounded-md border border-transparent group-hover:border-line transition inline-flex items-center gap-1"
                         >
                           <span>Open</span>
                           <ArrowUpRight className="w-3 h-3" />
@@ -353,10 +329,10 @@ export const TasksPage = () => {
           </div>
 
           {/* Table Footer Bar */}
-          <div className="px-4 py-2.5 bg-[#F7F7F8] border-t border-[#E5E7EB] flex items-center justify-between text-xs text-[#6B7280]">
+          <div className="px-4 py-2.5 border-t border-line flex items-center justify-between text-[12px] text-mute">
             <div>
               {selectedTaskIds.length > 0 ? (
-                <span className="font-semibold text-brand-dark">{selectedTaskIds.length} tasks selected</span>
+                <span className="font-medium text-ink">{selectedTaskIds.length} selected</span>
               ) : (
                 <span>Total: <strong>{filteredTasks.length}</strong> {filteredTasks.length === 1 ? 'task' : 'tasks'}</span>
               )}

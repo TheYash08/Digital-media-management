@@ -27,16 +27,16 @@ export const DemoSwitcherModal = ({ isOpen, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/30 backdrop-blur-[2px]">
-      <div className="bg-white rounded-xl max-w-2xl w-full p-6 sm:p-7 border border-[#E5E7EB] shadow-2xl relative">
-        <div className="flex items-center justify-between pb-4 border-b border-[#E5E7EB] mb-5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-ink/40 backdrop-blur-[2px]">
+      <div className="bg-card rounded-xl max-w-2xl w-full p-6 sm:p-7 border border-[#E3DCCD] shadow-2xl relative">
+        <div className="flex items-center justify-between pb-4 border-b border-[#E3DCCD] mb-5">
           <div>
-            <h3 className="text-base sm:text-lg font-bold text-[#111111]">Switch Demo Role</h3>
-            <p className="text-xs text-[#6B7280] mt-1">Select an account to test different workflow permissions</p>
+            <h3 className="text-base sm:text-lg font-bold text-[#17140F]">Switch Demo Role</h3>
+            <p className="text-xs text-[#6F6758] mt-1">Select an account to test different workflow permissions</p>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#6B7280] hover:text-[#111111] hover:bg-[#F3F4F6] transition"
+            className="p-1.5 rounded-lg text-[#6F6758] hover:text-[#17140F] hover:bg-[#EEE9DE] transition"
           >
             <X className="w-5 h-5" />
           </button>
@@ -52,40 +52,40 @@ export const DemoSwitcherModal = ({ isOpen, onClose }) => {
                 disabled={isLoading}
                 className={`flex items-start gap-3.5 p-4 rounded-xl border text-left transition-all duration-150 ${
                   isCurrent
-                    ? 'border-brand-dark bg-[#FAF5FF] ring-2 ring-brand-dark/20 shadow-xs'
-                    : 'border-[#E5E7EB] hover:border-gray-300 hover:bg-[#F9FAFB] hover:shadow-sm'
+                    ? 'border-brand-dark bg-[#F8F4EC] ring-2 ring-brand-dark/20 shadow-xs'
+                    : 'border-[#E3DCCD] hover:border-gray-300 hover:bg-[#F8F5EE] hover:shadow-sm'
                 }`}
               >
                 <img
                   src={acc.avatar}
                   alt={acc.name}
-                  className="w-11 h-11 rounded-full object-cover border border-[#E5E7EB] flex-shrink-0 shadow-xs"
+                  className="w-11 h-11 rounded-full object-cover border border-[#E3DCCD] flex-shrink-0 shadow-xs"
                 />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="text-sm font-semibold text-[#111111] truncate">{acc.name}</span>
+                    <span className="text-sm font-semibold text-[#17140F] truncate">{acc.name}</span>
                     <span className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider shrink-0 ${
                       acc.role === 'owner'
                         ? 'bg-brand-dark text-white'
                         : acc.role === 'manager'
-                        ? 'bg-[#F3E8FF] text-brand-dark font-bold'
-                        : 'bg-gray-100 text-[#374151]'
+                        ? 'bg-[#F0EADF] text-brand-dark font-bold'
+                        : 'bg-gray-100 text-[#3D372D]'
                     }`}>
                       {acc.badge}
                     </span>
                   </div>
-                  <p className="text-xs text-[#6B7280] line-clamp-1">{acc.title}</p>
+                  <p className="text-xs text-[#6F6758] line-clamp-1">{acc.title}</p>
                 </div>
               </button>
             );
           })}
         </div>
 
-        <div className="flex items-center justify-between pt-4 border-t border-[#E5E7EB] text-xs">
+        <div className="flex items-center justify-between pt-4 border-t border-[#E3DCCD] text-xs">
           {user?.role === 'owner' ? (
             <button
               onClick={handleReset}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[#6B7280] hover:text-[#111111] hover:bg-[#F3F4F6] font-medium transition"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[#6F6758] hover:text-[#17140F] hover:bg-[#EEE9DE] font-medium transition"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Reset Demo Seed</span>
@@ -93,7 +93,7 @@ export const DemoSwitcherModal = ({ isOpen, onClose }) => {
           ) : <span />}
           <button
             onClick={onClose}
-            className="px-4 py-2 bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111111] text-xs font-semibold rounded-lg transition"
+            className="px-4 py-2 bg-[#EEE9DE] hover:bg-[#E3DCCD] text-[#17140F] text-xs font-semibold rounded-lg transition"
           >
             Close
           </button>

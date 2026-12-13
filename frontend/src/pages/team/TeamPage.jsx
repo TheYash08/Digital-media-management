@@ -40,10 +40,10 @@ export const TeamPage = () => {
 
   if (isLoading || !teamData) {
     return (
-      <div className="bg-white border border-[#E5E7EB] rounded-md p-6 space-y-3">
-        <div className="h-6 bg-[#F7F7F8] rounded animate-pulse w-48" />
-        <div className="h-10 bg-[#F7F7F8] rounded animate-pulse" />
-        <div className="h-10 bg-[#F7F7F8] rounded animate-pulse" />
+      <div className="bg-card border border-[#E3DCCD] rounded-md p-6 space-y-3">
+        <div className="h-6 bg-[#F7F6F3] rounded animate-pulse w-48" />
+        <div className="h-10 bg-[#F7F6F3] rounded animate-pulse" />
+        <div className="h-10 bg-[#F7F6F3] rounded animate-pulse" />
       </div>
     );
   }
@@ -72,22 +72,22 @@ export const TeamPage = () => {
     <div className="space-y-4">
       
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5E7EB]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5">
         <div>
-          <h1 className="text-xl font-bold text-[#111111] tracking-tight">Team Directory</h1>
-          <p className="text-xs text-[#6B7280] mt-0.5">
+          <h1 className="page-title">Team Directory</h1>
+          <p className="text-xs text-[#6F6758] mt-0.5">
             Overview of team members, departments, and active workloads
           </p>
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="text-xs font-medium text-[#6B7280]">
-            Total Team: <strong className="text-[#111111]">{allMembers.length} members</strong>
+          <div className="text-xs font-medium text-[#6F6758]">
+            Total Team: <strong className="text-[#17140F]">{allMembers.length} members</strong>
           </div>
           {isOwner && (
             <button
               onClick={() => setShowAddModal(true)}
-              className="px-3 py-1.5 text-xs font-medium text-white bg-brand-dark hover:bg-[#3B0764] rounded inline-flex items-center gap-1.5 transition"
+              className="px-3 py-1.5 text-xs font-medium text-white bg-brand-dark hover:bg-[#000000] rounded inline-flex items-center gap-1.5 transition"
             >
               <UserPlus className="w-3.5 h-3.5" />
               <span>Add Member</span>
@@ -97,15 +97,15 @@ export const TeamPage = () => {
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="bg-white p-3 rounded-md border border-[#E5E7EB] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 text-xs">
+      <div className="bg-card p-3 rounded-xl border border-line flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 text-xs">
         <div className="relative flex-1 max-w-sm">
-          <Search className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-[#6F6758] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search team member by name or role..."
-            className="w-full text-xs pl-8 pr-3 py-1.5 bg-[#F7F7F8] border border-[#E5E7EB] rounded focus:outline-none focus:border-brand-dark focus:bg-white text-[#111111]"
+            className="w-full text-xs pl-8 pr-3 py-1.5 bg-[#F7F6F3] border border-[#E3DCCD] rounded focus:outline-none focus:border-brand-dark focus:bg-card text-[#17140F]"
           />
         </div>
 
@@ -124,8 +124,8 @@ export const TeamPage = () => {
               onClick={() => setSelectedDept(tab.id)}
               className={`px-2.5 py-1 rounded font-medium text-xs transition whitespace-nowrap ${
                 selectedDept === tab.id
-                  ? 'bg-[#F3E8FF] text-brand-dark font-semibold'
-                  : 'text-[#6B7280] hover:bg-gray-50 hover:text-[#111111]'
+                  ? 'bg-[#F0EADF] text-brand-dark font-semibold'
+                  : 'text-[#6F6758] hover:bg-gray-50 hover:text-[#17140F]'
               }`}
             >
               {tab.label}
@@ -135,10 +135,10 @@ export const TeamPage = () => {
       </div>
 
       {/* Team Table */}
-      <div className="bg-white rounded-md border border-[#E5E7EB] overflow-hidden">
+      <div className="bg-card rounded-xl border border-line overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-[#111111]">
-            <thead className="bg-[#F7F7F8] border-b border-[#E5E7EB] text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider">
+          <table className="w-full text-left text-xs text-[#17140F]">
+            <thead className="bg-[#F7F6F3] border-b border-[#E3DCCD] eyebrow">
               <tr>
                 <th className="py-2.5 px-4 font-semibold">Name</th>
                 <th className="py-2.5 px-3 font-semibold">Role</th>
@@ -148,7 +148,7 @@ export const TeamPage = () => {
                 <th className="py-2.5 px-4 text-right font-semibold">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E5E7EB]">
+            <tbody className="divide-y divide-[#E3DCCD]">
               {filteredMembers.map((member) => {
                 const dept = DEPARTMENTS[member.department] || { label: member.department || 'Management' };
                 const activeCount = member.taskStats?.active ?? (member.role === 'manager' ? 5 : 0);
@@ -156,7 +156,7 @@ export const TeamPage = () => {
                 return (
                   <tr
                     key={member.id}
-                    className="hover:bg-[#F7F7F8] transition"
+                    className="hover:bg-[#F7F6F3] transition"
                   >
                     <td className="py-3 px-4 whitespace-nowrap">
                       <div className="flex items-center gap-2.5">
@@ -164,7 +164,7 @@ export const TeamPage = () => {
                           <img
                             src={member.avatarUrl}
                             alt={member.name}
-                            className="w-7 h-7 rounded-full object-cover border border-[#E5E7EB]"
+                            className="w-7 h-7 rounded-full object-cover border border-[#E3DCCD]"
                           />
                         ) : (
                           <div className="w-7 h-7 rounded-full bg-brand-light/30 text-brand-dark font-bold text-xs flex items-center justify-center">
@@ -172,25 +172,25 @@ export const TeamPage = () => {
                           </div>
                         )}
                         <div>
-                          <div className="font-semibold text-xs text-[#111111]">{member.name}</div>
-                          {member.email && <div className="text-[11px] text-[#6B7280]">{member.email}</div>}
+                          <div className="font-semibold text-xs text-[#17140F]">{member.name}</div>
+                          {member.email && <div className="text-[11px] text-[#6F6758]">{member.email}</div>}
                         </div>
                       </div>
                     </td>
 
-                    <td className="py-3 px-3 whitespace-nowrap text-[#6B7280]">
-                      <span className="font-medium text-[#111111]">{member.title || member.roleLabel}</span>
+                    <td className="py-3 px-3 whitespace-nowrap text-[#6F6758]">
+                      <span className="font-medium text-[#17140F]">{member.title || member.roleLabel}</span>
                     </td>
 
-                    <td className="py-3 px-3 whitespace-nowrap text-[#6B7280]">
-                      <span className="bg-[#F7F7F8] border border-[#E5E7EB] px-2 py-0.5 rounded text-[11px] font-medium text-[#111111]">
+                    <td className="py-3 px-3 whitespace-nowrap text-[#6F6758]">
+                      <span className="bg-[#F7F6F3] border border-[#E3DCCD] px-2 py-0.5 rounded text-[11px] font-medium text-[#17140F]">
                         {dept.label}
                       </span>
                     </td>
 
                     <td className="py-3 px-3 whitespace-nowrap text-center">
                       <span className={`inline-block px-2 py-0.5 rounded text-xs font-semibold ${
-                        activeCount > 6 ? 'bg-amber-50 text-amber-800' : 'bg-gray-100 text-[#111111]'
+                        activeCount > 6 ? 'bg-amber-50 text-amber-800' : 'bg-gray-100 text-[#17140F]'
                       }`}>
                         {activeCount}
                       </span>
@@ -208,14 +208,14 @@ export const TeamPage = () => {
                         {member.role === 'employee' ? (
                           <button
                             onClick={() => navigate(`/tasks?search=${encodeURIComponent(member.name)}`)}
-                            className="px-2.5 py-1 text-xs font-medium text-brand-dark bg-[#F3E8FF] hover:bg-brand-light/30 rounded transition inline-flex items-center gap-1"
+                            className="px-2.5 py-1 text-xs font-medium text-brand-dark bg-[#F0EADF] hover:bg-brand-light/30 rounded transition inline-flex items-center gap-1"
                           >
                             <span>View Tasks</span>
                             <ArrowRight className="w-3 h-3" />
                           </button>
                         ) : (
                           !(isOwner && member.role === 'manager') && (
-                            <span className="text-[11px] text-[#6B7280] italic">Leadership</span>
+                            <span className="text-[11px] text-[#6F6758] italic">Leadership</span>
                           )
                         )}
                         {isOwner && member.role !== 'owner' && (

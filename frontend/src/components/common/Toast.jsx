@@ -24,7 +24,7 @@ export const Toast = () => {
 
   return (
     <div className="fixed bottom-5 right-5 z-50 animate-fade-in max-w-sm">
-      <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-white border border-[#E5E7EB] rounded-md shadow-md text-[#111111] text-xs font-medium">
+      <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-card border border-[#E3DCCD] rounded-md shadow-md text-[#17140F] text-xs font-medium">
         {getIcon()}
         <span className="flex-1">{message}</span>
       </div>

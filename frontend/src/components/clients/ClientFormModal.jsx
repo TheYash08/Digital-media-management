@@ -7,11 +7,11 @@ import { SOCIAL_PLATFORMS } from './clientUtils';
 const EMPTY = {
   name: '', industry: '', status: 'active',
   contactName: '', contactEmail: '', contactPhone: '', website: '',
-  socials: {}, notes: ''
+  socials: {}, notes: '', monthlyTarget: ''
 };
 
 const inputClass =
-  'w-full text-xs px-2.5 py-1.5 rounded border border-[#E5E7EB] focus:outline-none focus:border-brand-dark bg-white text-[#111111]';
+  'w-full text-[13px] px-2.5 py-2 rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-ink';
 
 // Add a client, or edit one when `client` is given.
 export const ClientFormModal = ({ client = null, onClose, onSaved }) => {
@@ -21,7 +21,7 @@ export const ClientFormModal = ({ client = null, onClose, onSaved }) => {
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    setForm(client ? { ...EMPTY, ...client, socials: { ...(client.socials || {}) } } : EMPTY);
+    setForm(client ? { ...EMPTY, ...client, monthlyTarget: client.monthlyTarget ? String(client.monthlyTarget) : '', socials: { ...(client.socials || {}) } } : EMPTY);
   }, [client]);
 
   useEffect(() => {
@@ -45,6 +45,7 @@ export const ClientFormModal = ({ client = null, onClose, onSaved }) => {
       name: form.name, industry: form.industry, status: form.status,
       contactName: form.contactName, contactEmail: form.contactEmail, contactPhone: form.contactPhone,
       website: form.website, notes: form.notes,
+      monthlyTarget: form.monthlyTarget === '' ? 0 : Number(form.monthlyTarget),
       socials: Object.fromEntries(Object.entries(form.socials).map(([k, v]) => [k, (v || '').trim()]).filter(([, v]) => v))
     };
     try {
@@ -62,14 +63,14 @@ export const ClientFormModal = ({ client = null, onClose, onSaved }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/30 backdrop-blur-[2px]">
-      <div className="bg-white rounded-md w-full max-w-2xl border border-[#E5E7EB] shadow-lg max-h-[92vh] flex flex-col">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#E5E7EB]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-[2px]">
+      <div className="bg-card rounded-2xl w-full max-w-2xl shadow-modal max-h-[92vh] flex flex-col" role="dialog" aria-modal="true">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#E3DCCD]">
           <div>
-            <h3 className="text-sm font-bold text-[#111111]">{client ? `Edit ${client.name}` : 'Add Client'}</h3>
-            <p className="text-[11px] text-[#6B7280] mt-0.5">Brand details, contacts and social platforms</p>
+            <h3 className="font-display text-[19px] font-semibold text-ink">{client ? `Edit ${client.name}` : 'Add a client'}</h3>
+            <p className="text-[11px] text-[#6F6758] mt-0.5">Brand details, contacts and social platforms</p>
           </div>
-          <button onClick={onClose} aria-label="Close" className="p-1.5 rounded text-[#6B7280] hover:bg-[#F3F4F6]">
+          <button onClick={onClose} aria-label="Close" className="p-1.5 rounded text-[#6F6758] hover:bg-[#EEE9DE]">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -84,25 +85,41 @@ export const ClientFormModal = ({ client = null, onClose, onSaved }) => {
 
           <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
-              <label className="block font-medium text-[#111111] mb-1">Client Name <span className="text-red-500">*</span></label>
+              <label className="block eyebrow mb-1.5">Client Name <span className="text-red-500">*</span></label>
               <input value={form.name} onChange={set('name')} placeholder="e.g. Avanse" className={inputClass} autoFocus />
             </div>
             <div>
-              <label className="block font-medium text-[#111111] mb-1">Status</label>
+              <label className="block eyebrow mb-1.5">Status</label>
               <select value={form.status} onChange={set('status')} className={inputClass}>
                 <option value="active">Active</option>
                 <option value="paused">Paused</option>
                 <option value="archived">Archived</option>
               </select>
             </div>
-            <div className="sm:col-span-3">
-              <label className="block font-medium text-[#111111] mb-1">Industry / About</label>
+            <div className="sm:col-span-2">
+              <label className="block eyebrow mb-1.5">Industry / About</label>
               <input value={form.industry} onChange={set('industry')} placeholder="e.g. Education loans" className={inputClass} />
+            </div>
+            <div>
+              <label htmlFor="client-monthly" className="block eyebrow mb-1.5">Pieces per month</label>
+              <input
+                id="client-monthly"
+                type="number"
+                min={0}
+                max={500}
+                step={1}
+                inputMode="numeric"
+                value={form.monthlyTarget}
+                onChange={set('monthlyTarget')}
+                placeholder="e.g. 12"
+                className={inputClass}
+              />
+              <p className="text-[11px] text-mute mt-1">Retainer: how many reels or posts you owe them each month. Leave empty if none.</p>
             </div>
           </section>
 
           <section>
-            <h4 className="text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider mb-2">Point of contact</h4>
+            <h4 className="eyebrow mb-2">Point of contact</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input value={form.contactName} onChange={set('contactName')} placeholder="Contact name" aria-label="Contact name" className={inputClass} />
               <input value={form.contactEmail} onChange={set('contactEmail')} placeholder="Contact email" aria-label="Contact email" type="email" className={inputClass} />
@@ -112,11 +129,11 @@ export const ClientFormModal = ({ client = null, onClose, onSaved }) => {
           </section>
 
           <section>
-            <h4 className="text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider mb-2">Social platforms</h4>
+            <h4 className="eyebrow mb-2">Social platforms</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {SOCIAL_PLATFORMS.map(({ key, label, icon: Icon }) => (
                 <label key={key} className="relative block">
-                  <Icon className="w-3.5 h-3.5 text-[#6B7280] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Icon className="w-3.5 h-3.5 text-[#6F6758] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     value={form.socials[key] || ''}
                     onChange={setSocial(key)}
@@ -130,7 +147,7 @@ export const ClientFormModal = ({ client = null, onClose, onSaved }) => {
           </section>
 
           <section>
-            <label className="block text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider mb-2">Notes</label>
+            <label className="block eyebrow mb-2">Notes</label>
             <textarea
               value={form.notes}
               onChange={set('notes')}
@@ -141,7 +158,7 @@ export const ClientFormModal = ({ client = null, onClose, onSaved }) => {
           </section>
 
           <div className="flex justify-end gap-2 pt-1">
-            <button type="button" onClick={onClose} className="px-3 py-1.5 text-[#6B7280] bg-[#F7F7F8] hover:bg-gray-200/70 rounded">
+            <button type="button" onClick={onClose} className="px-3 py-1.5 text-[#6F6758] bg-[#F7F6F3] hover:bg-gray-200/70 rounded">
               Cancel
             </button>
             <button

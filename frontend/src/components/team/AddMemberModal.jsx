@@ -10,7 +10,7 @@ export const DEPARTMENT_OPTIONS = [
 ];
 
 const inputClass =
-  'w-full text-xs px-3 py-1.5 rounded border border-[#E5E7EB] focus:outline-none focus:border-brand-dark bg-white text-[#111111]';
+  'w-full text-xs px-3 py-1.5 rounded border border-[#E3DCCD] focus:outline-none focus:border-brand-dark bg-card text-[#17140F]';
 
 // Owner-only form for adding a manager or employee to the team.
 export const AddMemberModal = ({ managers = [], owners = [], onClose, onAdded }) => {
@@ -54,17 +54,17 @@ export const AddMemberModal = ({ managers = [], owners = [], onClose, onAdded })
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/30 backdrop-blur-[2px]">
-      <div className="bg-white rounded-md max-w-lg w-full p-5 border border-[#E5E7EB] shadow-lg relative max-h-[95vh] overflow-y-auto">
-        <div className="flex items-center justify-between pb-3 border-b border-[#E5E7EB] mb-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-ink/40 backdrop-blur-[2px]">
+      <div className="bg-card rounded-2xl max-w-lg w-full p-5 border border-[#E3DCCD] shadow-lg relative max-h-[95vh] overflow-y-auto">
+        <div className="flex items-center justify-between pb-3 border-b border-[#E3DCCD] mb-4">
           <div>
-            <h3 className="text-sm font-bold text-[#111111]">Add Team Member</h3>
-            <p className="text-[11px] text-[#6B7280]">They can sign in with this email and password</p>
+            <h3 className="text-sm font-bold text-[#17140F]">Add Team Member</h3>
+            <p className="text-[11px] text-[#6F6758]">They can sign in with this email and password</p>
           </div>
           <button
             onClick={onClose}
             aria-label="Close"
-            className="p-1 rounded text-[#6B7280] hover:text-[#111111] hover:bg-gray-100 transition"
+            className="p-1 rounded text-[#6F6758] hover:text-[#17140F] hover:bg-gray-100 transition"
           >
             <X className="w-4 h-4" />
           </button>
@@ -80,13 +80,13 @@ export const AddMemberModal = ({ managers = [], owners = [], onClose, onAdded })
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-[#111111] mb-1">
+              <label className="block font-medium text-[#17140F] mb-1">
                 Full Name <span className="text-red-500">*</span>
               </label>
               <input required value={form.name} onChange={set('name')} placeholder="e.g. Kavya Iyer" className={inputClass} />
             </div>
             <div>
-              <label className="block font-medium text-[#111111] mb-1">
+              <label className="block font-medium text-[#17140F] mb-1">
                 Email <span className="text-red-500">*</span>
               </label>
               <input
@@ -102,7 +102,7 @@ export const AddMemberModal = ({ managers = [], owners = [], onClose, onAdded })
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-[#111111] mb-1">
+              <label className="block font-medium text-[#17140F] mb-1">
                 Role <span className="text-red-500">*</span>
               </label>
               <select value={form.role} onChange={set('role')} className={inputClass}>
@@ -111,7 +111,7 @@ export const AddMemberModal = ({ managers = [], owners = [], onClose, onAdded })
               </select>
             </div>
             <div>
-              <label className="block font-medium text-[#111111] mb-1">
+              <label className="block font-medium text-[#17140F] mb-1">
                 Department <span className="text-red-500">*</span>
               </label>
               <select value={form.department} onChange={set('department')} className={inputClass}>
@@ -124,12 +124,12 @@ export const AddMemberModal = ({ managers = [], owners = [], onClose, onAdded })
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-[#111111] mb-1">Job Title</label>
+              <label className="block font-medium text-[#17140F] mb-1">Job Title</label>
               <input value={form.title} onChange={set('title')} placeholder="e.g. Video Editor" className={inputClass} />
             </div>
             {form.role === 'employee' ? (
               <div>
-                <label className="block font-medium text-[#111111] mb-1">Reports To</label>
+                <label className="block font-medium text-[#17140F] mb-1">Reports To</label>
                 <select value={form.managerId} onChange={set('managerId')} className={inputClass}>
                   <option value="">{autoLabel}</option>
                   {[...departmentManagers, ...otherManagers].map((m) => (
@@ -141,12 +141,12 @@ export const AddMemberModal = ({ managers = [], owners = [], onClose, onAdded })
                 </select>
               </div>
             ) : (
-              <div className="text-[11px] text-[#6B7280] self-end pb-2">Managers report to the owner.</div>
+              <div className="text-[11px] text-[#6F6758] self-end pb-2">Managers report to the owner.</div>
             )}
           </div>
 
           <div>
-            <label className="block font-medium text-[#111111] mb-1">
+            <label className="block font-medium text-[#17140F] mb-1">
               Temporary Password <span className="text-red-500">*</span>
             </label>
             <input
@@ -159,21 +159,21 @@ export const AddMemberModal = ({ managers = [], owners = [], onClose, onAdded })
               placeholder="At least 8 characters"
               className={inputClass}
             />
-            <p className="text-[11px] text-[#6B7280] mt-1">Share it with them privately so they can sign in.</p>
+            <p className="text-[11px] text-[#6F6758] mt-1">Share it with them privately so they can sign in.</p>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#E5E7EB]">
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#E3DCCD]">
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1.5 text-xs font-medium text-[#111111] border border-[#E5E7EB] rounded hover:bg-gray-50"
+              className="px-3 py-1.5 text-xs font-medium text-[#17140F] border border-[#E3DCCD] rounded hover:bg-gray-50"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSaving}
-              className="px-3 py-1.5 text-xs font-medium text-white bg-brand-dark hover:bg-[#3B0764] rounded inline-flex items-center gap-1.5 disabled:opacity-50"
+              className="px-3 py-1.5 text-xs font-medium text-white bg-brand-dark hover:bg-[#000000] rounded inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               <UserPlus className="w-3.5 h-3.5" />
               <span>{isSaving ? 'Adding...' : 'Add Member'}</span>
@@ -208,10 +208,10 @@ export const RemoveMemberModal = ({ member, onClose, onRemoved }) => {
   const activeTasks = member.taskStats?.active || 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/30 backdrop-blur-[2px]">
-      <div className="bg-white rounded-md max-w-sm w-full p-5 border border-[#E5E7EB] shadow-lg">
-        <h3 className="text-sm font-bold text-[#111111]">Remove {member.name}?</h3>
-        <p className="text-xs text-[#6B7280] mt-2 leading-relaxed">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-ink/40 backdrop-blur-[2px]">
+      <div className="bg-card rounded-2xl max-w-sm w-full p-5 border border-[#E3DCCD] shadow-lg">
+        <h3 className="text-sm font-bold text-[#17140F]">Remove {member.name}?</h3>
+        <p className="text-xs text-[#6F6758] mt-2 leading-relaxed">
           They will be signed out and won't be able to sign in again. Their tasks and history stay in the system.
           {activeTasks > 0 && (
             <span className="block mt-2 text-amber-800">
@@ -236,7 +236,7 @@ export const RemoveMemberModal = ({ member, onClose, onRemoved }) => {
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 text-xs font-medium text-[#111111] border border-[#E5E7EB] rounded hover:bg-gray-50"
+            className="px-3 py-1.5 text-xs font-medium text-[#17140F] border border-[#E3DCCD] rounded hover:bg-gray-50"
           >
             Cancel
           </button>

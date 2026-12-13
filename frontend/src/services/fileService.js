@@ -5,27 +5,48 @@ const authHeader = () => {
   return token ? { Authorization: `Bearer ${token}` } : {};
 };
 
+// Fallback limit until the server says otherwise (Vercel: 4 MB, local: 50 MB).
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
-export const fileService = {
-  status: () => api.get('/files/status'),
-  listClientFiles: (clientId) => api.get('/files', { clientId }),
-  deleteFile: (id) => api.delete(`/files/${id}`),
+let statusCache = null;
 
-  // Uploads a PDF (raw bytes). clientId links it to a client.
-  async upload(file, { clientId } = {}) {
-    if (file.size > MAX_UPLOAD_BYTES) {
-      throw new Error(`${file.name} is larger than 4 MB. Compress it or split it, then try again.`);
+export const fileService = {
+  // { uploads, storage, maxBytes, accepted, categories }. Cached for the session.
+  status() {
+    if (!statusCache) {
+      statusCache = api.get('/files/status').catch((err) => {
+        statusCache = null;
+        throw err;
+      });
     }
-    const query = clientId ? `?clientId=${encodeURIComponent(clientId)}` : '';
+    return statusCache;
+  },
+  list: (params = {}) => api.get('/files', params),
+  listClientFiles: (clientId) => api.get('/files', { clientId }),
+  update: (id, changes) => api.patch(`/files/${id}`, changes),
+  deleteFile: (id) => api.delete(`/files/${id}`),
+  addLink: (data) => api.post('/files/link', data),
+
+  // Uploads one file (raw bytes). clientId / taskId say where it belongs.
+  async upload(file, { clientId, taskId, category } = {}) {
+    const status = await this.status().catch(() => null);
+    const max = status?.maxBytes || MAX_UPLOAD_BYTES;
+    if (file.size > max) {
+      throw new Error(`${file.name} is ${formatFileSize(file.size)}, over the ${formatFileSize(max)} upload limit. Add it as a link (Drive, Frame.io, Dropbox) instead.`);
+    }
+    const params = new URLSearchParams();
+    if (clientId) params.set('clientId', clientId);
+    if (taskId) params.set('taskId', taskId);
+    if (category) params.set('category', category);
+    const query = params.toString() ? `?${params}` : '';
     const res = await fetch(`/api/files${query}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/pdf', 'X-File-Name': encodeURIComponent(file.name), ...authHeader() },
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), ...authHeader() },
       body: file
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const error = new Error(data.message || `Upload failed (${res.status}).`);
+      const error = new Error(data.message || (res.status === 413 ? `${file.name} is too large to upload.` : `Upload failed (${res.status}).`));
       error.status = res.status;
       throw error;
     }
@@ -42,9 +63,13 @@ export const fileService = {
     return res.blob();
   },
 
-  // Opens a protected file in a new tab. The tab is opened right away (so pop-up
-  // blockers allow it) and pointed at the file once it has downloaded.
-  async open(url, name = 'file.pdf') {
+  // Opens a file in a new tab. Links open directly; uploads are fetched with
+  // the user's sign-in first (the tab opens right away so pop-up blockers allow it).
+  async open(url, name = 'file') {
+    if (!isProtectedFileUrl(url)) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
     const tab = window.open('', '_blank');
     try {
       const blob = await this.fetchBlob(url);
@@ -52,17 +77,35 @@ export const fileService = {
       if (tab) {
         tab.location.href = objectUrl;
       } else {
-        const a = document.createElement('a');
-        a.href = objectUrl;
-        a.download = name;
-        a.click();
+        triggerDownload(objectUrl, name);
       }
       setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
     } catch (err) {
       tab?.close();
       throw err;
     }
+  },
+
+  // Saves a file to the computer under its own name.
+  async download(url, name = 'file') {
+    if (!isProtectedFileUrl(url)) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const blob = await this.fetchBlob(`${url}?download=1`);
+    const objectUrl = URL.createObjectURL(blob);
+    triggerDownload(objectUrl, name);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
   }
+};
+
+const triggerDownload = (href, name) => {
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 };
 
 export const isProtectedFileUrl = (url) => typeof url === 'string' && url.startsWith('/api/files/');
@@ -71,7 +114,8 @@ export const formatFileSize = (bytes) => {
   if (!bytes) return '';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 };
 
 export default fileService;

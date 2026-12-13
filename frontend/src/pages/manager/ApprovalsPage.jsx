@@ -81,11 +81,11 @@ export const ApprovalsPage = () => {
 
   if (isLoading) {
     return (
-      <div className="bg-white border border-[#E5E7EB] rounded-md p-6 space-y-3">
-        <div className="h-6 bg-[#F7F7F8] rounded animate-pulse w-48" />
-        <div className="h-10 bg-[#F7F7F8] rounded animate-pulse" />
-        <div className="h-10 bg-[#F7F7F8] rounded animate-pulse" />
-        <div className="h-10 bg-[#F7F7F8] rounded animate-pulse" />
+      <div className="bg-card border border-[#E3DCCD] rounded-md p-6 space-y-3">
+        <div className="h-6 bg-[#F7F6F3] rounded animate-pulse w-48" />
+        <div className="h-10 bg-[#F7F6F3] rounded animate-pulse" />
+        <div className="h-10 bg-[#F7F6F3] rounded animate-pulse" />
+        <div className="h-10 bg-[#F7F6F3] rounded animate-pulse" />
       </div>
     );
   }
@@ -94,16 +94,16 @@ export const ApprovalsPage = () => {
     <div className="space-y-4">
       
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5E7EB]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5">
         <div>
-          <h1 className="text-xl font-bold text-[#111111] tracking-tight">Approvals</h1>
-          <p className="text-xs text-[#6B7280] mt-0.5">
+          <h1 className="page-title">Approvals</h1>
+          <p className="text-xs text-[#6F6758] mt-0.5">
             {tasks.length} {tasks.length === 1 ? 'task waiting' : 'tasks waiting'} for your review
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="px-2.5 py-1 bg-[#F3E8FF] border border-brand-light text-brand-dark text-xs font-semibold rounded">
+          <span className="px-2.5 py-1 bg-[#F0EADF] border border-brand-light text-brand-dark text-xs font-semibold rounded">
             {tasks.length} Pending
           </span>
         </div>
@@ -111,17 +111,17 @@ export const ApprovalsPage = () => {
 
       {/* Main Review Table */}
       {tasks.length === 0 ? (
-        <div className="bg-white border border-[#E5E7EB] rounded-md p-8 text-center">
+        <div className="bg-card border border-[#E3DCCD] rounded-md p-8 text-center">
           <EmptyState
             title="All caught up"
             description="No tasks are currently waiting for your review. When an employee submits work for approval, it will appear here."
           />
         </div>
       ) : (
-        <div className="bg-white rounded-md border border-[#E5E7EB] overflow-hidden">
+        <div className="bg-card rounded-xl border border-line overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-[#111111]">
-              <thead className="bg-[#F7F7F8] border-b border-[#E5E7EB] text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider">
+            <table className="w-full text-left text-xs text-[#17140F]">
+              <thead className="bg-[#F7F6F3] border-b border-[#E3DCCD] eyebrow">
                 <tr>
                   <th className="py-2.5 px-4 font-semibold">Task</th>
                   <th className="py-2.5 px-3 font-semibold">Department</th>
@@ -131,7 +131,7 @@ export const ApprovalsPage = () => {
                   <th className="py-2.5 px-4 text-right font-semibold">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E5E7EB]">
+              <tbody className="divide-y divide-[#E3DCCD]">
                 {tasks.map((task) => {
                   const assignee = employees.find(e => e.id === task.assignedTo);
                   const dept = DEPARTMENTS[task.type] || { label: 'General' };
@@ -140,23 +140,23 @@ export const ApprovalsPage = () => {
                     <tr
                       key={task.id}
                       onClick={() => setSelectedTask(task)}
-                      className="hover:bg-[#F7F7F8] cursor-pointer transition"
+                      className="hover:bg-[#F7F6F3] cursor-pointer transition"
                     >
                       <td className="py-3 px-4 max-w-sm">
-                        <div className="font-semibold text-xs text-[#111111] hover:text-brand-dark">
+                        <div className="font-semibold text-xs text-[#17140F] hover:text-brand-dark">
                           {task.title}
                         </div>
-                        <div className="text-[11px] text-[#6B7280] line-clamp-1 mt-0.5">
+                        <div className="text-[11px] text-[#6F6758] line-clamp-1 mt-0.5">
                           {task.description || 'No description provided'}
                         </div>
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-[#6B7280]">
-                        <span className="bg-[#F7F7F8] border border-[#E5E7EB] px-2 py-0.5 rounded text-[11px] font-medium text-[#111111]">
+                      <td className="py-3 px-3 whitespace-nowrap text-[#6F6758]">
+                        <span className="bg-[#F7F6F3] border border-[#E3DCCD] px-2 py-0.5 rounded text-[11px] font-medium text-[#17140F]">
                           {dept.label}
                         </span>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5 text-xs text-[#111111]">
+                        <div className="flex items-center gap-1.5 text-xs text-[#17140F]">
                           {assignee?.avatarUrl ? (
                             <img src={assignee.avatarUrl} alt="" className="w-4 h-4 rounded-full object-cover" />
                           ) : (
@@ -170,21 +170,21 @@ export const ApprovalsPage = () => {
                       <td className="py-3 px-3 whitespace-nowrap">
                         {formatUrgencyDot(task.urgency)}
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-[#6B7280] text-xs">
+                      <td className="py-3 px-3 whitespace-nowrap text-[#6F6758] text-xs">
                         {task.submittedAt ? formatDistanceToNow(new Date(task.submittedAt), { addSuffix: true }) : 'Recently'}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             onClick={() => setSelectedTask(task)}
-                            className="px-2.5 py-1 text-xs font-medium text-[#6B7280] hover:text-[#111111] bg-white border border-[#E5E7EB] hover:bg-gray-50 rounded transition"
+                            className="px-2.5 py-1 text-xs font-medium text-[#6F6758] hover:text-[#17140F] bg-card border border-[#E3DCCD] hover:bg-gray-50 rounded transition"
                           >
                             Review
                           </button>
                           <button
                             onClick={() => setChangeRequestTask(task)}
                             disabled={isActionLoading}
-                            className="px-2.5 py-1 bg-white border border-red-200 text-red-700 hover:bg-red-50 text-xs font-medium rounded transition"
+                            className="px-2.5 py-1 bg-card border border-red-200 text-red-700 hover:bg-red-50 text-xs font-medium rounded transition"
                           >
                             Request Changes
                           </button>

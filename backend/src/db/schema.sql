@@ -59,6 +59,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS clients_name_unique ON clients (LOWER(name));
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS client_id TEXT REFERENCES clients(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS tasks_client_idx ON tasks (client_id);
 
+-- Retainer: how many deliverables the agency owes this client each month (0 = no fixed number).
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS monthly_target INTEGER NOT NULL DEFAULT 0;
+
 -- Uploaded files (e.g. a client's script PDFs). The bytes live in file storage
 -- (Vercel Blob in production, a local folder in development); this is the record.
 CREATE TABLE IF NOT EXISTS files (
@@ -74,6 +77,14 @@ CREATE TABLE IF NOT EXISTS files (
   uploaded_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS files_client_idx ON files (client_id);
+
+-- File library: any common file type, or a link to a file kept elsewhere
+-- (Google Drive, Frame.io, Dropbox...) for footage too big to upload.
+ALTER TABLE files ADD COLUMN IF NOT EXISTS kind     TEXT NOT NULL DEFAULT 'upload';
+ALTER TABLE files ADD COLUMN IF NOT EXISTS link_url TEXT;
+ALTER TABLE files ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'other';
+ALTER TABLE files ADD COLUMN IF NOT EXISTS task_id  TEXT REFERENCES tasks(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS files_task_idx ON files (task_id);
 
 CREATE TABLE IF NOT EXISTS task_comments (
   id                TEXT PRIMARY KEY,
@@ -98,6 +109,13 @@ CREATE TABLE IF NOT EXISTS task_attachments (
   uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS task_attachments_task_idx ON task_attachments (task_id, uploaded_at);
+
+-- A task attachment that is a library file points at it, so deleting the file
+-- removes the attachment too.
+ALTER TABLE task_attachments ADD COLUMN IF NOT EXISTS file_id TEXT REFERENCES files(id) ON DELETE CASCADE;
+UPDATE task_attachments a SET file_id = f.id
+  FROM files f
+ WHERE a.file_id IS NULL AND a.url = '/api/files/' || f.id;
 
 CREATE TABLE IF NOT EXISTS task_activity (
   id          TEXT PRIMARY KEY,

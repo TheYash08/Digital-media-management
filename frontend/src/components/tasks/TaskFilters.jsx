@@ -1,16 +1,21 @@
-import React from 'react';
-import { Search, X, LayoutGrid, List } from 'lucide-react';
-import { TASK_STATUSES, TASK_URGENCIES, DEPARTMENTS } from '../../utils/formatters';
+import React, { useState } from 'react';
+import { Search, X, LayoutGrid, List, SlidersHorizontal } from 'lucide-react';
+import { TASK_STATUSES, TASK_URGENCIES } from '../../utils/formatters';
 import TaskDateFilter from './TaskDateFilter';
 
-export const TaskFilters = ({ 
-  search, 
-  setSearch, 
-  statusFilter, 
-  setStatusFilter, 
-  urgencyFilter, 
-  setUrgencyFilter, 
-  typeFilter, 
+const selectClass =
+  'text-[12.5px] py-[7px] pl-2.5 pr-7 bg-card border border-line rounded-lg focus:outline-none focus:border-ink/50 text-ink cursor-pointer';
+
+// Search, status and client are always visible. Priority, department and the
+// date picker sit under "More filters" so the bar stays short.
+export const TaskFilters = ({
+  search,
+  setSearch,
+  statusFilter,
+  setStatusFilter,
+  urgencyFilter,
+  setUrgencyFilter,
+  typeFilter,
   setTypeFilter,
   viewMode,
   setViewMode,
@@ -23,80 +28,45 @@ export const TaskFilters = ({
   setDateField,
   onReset
 }) => {
+  const hiddenActive = [urgencyFilter, typeFilter, dateDay].filter(Boolean).length;
+  const [showMore, setShowMore] = useState(hiddenActive > 0);
   const hasActiveFilters = search || statusFilter || urgencyFilter || typeFilter || dateDay || clientFilter;
 
   return (
-    <div className="bg-white p-3 rounded-md border border-[#E5E7EB] space-y-2.5">
-      
-      {/* Top Search & Filter Bar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-        
-        {/* Search input */}
-        <div className="relative flex-1">
-          <Search className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
+    <div className="space-y-2">
+      <div className="flex flex-col md:flex-row md:items-center gap-2">
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-3.5 h-3.5 text-faint absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search tasks, descriptions, keywords..."
-            className="w-full text-xs pl-8 pr-7 py-1.5 bg-[#F7F7F8] border border-[#E5E7EB] rounded focus:outline-none focus:border-brand-dark focus:bg-white text-[#111111] transition"
+            placeholder="Search by title or brief…"
+            aria-label="Search tasks"
+            className="w-full text-[12.5px] pl-8 pr-8 py-[7px] bg-card border border-line rounded-lg focus:outline-none focus:border-ink/50 text-ink placeholder:text-faint"
           />
           {search && (
             <button
               onClick={() => setSearch('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#111111]"
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-faint hover:text-ink"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
 
-        {/* Horizontal Filters */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {/* Status Filter */}
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="text-xs py-1.5 px-2.5 bg-white border border-[#E5E7EB] rounded focus:outline-none focus:border-brand-dark text-[#111111]"
-          >
-            <option value="">All Statuses</option>
-            {Object.values(TASK_STATUSES).map(s => (
+        <div className="flex flex-wrap items-center gap-2">
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Filter by status" className={selectClass}>
+            <option value="">Any status</option>
+            {Object.values(TASK_STATUSES).map((s) => (
               <option key={s.key} value={s.key}>{s.label}</option>
             ))}
           </select>
 
-          {/* Urgency Filter */}
-          <select
-            value={urgencyFilter}
-            onChange={(e) => setUrgencyFilter(e.target.value)}
-            className="text-xs py-1.5 px-2.5 bg-white border border-[#E5E7EB] rounded focus:outline-none focus:border-brand-dark text-[#111111]"
-          >
-            <option value="">All Urgencies</option>
-            {Object.values(TASK_URGENCIES).map(u => (
-              <option key={u.key} value={u.key}>{u.label}</option>
-            ))}
-          </select>
-
-          {/* Department Filter */}
-          <select
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="text-xs py-1.5 px-2.5 bg-white border border-[#E5E7EB] rounded focus:outline-none focus:border-brand-dark text-[#111111]"
-          >
-            <option value="">All Departments</option>
-            <option value="video_editing">Video Editing</option>
-            <option value="graphic_design">Graphic Design</option>
-            <option value="motion_graphics">Motion Graphics</option>
-          </select>
-
           {setClientFilter && (
-            <select
-              value={clientFilter}
-              onChange={(e) => setClientFilter(e.target.value)}
-              aria-label="Filter by client"
-              className="text-xs py-1.5 px-2.5 bg-white border border-[#E5E7EB] rounded focus:outline-none focus:border-brand-dark text-[#111111]"
-            >
-              <option value="">All Clients</option>
+            <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} aria-label="Filter by client" className={selectClass}>
+              <option value="">Every client</option>
               {clients.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
@@ -104,47 +74,72 @@ export const TaskFilters = ({
             </select>
           )}
 
-          {setDateDay && (
-            <TaskDateFilter day={dateDay} onDayChange={setDateDay} field={dateField} onFieldChange={setDateField} />
-          )}
+          <button
+            type="button"
+            onClick={() => setShowMore((v) => !v)}
+            aria-expanded={showMore}
+            className={`inline-flex items-center gap-1.5 text-[12.5px] py-[7px] px-3 rounded-lg border transition-colors ${
+              showMore || hiddenActive ? 'border-ink/40 bg-card text-ink' : 'border-line bg-card text-mute hover:text-ink'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            More filters
+            {hiddenActive > 0 && <span className="num text-[10px] px-1.5 rounded bg-ink text-card">{hiddenActive}</span>}
+          </button>
 
           {hasActiveFilters && (
             <button
               onClick={onReset}
-              className="flex items-center gap-1 text-xs text-red-600 hover:text-red-700 font-medium px-2 py-1 hover:bg-red-50 rounded"
+              className="inline-flex items-center gap-1 text-[12px] text-signal-700 hover:text-signal-800 px-2 py-1.5"
             >
               <X className="w-3 h-3" />
-              <span>Clear</span>
+              Clear all
             </button>
           )}
 
-          {/* View Mode Switcher */}
           {setViewMode && (
-            <div className="flex items-center border border-[#E5E7EB] rounded bg-[#F7F7F8] p-0.5 ml-auto sm:ml-0">
+            <div className="flex items-center border border-line rounded-lg bg-card p-0.5 ml-auto md:ml-1" role="group" aria-label="View">
               <button
                 onClick={() => setViewMode('table')}
-                className={`p-1 rounded text-xs ${
-                  viewMode === 'table' ? 'bg-white text-[#111111] shadow-xs' : 'text-[#6B7280] hover:text-[#111111]'
-                }`}
-                title="Table View"
+                aria-pressed={viewMode === 'table'}
+                className={`p-1.5 rounded-md ${viewMode === 'table' ? 'bg-ink text-card' : 'text-mute hover:text-ink'}`}
+                title="List view"
               >
                 <List className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => setViewMode('grid')}
-                className={`p-1 rounded text-xs ${
-                  viewMode === 'grid' ? 'bg-white text-[#111111] shadow-xs' : 'text-[#6B7280] hover:text-[#111111]'
-                }`}
-                title="Card View"
+                aria-pressed={viewMode === 'grid'}
+                className={`p-1.5 rounded-md ${viewMode === 'grid' ? 'bg-ink text-card' : 'text-mute hover:text-ink'}`}
+                title="Card view"
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
         </div>
-
       </div>
 
+      {showMore && (
+        <div className="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-paper-2/70 border border-dashed border-line-strong">
+          <span className="eyebrow px-1">Narrow down</span>
+          <select value={urgencyFilter} onChange={(e) => setUrgencyFilter(e.target.value)} aria-label="Filter by priority" className={selectClass}>
+            <option value="">Any priority</option>
+            {Object.values(TASK_URGENCIES).map((u) => (
+              <option key={u.key} value={u.key}>{u.label} priority</option>
+            ))}
+          </select>
+          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="Filter by department" className={selectClass}>
+            <option value="">Any department</option>
+            <option value="video_editing">Video Editing</option>
+            <option value="graphic_design">Graphic Design</option>
+            <option value="motion_graphics">Motion Graphics</option>
+          </select>
+          {setDateDay && (
+            <TaskDateFilter day={dateDay} onDayChange={setDateDay} field={dateField} onFieldChange={setDateField} />
+          )}
+        </div>
+      )}
     </div>
   );
 };
