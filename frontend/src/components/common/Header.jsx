@@ -99,7 +99,7 @@ export const Header = () => {
         <div className="flex items-center gap-4 min-w-0">
           <button type="button" className="lg:hidden flex items-center gap-2 flex-shrink-0" onClick={() => navigate('/dashboard')}>
             <BrandMark size={26} />
-            <span className="font-display font-semibold text-[15px] text-ink tracking-tight">Obsidian</span>
+            <span className="font-display font-semibold text-[15px] text-ink tracking-tight">Velnox</span>
           </button>
 
           {/* Breadcrumbs */}

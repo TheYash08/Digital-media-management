@@ -1,7 +1,7 @@
 {
-  "name": "obsidian-media-backend",
+  "name": "velnox-backend",
   "version": "1.0.0",
-  "description": "Backend API for Obsidian Media Agency & Task Management PWA",
+  "description": "Backend API for Velnox Agency & Task Management PWA",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

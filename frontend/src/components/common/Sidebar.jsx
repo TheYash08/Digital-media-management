@@ -85,8 +85,8 @@ export const Sidebar = ({ onOpenCreateTask }) => {
       <div className="h-14 px-4 flex items-center gap-2.5 border-b border-[#FFFDF8]/[0.07]">
         <BrandMark size={26} tone="light" />
         <div className="leading-none">
-          <div className="font-display font-semibold text-[15px] tracking-tight">Obsidian</div>
-          <div className="font-mono text-[9px] tracking-eyebrow text-[#FFFDF8]/40 mt-1">MEDIA · STUDIO OS</div>
+          <div className="font-display font-semibold text-[15px] tracking-tight">Velnox</div>
+          <div className="font-mono text-[9px] tracking-eyebrow text-[#FFFDF8]/40 mt-1">STUDIO OS</div>
         </div>
       </div>
 

@@ -98,7 +98,7 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F6F3] space-y-3">
         <div className="w-9 h-9 rounded-full border-2 border-brand-dark/20 border-t-brand-dark animate-spin" />
-        <span className="text-xs font-semibold text-slate-400">Initializing Obsidian Media...</span>
+        <span className="text-xs font-semibold text-slate-400">Starting Velnox...</span>
       </div>
     );
   }

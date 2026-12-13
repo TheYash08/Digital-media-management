@@ -1,4 +1,4 @@
-# Obsidian Media — Agency Task Management
+# Velnox — Agency Task Management
 
 An internal task-management Progressive Web App (PWA) for a creative agency. Owners and managers assign creative briefs, employees work on them and submit them for review, and managers approve the work or send it back with requested changes.
 

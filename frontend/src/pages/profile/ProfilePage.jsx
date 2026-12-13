@@ -57,7 +57,7 @@ export const ProfilePage = () => {
               </span>
             </div>
             <p className="text-xs text-[#6F6758]">{user?.title || 'Creative Professional'}</p>
-            <p className="text-xs text-[#6F6758]">{user?.email || `${user?.username}@obsidian.media`}</p>
+            <p className="text-xs text-[#6F6758]">{user?.email || user?.username}</p>
           </div>
         </div>
 

@@ -43,7 +43,7 @@ export const PwaInstallBanner = () => {
           <Download className="w-4 h-4" />
         </div>
         <div>
-          <span className="font-semibold text-white">Install Obsidian Media PWA</span>
+          <span className="font-semibold text-white">Install Velnox</span>
           <span className="hidden sm:inline text-slate-300 ml-1.5">— Install on desktop or phone for quick access.</span>
         </div>
       </div>

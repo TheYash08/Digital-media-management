@@ -58,7 +58,7 @@ app.get('/api/health', async (req, res) => {
   }
   res.json({
     status: 'online',
-    appName: 'Obsidian Media API',
+    appName: 'Velnox API',
     timestamp: new Date().toISOString()
   });
 });

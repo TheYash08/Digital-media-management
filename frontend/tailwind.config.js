@@ -1,6 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 
-// Obsidian Media design tokens.
+// Velnox design tokens.
 // Warm "paper and ink" neutrals with one signal colour (the red of a camera's REC light).
 const warm = {
   50: '#FAF8F3', 100: '#F2EEE5', 200: '#E5DFD2', 300: '#D2CABA', 400: '#A9A090',

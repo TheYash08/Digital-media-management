@@ -1,6 +1,6 @@
 import React from 'react';
 
-// The Obsidian mark: a cut stone with a REC light. `tone` picks the stone colour
+// The Velnox mark: a cut stone with a REC light. `tone` picks the stone colour
 // for dark ("light") or light ("dark") backgrounds.
 export const BrandMark = ({ size = 28, tone = 'dark', className = '' }) => {
   const stone = tone === 'light' ? '#FFFDF8' : '#17140F';

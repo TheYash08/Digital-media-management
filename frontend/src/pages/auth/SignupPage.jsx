@@ -66,9 +66,9 @@ export const SignupPage = () => {
       <div className="max-w-[420px] w-full space-y-4">
         <div className="text-center space-y-1">
           <div className="inline-flex items-center justify-center w-10 h-10 rounded bg-[#17140F] text-white font-bold text-base shadow-subtle mb-1">
-            OM
+            V
           </div>
-          <h1 className="page-title">Obsidian Media</h1>
+          <h1 className="page-title">Velnox</h1>
           <p className="text-[12px] text-[#6F6758]">Create an account to try the workspace</p>
         </div>
 

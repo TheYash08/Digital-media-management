@@ -1,4 +1,4 @@
--- Obsidian Media database schema (PostgreSQL / Neon).
+-- Velnox database schema (PostgreSQL / Neon).
 -- Safe to run more than once: every statement is IF NOT EXISTS.
 
 CREATE TABLE IF NOT EXISTS users (

@@ -69,8 +69,8 @@ export const LoginPage = () => {
         <div className="flex items-center gap-3 pl-6">
           <BrandMark size={34} tone="light" />
           <div className="leading-none">
-            <div className="font-display text-[19px] font-semibold tracking-tight">Obsidian</div>
-            <div className="font-mono text-[9.5px] tracking-eyebrow text-card/45 mt-1">MEDIA · STUDIO OS</div>
+            <div className="font-display text-[19px] font-semibold tracking-tight">Velnox</div>
+            <div className="font-mono text-[9.5px] tracking-eyebrow text-card/45 mt-1">STUDIO OS</div>
           </div>
         </div>
 
@@ -101,7 +101,7 @@ export const LoginPage = () => {
       <div className="max-w-[400px] w-full space-y-6">
         <div className="lg:hidden flex items-center gap-2.5">
           <BrandMark size={30} />
-          <span className="font-display text-[18px] font-semibold tracking-tight">Obsidian</span>
+          <span className="font-display text-[18px] font-semibold tracking-tight">Velnox</span>
         </div>
 
         <div>
@@ -141,7 +141,7 @@ export const LoginPage = () => {
                   required
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="e.g. emp123 or name@obsidianmedia.test"
+                  placeholder="e.g. emp123 or your email"
                   className="w-full text-[13px] pl-8 pr-3 py-2 rounded-lg border border-line bg-card text-ink focus:outline-none focus:border-ink/60 transition-colors"
                 />
               </div>
