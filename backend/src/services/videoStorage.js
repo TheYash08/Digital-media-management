@@ -1,0 +1,164 @@
+// Where review videos (drafts) are kept.
+//
+// - Cloudflare R2 when R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+//   and R2_BUCKET are set. The browser uploads straight to R2 in parts and
+//   plays from R2 through short-lived signed links, so big files never pass
+//   through the API (Vercel caps request bodies at 4.5 MB).
+// - A local folder (backend/uploads/review) when running on your own computer.
+//   The API stands in for R2 with the same multipart protocol, so the browser
+//   code is identical in both modes.
+// - On Vercel without R2, video review uploads are switched off.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { sign } = require('../utils/signing');
+
+const LOCAL_DIR = path.join(__dirname, '..', '..', 'uploads', 'review');
+const MIN_PART = 10 * 1024 * 1024; // R2 needs parts of at least 5 MB (except the last)
+const MAX_PARTS = 9000; // R2 allows 10,000
+
+const r2Configured = () =>
+  !!(process.env.R2_ACCOUNT_ID && process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY && process.env.R2_BUCKET);
+
+const mode = () => {
+  if (r2Configured()) return 'r2';
+  if (process.env.VERCEL) return 'off';
+  return 'local';
+};
+
+// R2: 5 GB per file keeps single-object reads simple. Local: 2 GB.
+const maxBytes = () => (mode() === 'r2' ? 5 * 1024 ** 3 : 2 * 1024 ** 3);
+
+class VideoStorageUnavailableError extends Error {
+  constructor() {
+    super('Video review uploads are not set up on this server yet. Add the R2 bucket settings to turn them on.');
+    this.code = 'VIDEO_STORAGE_UNAVAILABLE';
+  }
+}
+
+let s3 = null;
+const r2 = () => {
+  if (!s3) {
+    const { S3Client } = require('@aws-sdk/client-s3');
+    s3 = new S3Client({
+      region: 'auto',
+      endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+      credentials: { accessKeyId: process.env.R2_ACCESS_KEY_ID, secretAccessKey: process.env.R2_SECRET_ACCESS_KEY }
+    });
+  }
+  return s3;
+};
+const presign = (command, expiresIn) => require('@aws-sdk/s3-request-presigner').getSignedUrl(r2(), command, { expiresIn });
+
+const partSizeFor = (size) => Math.max(MIN_PART, Math.ceil(size / MAX_PARTS));
+
+const localPath = (key) => path.join(LOCAL_DIR, path.basename(key));
+const localPartsDir = (key) => path.join(LOCAL_DIR, `${path.basename(key)}.parts`);
+
+// Starts a multipart upload and returns where the browser should PUT each part.
+const startUpload = async ({ key, size, contentType }) => {
+  const m = mode();
+  if (m === 'off') throw new VideoStorageUnavailableError();
+  const partSize = partSizeFor(size);
+  const count = Math.max(1, Math.ceil(size / partSize));
+  const numbers = Array.from({ length: count }, (_, i) => i + 1);
+
+  if (m === 'r2') {
+    const { CreateMultipartUploadCommand, UploadPartCommand } = require('@aws-sdk/client-s3');
+    const created = await r2().send(new CreateMultipartUploadCommand({ Bucket: process.env.R2_BUCKET, Key: key, ContentType: contentType }));
+    const parts = await Promise.all(numbers.map(async (partNumber) => ({
+      partNumber,
+      url: await presign(new UploadPartCommand({ Bucket: process.env.R2_BUCKET, Key: key, UploadId: created.UploadId, PartNumber: partNumber }), 6 * 3600)
+    })));
+    return { uploadId: created.UploadId, partSize, parts };
+  }
+
+  await fs.promises.mkdir(localPartsDir(key), { recursive: true });
+  const uploadId = crypto.randomBytes(8).toString('hex');
+  const exp = Date.now() + 6 * 3600 * 1000;
+  const parts = numbers.map((partNumber) => ({
+    partNumber,
+    url: `/api/review-media/parts/${encodeURIComponent(path.basename(key))}/${partNumber}?exp=${exp}&sig=${sign(`part:${path.basename(key)}:${partNumber}:${exp}`)}`
+  }));
+  return { uploadId, partSize, parts };
+};
+
+// Local stand-in for R2's UploadPart. Returns the part's ETag.
+const writeLocalPart = async (key, partNumber, buffer) => {
+  const dir = localPartsDir(key);
+  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.writeFile(path.join(dir, String(partNumber).padStart(5, '0')), buffer);
+  return `"${crypto.createHash('md5').update(buffer).digest('hex')}"`;
+};
+
+const completeUpload = async ({ key, uploadId, parts }) => {
+  const sorted = [...parts].sort((a, b) => a.partNumber - b.partNumber);
+  if (mode() === 'r2') {
+    const { CompleteMultipartUploadCommand } = require('@aws-sdk/client-s3');
+    await r2().send(new CompleteMultipartUploadCommand({
+      Bucket: process.env.R2_BUCKET, Key: key, UploadId: uploadId,
+      MultipartUpload: { Parts: sorted.map((p) => ({ PartNumber: p.partNumber, ETag: p.etag })) }
+    }));
+    return;
+  }
+  const dir = localPartsDir(key);
+  const files = (await fs.promises.readdir(dir)).sort();
+  if (files.length !== sorted.length) throw Object.assign(new Error('Some parts of the upload are missing. Try the upload again.'), { status: 400 });
+  const out = fs.createWriteStream(localPath(key));
+  for (const f of files) {
+    await new Promise((resolve, reject) => {
+      const input = fs.createReadStream(path.join(dir, f));
+      input.on('error', reject);
+      input.on('end', resolve);
+      input.pipe(out, { end: false });
+    });
+  }
+  await new Promise((resolve, reject) => out.end((err) => (err ? reject(err) : resolve())));
+  await fs.promises.rm(dir, { recursive: true, force: true });
+};
+
+// Size of the stored object, to check the upload is whole.
+const storedSize = async (key) => {
+  if (mode() === 'r2') {
+    const { HeadObjectCommand } = require('@aws-sdk/client-s3');
+    const head = await r2().send(new HeadObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key }));
+    return Number(head.ContentLength);
+  }
+  return (await fs.promises.stat(localPath(key))).size;
+};
+
+// A short-lived link the <video> element can play (and seek) from.
+const playbackUrl = async (key, { assetId, download = false, fileName = 'draft.mp4', ttlSeconds = 4 * 3600 } = {}) => {
+  if (mode() === 'r2') {
+    const { GetObjectCommand } = require('@aws-sdk/client-s3');
+    return presign(new GetObjectCommand({
+      Bucket: process.env.R2_BUCKET, Key: key,
+      ...(download ? { ResponseContentDisposition: `attachment; filename="${fileName.replace(/[^\w.\- ]+/g, '_')}"` } : {})
+    }), ttlSeconds);
+  }
+  const exp = Date.now() + ttlSeconds * 1000;
+  const d = download ? 1 : 0;
+  return `/api/review-media/${encodeURIComponent(assetId)}?d=${d}&exp=${exp}&sig=${sign(`media:${assetId}:${d}:${exp}`)}`;
+};
+
+const remove = async ({ key, uploadId, status }) => {
+  try {
+    if (mode() === 'r2') {
+      const { DeleteObjectCommand, AbortMultipartUploadCommand } = require('@aws-sdk/client-s3');
+      if (status === 'uploading' && uploadId) {
+        await r2().send(new AbortMultipartUploadCommand({ Bucket: process.env.R2_BUCKET, Key: key, UploadId: uploadId })).catch(() => {});
+      }
+      await r2().send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key }));
+    } else {
+      await fs.promises.rm(localPartsDir(key), { recursive: true, force: true });
+      await fs.promises.rm(localPath(key), { force: true });
+    }
+  } catch (err) {
+    console.warn('Could not remove review video:', err.message);
+  }
+};
+
+module.exports = {
+  mode, maxBytes, startUpload, writeLocalPart, completeUpload, storedSize, playbackUrl, remove,
+  localPath, partSizeFor, VideoStorageUnavailableError
+};

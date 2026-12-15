@@ -5,13 +5,10 @@ import { useNotifications } from '../../context/NotificationContext';
 import {
   LayoutDashboard,
   CheckSquare,
-  Clock,
   Users,
-  BarChart3,
   Bell,
   User,
   Plus,
-  FileCheck2,
   Building2,
   FolderOpen
 } from 'lucide-react';
@@ -24,18 +21,11 @@ export const Sidebar = ({ onOpenCreateTask }) => {
   const location = useLocation();
 
   const workspaceNav = [
-    { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
-    { label: 'Tasks', to: '/tasks', icon: CheckSquare },
-    // Approvals live in the Tasks page's "For Approval" tab, so they have no menu entry.
+    ...(isOwner || isManager ? [{ label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard }] : []),
+    { label: isOwner || isManager ? 'Tasks' : 'My tasks', to: '/tasks', icon: CheckSquare },
     ...(isOwner ? [{ label: 'Clients', to: '/clients', icon: Building2 }] : []),
     { label: 'Files', to: '/files', icon: FolderOpen },
-    ...(isOwner || isManager ? [
-      { label: 'Team', to: '/team', icon: Users },
-      { label: 'Analytics', to: '/analytics', icon: BarChart3 },
-    ] : [
-      { label: 'For Approval', to: '/tasks?status=shared_for_approval', icon: Clock },
-      { label: 'Completed', to: '/tasks?status=finished', icon: FileCheck2 },
-    ])
+    ...(isOwner || isManager ? [{ label: 'Team', to: '/team', icon: Users }] : [])
   ];
 
   const systemNav = [

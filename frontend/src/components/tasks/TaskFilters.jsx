@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Search, X, LayoutGrid, List, SlidersHorizontal } from 'lucide-react';
-import { TASK_STATUSES, TASK_URGENCIES } from '../../utils/formatters';
+import { TASK_STATUSES } from '../../utils/formatters';
 import TaskDateFilter from './TaskDateFilter';
 
 const selectClass =
@@ -123,11 +123,9 @@ export const TaskFilters = ({
       {showMore && (
         <div className="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-paper-2/70 border border-dashed border-line-strong">
           <span className="eyebrow px-1">Narrow down</span>
-          <select value={urgencyFilter} onChange={(e) => setUrgencyFilter(e.target.value)} aria-label="Filter by priority" className={selectClass}>
-            <option value="">Any priority</option>
-            {Object.values(TASK_URGENCIES).map((u) => (
-              <option key={u.key} value={u.key}>{u.label} priority</option>
-            ))}
+          <select value={urgencyFilter} onChange={(e) => setUrgencyFilter(e.target.value)} aria-label="Filter urgent tasks" className={selectClass}>
+            <option value="">Urgent or not</option>
+            <option value="high">Urgent only</option>
           </select>
           <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="Filter by department" className={selectClass}>
             <option value="">Any department</option>

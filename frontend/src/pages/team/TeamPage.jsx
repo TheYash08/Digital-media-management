@@ -10,7 +10,6 @@ import {
   UserPlus,
   UserMinus
 } from 'lucide-react';
-import { DEPARTMENTS } from '../../utils/formatters';
 import { AddMemberModal, RemoveMemberModal } from '../../components/team/AddMemberModal';
 
 export const TeamPage = () => {
@@ -142,15 +141,12 @@ export const TeamPage = () => {
               <tr>
                 <th className="py-2.5 px-4 font-semibold">Name</th>
                 <th className="py-2.5 px-3 font-semibold">Role</th>
-                <th className="py-2.5 px-3 font-semibold">Department / Unit</th>
                 <th className="py-2.5 px-3 font-semibold text-center">Active Tasks</th>
-                <th className="py-2.5 px-3 font-semibold">Status</th>
                 <th className="py-2.5 px-4 text-right font-semibold">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E3DCCD]">
               {filteredMembers.map((member) => {
-                const dept = DEPARTMENTS[member.department] || { label: member.department || 'Management' };
                 const activeCount = member.taskStats?.active ?? (member.role === 'manager' ? 5 : 0);
 
                 return (
@@ -182,24 +178,11 @@ export const TeamPage = () => {
                       <span className="font-medium text-[#17140F]">{member.title || member.roleLabel}</span>
                     </td>
 
-                    <td className="py-3 px-3 whitespace-nowrap text-[#6F6758]">
-                      <span className="bg-[#F7F6F3] border border-[#E3DCCD] px-2 py-0.5 rounded text-[11px] font-medium text-[#17140F]">
-                        {dept.label}
-                      </span>
-                    </td>
-
                     <td className="py-3 px-3 whitespace-nowrap text-center">
                       <span className={`inline-block px-2 py-0.5 rounded text-xs font-semibold ${
                         activeCount > 6 ? 'bg-amber-50 text-amber-800' : 'bg-gray-100 text-[#17140F]'
                       }`}>
                         {activeCount}
-                      </span>
-                    </td>
-
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                        <span>Active</span>
                       </span>
                     </td>
 

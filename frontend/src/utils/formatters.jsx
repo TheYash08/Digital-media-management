@@ -111,12 +111,12 @@ export const formatStatusBadge = (status) => {
   );
 };
 
+// Only urgent work gets a flag; everything else is normal and shows nothing.
 export const formatUrgencyDot = (urgency) => {
-  const config = getUrgencyConfig(urgency);
+  if (urgency !== 'high') return null;
   return (
-    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-medium tracking-[0.06em] text-[#3D372D]">
-      <span className={`w-1.5 h-1.5 rounded-full ${config.dotClass}`} />
-      <span>{config.shortLabel}</span>
+    <span className="inline-flex items-center px-1.5 py-px rounded font-mono text-[9.5px] font-medium uppercase tracking-[0.08em] bg-signal-50 text-signal-700">
+      Urgent
     </span>
   );
 };

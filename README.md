@@ -11,6 +11,8 @@ An internal task-management Progressive Web App (PWA) for a creative agency. Own
 - **Analytics:** completion rate and tasks by department and priority.
 - **Notifications** when work is submitted, approved or sent back.
 - **Comments and attachments** on every task.
+- **Client video review:** upload drafts, share a link, and the client comments on exact frames, draws on the picture and approves or asks for changes.
+- **File library** for scripts, brand assets and footage links, filed by client.
 - **Installable PWA** that works at phone width, with a bottom navigation bar on mobile.
 
 ## Tech stack
@@ -175,7 +177,6 @@ Every route except login needs an `Authorization: Bearer <token>` header.
 | POST | `/api/auth/login` | Anyone (rate-limited) |
 | POST | `/api/auth/signup` | Anyone (rate-limited); creates a Manager or Employee account |
 | GET | `/api/auth/me` | Signed-in users |
-| POST | `/api/auth/reset-demo-data` | Owner only; resets all data to the seed |
 | GET | `/api/tasks`, `/api/tasks/:id` | Signed-in users; each role sees only the tasks it is allowed to |
 | POST | `/api/tasks` | Owner, Manager |
 | PATCH, DELETE | `/api/tasks/:id` | Owner, or the task's manager |
@@ -208,6 +209,42 @@ To start fresh, either:
 
 - sign in as an Owner and use **Reset Demo Seed** (in the Switch Role dialog) or **Reset Data** (on the Profile page), or
 - run `npm run db:setup --prefix backend`.
+
+## Client video review (Cloudflare R2)
+
+Editors upload drafts on a task (**Review** button), the team shares a link,
+and the client comments on exact frames, draws on the picture and approves or
+requests changes. No account is needed on the client's side.
+
+- **On your computer** drafts are stored in `backend/uploads/review`, so it
+  works with no setup.
+- **On Vercel** it needs a Cloudflare R2 bucket. The browser uploads straight
+  to R2 in 10 MB parts and plays from R2 through signed links, so large files
+  never pass through Vercel. R2 has no download fees.
+
+To switch it on:
+
+1. In Cloudflare, open **R2**, turn it on, and create a bucket (for example `velnox-review`).
+2. Under **R2 > Manage API tokens**, create a token with *Object Read & Write* on that bucket.
+3. In the bucket's **Settings > CORS policy**, allow the site to upload and play:
+
+   ```json
+   [
+     {
+       "AllowedOrigins": ["https://digital-media-mngmnt.vercel.app", "http://localhost:3000"],
+       "AllowedMethods": ["GET", "PUT", "HEAD"],
+       "AllowedHeaders": ["*"],
+       "ExposeHeaders": ["ETag"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
+   ```
+4. Optional: add a lifecycle rule to abort incomplete multipart uploads after 1 day.
+5. In Vercel, add `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and
+   `R2_BUCKET` to the project's environment variables, then redeploy.
+
+Drafts should be browser-playable (H.264 MP4 is safest). ProRes and some HEVC
+files can't be played in Chrome; the upload dialog checks this before uploading.
 
 ## Deploying to Vercel
 

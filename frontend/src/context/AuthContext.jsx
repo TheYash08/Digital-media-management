@@ -160,26 +160,10 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const switchDemoUser = async (identifier, defaultPass = 'password123', role = '') => {
-    setIsLoading(true);
-    const result = await login(identifier, defaultPass, role);
-    setIsLoading(false);
-    return result;
-  };
-
   const logout = () => {
     setStoredToken(null);
     setToken(null);
     setUser(null);
-  };
-
-  const resetDemoData = async () => {
-    try {
-      await api.post('/auth/reset-demo-data', {});
-      window.location.reload();
-    } catch (err) {
-      console.error('Reset failed:', err);
-    }
   };
 
   const value = {
@@ -191,8 +175,6 @@ export const AuthProvider = ({ children }) => {
     login,
     signup,
     logout,
-    switchDemoUser,
-    resetDemoData,
     isOwner: user?.role === 'owner',
     isManager: user?.role === 'manager',
     isEmployee: user?.role === 'employee'

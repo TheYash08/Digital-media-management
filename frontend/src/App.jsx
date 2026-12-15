@@ -9,7 +9,6 @@ import Sidebar from './components/common/Sidebar';
 import MobileNav from './components/common/MobileNav';
 import Toast from './components/common/Toast';
 import OfflineBanner from './components/common/OfflineBanner';
-import PwaInstallBanner from './components/common/PwaInstallBanner';
 import TaskCreateModal from './components/tasks/TaskCreateModal';
 
 // Code-split pages for high performance and fast initial load
@@ -17,17 +16,16 @@ const LoginPage = lazy(() => import('./pages/auth/LoginPage'));
 const SignupPage = lazy(() => import('./pages/auth/SignupPage'));
 const OwnerDashboard = lazy(() => import('./pages/owner/OwnerDashboard'));
 const ManagerDashboard = lazy(() => import('./pages/manager/ManagerDashboard'));
-const ApprovalsPage = lazy(() => import('./pages/manager/ApprovalsPage'));
-const EmployeeDashboard = lazy(() => import('./pages/employee/EmployeeDashboard'));
 const TasksPage = lazy(() => import('./pages/tasks/TasksPage'));
 const TeamPage = lazy(() => import('./pages/team/TeamPage'));
-const AnalyticsPage = lazy(() => import('./pages/analytics/AnalyticsPage'));
 const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage'));
 const ProfilePage = lazy(() => import('./pages/profile/ProfilePage'));
 const ClientsPage = lazy(() => import('./pages/clients/ClientsPage'));
 const BulkCreatePage = lazy(() => import('./pages/tasks/BulkCreatePage'));
 const ClientDetailPage = lazy(() => import('./pages/clients/ClientDetailPage'));
 const FilesPage = lazy(() => import('./pages/files/FilesPage'));
+const ReviewPage = lazy(() => import('./pages/review/ReviewPage'));
+const ClientReviewPage = lazy(() => import('./pages/review/ClientReviewPage'));
 
 // Lightweight page loader fallback
 const PageLoader = () => (
@@ -64,7 +62,6 @@ const AppLayout = ({ children }) => {
 
       <div className="flex-1 min-w-0 flex flex-col">
         <OfflineBanner />
-        <PwaInstallBanner />
         <Header />
         <main className="flex-1 px-4 sm:px-6 lg:px-10 pt-6 lg:pt-8 pb-24 lg:pb-12 min-w-0 max-w-[1320px] w-full mx-auto overflow-x-hidden">
           <Suspense fallback={<PageLoader />}>
@@ -126,7 +123,8 @@ const DashboardRouter = () => {
       ) : isManager ? (
         <ManagerDashboard onOpenCreateTask={() => setCreateModalOpen(true)} />
       ) : (
-        <EmployeeDashboard />
+        // Employees only see their own work, so their home is the task list.
+        <Navigate to="/tasks" replace />
       )}
 
       {createModalOpen && (
@@ -158,6 +156,8 @@ function App() {
               {/* Public Auth Route */}
               <Route path="/login" element={<LoginPage />} />
               <Route path="/signup" element={<SignupPage />} />
+              {/* Client review links: no account needed */}
+              <Route path="/r/:token" element={<ClientReviewPage />} />
 
               {/* Protected Routes */}
               <Route
@@ -179,6 +179,15 @@ function App() {
               />
 
               <Route
+                path="/review/:taskId"
+                element={
+                  <ProtectedRoute>
+                    <ReviewPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
                 path="/files"
                 element={
                   <ProtectedRoute>
@@ -192,15 +201,6 @@ function App() {
                 element={
                   <ProtectedRoute allowedRoles={['owner', 'manager']}>
                     <BulkCreatePage />
-                  </ProtectedRoute>
-                }
-              />
-
-              <Route
-                path="/approvals"
-                element={
-                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
-                    <ApprovalsPage />
                   </ProtectedRoute>
                 }
               />
@@ -228,15 +228,6 @@ function App() {
                 element={
                   <ProtectedRoute allowedRoles={['owner']}>
                     <ClientDetailPage />
-                  </ProtectedRoute>
-                }
-              />
-
-              <Route
-                path="/analytics"
-                element={
-                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
-                    <AnalyticsPage />
                   </ProtectedRoute>
                 }
               />

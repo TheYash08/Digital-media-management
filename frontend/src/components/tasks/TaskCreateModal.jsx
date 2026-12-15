@@ -220,23 +220,8 @@ export const TaskCreateModal = ({ isOpen, onClose, onTaskCreated, defaultClientI
             </select>
           </div>
 
-          {/* Urgency & Deadline */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block eyebrow mb-1.5">
-                Priority <span className="text-signal-500">*</span>
-              </label>
-              <select
-                value={urgency}
-                onChange={(e) => setUrgency(e.target.value)}
-                className="w-full text-[13px] px-2.5 py-2 rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-[#17140F]"
-              >
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-              </select>
-            </div>
-
+          {/* Deadline & urgency */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
             <div>
               <label className="block eyebrow mb-1.5">
                 Deadline <span className="text-signal-500">*</span>
@@ -250,6 +235,17 @@ export const TaskCreateModal = ({ isOpen, onClose, onTaskCreated, defaultClientI
               >
               </input>
             </div>
+
+            <label className="flex items-center gap-2 h-[38px] px-2.5 rounded-lg border border-line bg-card text-[13px] text-ink cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={urgency === 'high'}
+                onChange={(e) => setUrgency(e.target.checked ? 'high' : 'medium')}
+                className="rounded border-line text-signal-500 focus:ring-signal-500 w-3.5 h-3.5"
+              />
+              <span>Urgent</span>
+              <span className="text-[11.5px] text-faint">· shows a flag in the task list</span>
+            </label>
           </div>
 
           {/* Actions */}

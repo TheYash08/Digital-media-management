@@ -4,7 +4,6 @@ import { useNotifications } from '../../context/NotificationContext';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { 
   Bell, 
-  Users, 
   LogOut, 
   Check, 
   Clock, 
@@ -15,7 +14,6 @@ import {
   User,
   ExternalLink
 } from 'lucide-react';
-import DemoSwitcherModal from './DemoSwitcherModal';
 import BrandMark from './BrandMark';
 import Avatar from './Avatar';
 import { formatRelativeTime } from '../../utils/formatters';
@@ -24,7 +22,6 @@ export const Header = () => {
   const { user, logout, isOwner, isManager, isEmployee } = useAuth();
   const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
   const [showNotifMenu, setShowNotifMenu] = useState(false);
-  const [showDemoModal, setShowDemoModal] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const notifRef = useRef(null);
@@ -77,13 +74,12 @@ export const Header = () => {
   // Breadcrumbs generator
   const getBreadcrumbs = () => {
     const path = location.pathname;
-    if (path.includes('/dashboard')) return { section: 'Workspace', page: isOwner ? 'Agency Overview' : isManager ? 'Team Dashboard' : 'My Tasks' };
+    if (path.includes('/dashboard')) return { section: 'Workspace', page: isOwner ? 'Agency Overview' : isManager ? 'Team Dashboard' : 'My tasks' };
     if (path.includes('/tasks')) return { section: 'Workspace', page: 'Tasks Pipeline' };
     if (path.includes('/clients')) return { section: 'Management', page: 'Clients' };
     if (path.includes('/files')) return { section: 'Workspace', page: 'Files' };
-    if (path.includes('/approvals')) return { section: 'Management', page: 'Approvals Queue' };
+    if (path.includes('/review')) return { section: 'Workspace', page: 'Review' };
     if (path.includes('/team')) return { section: 'Management', page: 'Team Directory' };
-    if (path.includes('/analytics')) return { section: 'Management', page: 'Performance Analytics' };
     if (path.includes('/notifications')) return { section: 'System', page: 'Notifications' };
     if (path.includes('/profile')) return { section: 'System', page: 'User Profile' };
     return { section: 'Workspace', page: 'Dashboard' };
@@ -131,16 +127,6 @@ export const Header = () => {
         {/* Right Controls */}
         <div className="flex items-center gap-2">
           
-          {/* Switch Role Button */}
-          <button
-            onClick={() => setShowDemoModal(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 hover:bg-card text-mute hover:text-ink rounded-lg text-[12px] font-medium border border-dashed border-line-strong transition-colors"
-            title="Switch demo role"
-          >
-            <Users className="w-3.5 h-3.5 text-[#6F6758]" />
-            <span className="hidden sm:inline"><span className="font-mono text-[9.5px] tracking-eyebrow text-faint mr-1">DEMO</span>Switch role</span>
-          </button>
-
           {/* Notifications Bell */}
           <div className="relative" ref={notifRef}>
             <button
@@ -256,13 +242,6 @@ export const Header = () => {
                   <User className="w-3.5 h-3.5 text-[#6F6758]" />
                   <span>My Profile</span>
                 </button>
-                <button
-                  onClick={() => { setShowProfileMenu(false); setShowDemoModal(true); }}
-                  className="w-full text-left px-3 py-1.5 text-[#3D372D] hover:bg-[#EEE9DE] flex items-center gap-2"
-                >
-                  <Users className="w-3.5 h-3.5 text-[#6F6758]" />
-                  <span>Switch Role</span>
-                </button>
                 <div className="border-t border-[#E3DCCD] my-1" />
                 <button
                   onClick={() => { setShowProfileMenu(false); logout(); }}
@@ -279,8 +258,6 @@ export const Header = () => {
 
       </header>
 
-      {/* Demo Switcher Modal */}
-      <DemoSwitcherModal isOpen={showDemoModal} onClose={() => setShowDemoModal(false)} />
     </>
   );
 };

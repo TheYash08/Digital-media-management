@@ -127,13 +127,4 @@ router.get('/me', authenticateToken, async (req, res) => {
   });
 });
 
-// POST /api/auth/reset-demo-data (owners only; wipes all data back to the seed)
-router.post('/reset-demo-data', authenticateToken, requireRole(['owner']), async (req, res) => {
-  await db.seed();
-  return res.json({
-    success: true,
-    message: 'Demo database reset to initial pristine seed data.'
-  });
-});
-
 module.exports = router;

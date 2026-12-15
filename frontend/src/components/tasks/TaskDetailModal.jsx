@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { 
   DEPARTMENTS, 
-  formatStatusBadge, 
-  formatUrgencyDot 
+  formatStatusBadge
 } from '../../utils/formatters';
 import { 
   X, 
@@ -26,7 +26,8 @@ import {
   Trash2,
   Link2,
   ExternalLink,
-  Eye
+  Eye,
+  Clapperboard
 } from 'lucide-react';
 import RequestChangesModal from './RequestChangesModal';
 import taskService from '../../services/taskService';
@@ -232,12 +233,23 @@ export const TaskDetailModal = ({
               </h2>
             </div>
 
-            <button
-              onClick={onClose}
-              className="p-1 rounded text-[#6F6758] hover:text-[#17140F] hover:bg-gray-200/60 transition"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Link
+                to={`/review/${task.id}`}
+                onClick={onClose}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-ink text-[#FFFDF8] hover:bg-ink-2 text-[11.5px] font-medium"
+                title="Upload drafts and get timecoded feedback from the client"
+              >
+                <Clapperboard className="w-3.5 h-3.5" /> Review
+              </Link>
+              <button
+                onClick={onClose}
+                aria-label="Close"
+                className="p-1 rounded text-[#6F6758] hover:text-[#17140F] hover:bg-gray-200/60 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* 2-Column Body Content */}
@@ -502,10 +514,12 @@ export const TaskDetailModal = ({
                   <div>{formatStatusBadge(task.status)}</div>
                 </div>
 
-                <div className="pt-2">
-                  <span className="text-[#6F6758] text-[11px] block mb-1">Priority / Urgency</span>
-                  <div>{formatUrgencyDot(task.urgency)}</div>
-                </div>
+                {task.urgency === 'high' && (
+                  <div className="pt-2">
+                    <span className="text-[#6F6758] text-[11px] block mb-1">Priority</span>
+                    <span className="inline-flex items-center px-1.5 py-px rounded font-mono text-[9.5px] font-medium uppercase tracking-[0.08em] bg-signal-50 text-signal-700">Urgent</span>
+                  </div>
+                )}
 
                 <div className="pt-2">
                   <span className="text-[#6F6758] text-[11px] block mb-1">Assigned Employee</span>
@@ -541,12 +555,6 @@ export const TaskDetailModal = ({
                   </div>
                 </div>
 
-                <div className="pt-2">
-                  <span className="text-[#6F6758] text-[11px] block mb-1">Created At</span>
-                  <div className="text-[#6F6758]">
-                    {task.createdAt ? format(new Date(task.createdAt), 'dd MMM yyyy, HH:mm') : '—'}
-                  </div>
-                </div>
               </div>
 
             </div>

@@ -15,15 +15,10 @@ import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
 import EmptyState from '../../components/common/EmptyState';
 import { TaskCardSkeleton } from '../../components/common/Skeleton';
-import { 
-  formatStatusBadge, 
-  formatUrgencyDot, 
-  DEPARTMENTS 
-} from '../../utils/formatters';
+import { formatStatusBadge } from '../../utils/formatters';
 import { 
   Plus, 
   CheckSquare, 
-  ArrowUpRight,
   SlidersHorizontal,
   Download
 } from 'lucide-react';
@@ -31,6 +26,8 @@ import { format, isPast, isToday } from 'date-fns';
 
 export const TasksPage = () => {
   const { user, isOwner, isManager } = useAuth();
+  // Employees only ever see their own tasks, so an Assignee column would just repeat their name.
+  const showAssignee = isOwner || isManager;
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [tasks, setTasks] = useState([]);
@@ -39,8 +36,7 @@ export const TasksPage = () => {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useState('table'); // 'table' default for enterprise density
-  const [quickTab, setQuickTab] = useState('all'); // 'all' | 'my' | 'approval' | 'completed'
-  const [selectedTaskIds, setSelectedTaskIds] = useState([]);
+  const [quickTab, setQuickTab] = useState('all'); // 'all' | 'changes' | 'approval' | 'completed'
 
   // Filter state initialized from URL search params if present
   const [search, setSearch] = useState(searchParams.get('search') || '');
@@ -107,8 +103,8 @@ export const TasksPage = () => {
 
   // Quick tab filtering
   const getTabFilteredTasks = () => {
-    if (quickTab === 'my') {
-      return tasks.filter(t => t.assignedTo === user?.id);
+    if (quickTab === 'changes') {
+      return tasks.filter(t => t.status === 'changes_requested');
     }
     if (quickTab === 'approval') {
       return tasks.filter(t => t.status === 'shared_for_approval');
@@ -119,22 +115,9 @@ export const TasksPage = () => {
     return tasks;
   };
 
+  const changesCount = tasks.filter(t => t.status === 'changes_requested').length;
   const filteredTasks = filterTasksByDate(getTabFilteredTasks(), dateDay, dateField);
   const dateLabel = dateDay ? `${dateField === 'added' ? 'added on' : 'due on'} ${formatDay(dateDay)}` : '';
-
-  const handleSelectAll = (e) => {
-    if (e.target.checked) {
-      setSelectedTaskIds(filteredTasks.map(t => t.id));
-    } else {
-      setSelectedTaskIds([]);
-    }
-  };
-
-  const handleToggleSelect = (id) => {
-    setSelectedTaskIds(prev => 
-      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
-    );
-  };
 
   return (
     <div className="space-y-4">
@@ -157,8 +140,7 @@ export const TasksPage = () => {
         <div className="flex items-center gap-4 -mb-px">
           {[
             { id: 'all', label: 'All', count: tasks.length },
-            // The owner is never assigned work, so "My Tasks" would always be empty for them.
-            ...(isOwner ? [] : [{ id: 'my', label: 'Assigned to me', count: tasks.filter(t => t.assignedTo === user?.id).length }]),
+            { id: 'changes', label: 'Changes requested', count: changesCount, alert: changesCount > 0 },
             { id: 'approval', label: 'For Approval', count: tasks.filter(t => t.status === 'shared_for_approval').length },
             { id: 'completed', label: 'Finished', count: tasks.filter(t => t.status === 'finished').length }
           ].map((tab) => (
@@ -172,7 +154,7 @@ export const TasksPage = () => {
               }`}
             >
               <span>{tab.label}</span>
-              <span className={`num text-[10px] px-1.5 rounded ${quickTab === tab.id ? 'bg-ink text-card' : 'bg-paper-2 text-mute'}`}>
+              <span className={`num text-[10px] px-1.5 rounded ${quickTab === tab.id ? 'bg-ink text-card' : tab.alert ? 'bg-signal-500 text-white' : 'bg-paper-2 text-mute'}`}>
                 {tab.count}
               </span>
             </button>
@@ -227,24 +209,14 @@ export const TasksPage = () => {
         /* TABLE VIEW (PRIMARY ENTERPRISE BROWSING) */
         <div className="panel overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-left text-[12.5px] text-ink">
+            <table className="w-full min-w-[760px] text-left text-[12.5px] text-ink">
               <thead className="border-b border-line font-mono text-[10px] font-medium text-mute uppercase tracking-[0.1em] select-none">
                 <tr>
-                  <th className="py-2.5 px-3 w-8">
-                    <input
-                      type="checkbox"
-                      checked={selectedTaskIds.length > 0 && selectedTaskIds.length === filteredTasks.length}
-                      onChange={handleSelectAll}
-                      className="rounded border-[#E3DCCD] text-brand-dark focus:ring-brand-dark w-3.5 h-3.5"
-                    />
-                  </th>
                   <th className="py-2.5 px-4 font-semibold">Task</th>
-                  <th className="py-2.5 px-3 font-semibold">Department</th>
-                  <th className="py-2.5 px-3 font-semibold">Assignee</th>
-                  <th className="py-2.5 px-3 font-semibold">Priority</th>
+                  <th className="py-2.5 px-3 font-semibold">Client</th>
+                  {showAssignee && <th className="py-2.5 px-3 font-semibold">Assignee</th>}
                   <th className="py-2.5 px-3 font-semibold">Status</th>
                   <th className="py-2.5 px-3 font-semibold">Due Date</th>
-                  <th className="py-2.5 px-3 text-right font-semibold">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E3DCCD]">
@@ -252,51 +224,40 @@ export const TasksPage = () => {
                   const assignee = users.find(u => u.id === task.assignedTo);
                   const isOverdue = task.deadline && isPast(new Date(task.deadline)) && !isToday(new Date(task.deadline)) && task.status !== 'finished';
                   const isDueToday = task.deadline && isToday(new Date(task.deadline)) && task.status !== 'finished';
-                  const isSelected = selectedTaskIds.includes(task.id);
-                  const dept = DEPARTMENTS[task.type] || { label: 'General' };
 
                   return (
                     <tr
                       key={task.id}
                       onClick={() => setSelectedTask(task)}
-                      className={`group hover:bg-paper-2/70 cursor-pointer transition ${isSelected ? 'bg-signal-50' : ''}`}
+                      className={`group hover:bg-paper-2/70 cursor-pointer transition `}
                     >
-                      <td className="py-3 px-3" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => handleToggleSelect(task.id)}
-                          className="rounded border-[#E3DCCD] text-brand-dark focus:ring-brand-dark w-3.5 h-3.5"
-                        />
-                      </td>
                       <td className="py-3 px-4 max-w-sm">
                         <div className="font-medium text-[13px] text-ink group-hover:underline underline-offset-2 decoration-line-strong">
                           {task.title}
+                          {task.urgency === 'high' && <span className="ml-2 align-middle inline-flex items-center px-1.5 py-px rounded font-mono text-[9.5px] font-medium uppercase tracking-[0.08em] bg-signal-50 text-signal-700">Urgent</span>}
                         </div>
                         <div className="text-[11px] text-[#6F6758] line-clamp-1 mt-0.5">
                           {task.description || 'No additional details'}
                         </div>
-                        {task.clientName && (
-                          <span className="inline-flex items-center gap-1 mt-1.5 px-1.5 py-0.5 rounded-md bg-signal-50 text-signal-700 text-[10.5px] font-medium">
-                            <Building2 className="w-3 h-3" />
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {task.clientName ? (
+                          <span className="inline-flex items-center gap-1.5 text-[12px] text-ink">
+                            <Building2 className="w-3.5 h-3.5 text-faint" />
                             {task.clientName}
                           </span>
+                        ) : (
+                          <span className="text-[12px] text-faint">—</span>
                         )}
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-[#6F6758]">
-                        <span className="text-[12px] text-ink-3">
-                          {dept.label}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5 text-xs text-[#17140F]">
-                          <Avatar name={assignee?.name || '?'} src={assignee?.avatarUrl} size={20} />
-                          <span>{assignee?.name || 'Unassigned'}</span>
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        {formatUrgencyDot(task.urgency)}
-                      </td>
+                      {showAssignee && (
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5 text-xs text-[#17140F]">
+                            <Avatar name={assignee?.name || '?'} src={assignee?.avatarUrl} size={20} />
+                            <span>{assignee?.name || 'Unassigned'}</span>
+                          </div>
+                        </td>
+                      )}
                       <td className="py-3 px-3 whitespace-nowrap">
                         {formatStatusBadge(task.status)}
                       </td>
@@ -312,15 +273,6 @@ export const TasksPage = () => {
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          onClick={() => setSelectedTask(task)}
-                          className="px-2 py-1 text-[12px] text-mute group-hover:text-ink rounded-md border border-transparent group-hover:border-line transition inline-flex items-center gap-1"
-                        >
-                          <span>Open</span>
-                          <ArrowUpRight className="w-3 h-3" />
-                        </button>
-                      </td>
                     </tr>
                   );
                 })}
@@ -331,11 +283,7 @@ export const TasksPage = () => {
           {/* Table Footer Bar */}
           <div className="px-4 py-2.5 border-t border-line flex items-center justify-between text-[12px] text-mute">
             <div>
-              {selectedTaskIds.length > 0 ? (
-                <span className="font-medium text-ink">{selectedTaskIds.length} selected</span>
-              ) : (
-                <span>Total: <strong>{filteredTasks.length}</strong> {filteredTasks.length === 1 ? 'task' : 'tasks'}</span>
-              )}
+              <span>Total: <strong>{filteredTasks.length}</strong> {filteredTasks.length === 1 ? 'task' : 'tasks'}</span>
             </div>
             <div className="text-[11px]">
               Click any row to open full task details

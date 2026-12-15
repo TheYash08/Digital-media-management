@@ -1,5 +1,7 @@
 const router = require("../utils/asyncRouter")();
 const db = require('../services/db');
+const reviewDb = require('../services/reviewDb');
+const videoStorage = require('../services/videoStorage');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
 // All task routes require authentication
@@ -290,7 +292,10 @@ router.delete('/:id', requireRole(['owner', 'manager']), async (req, res) => {
     return res.status(403).json({ success: false, message: 'You can only delete tasks created by you.' });
   }
 
+  // Review drafts go with the task; remove their video files too.
+  const drafts = await reviewDb.listAssets(req.params.id);
   await db.deleteTask(req.params.id);
+  await Promise.all(drafts.map((a) => videoStorage.remove({ key: a.storageKey, uploadId: a.uploadId, status: a.status })));
   return res.json({ success: true, message: 'Task removed successfully.' });
 });
 

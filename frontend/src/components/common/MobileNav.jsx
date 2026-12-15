@@ -17,17 +17,19 @@ export const MobileNav = ({ onOpenCreateTask }) => {
 
   return (
     <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-card border-t border-[#E3DCCD] px-2 py-1.5 flex items-center justify-around">
-      <NavLink
-        to="/dashboard"
-        className={({ isActive }) =>
-          `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-            isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
-          }`
-        }
-      >
-        <LayoutDashboard className="w-4 h-4" />
-        <span>Home</span>
-      </NavLink>
+      {(isOwner || isManager) && (
+        <NavLink
+          to="/dashboard"
+          className={({ isActive }) =>
+            `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
+              isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
+            }`
+          }
+        >
+          <LayoutDashboard className="w-4 h-4" />
+          <span>Home</span>
+        </NavLink>
+      )}
 
       <NavLink
         to="/tasks"
@@ -38,7 +40,7 @@ export const MobileNav = ({ onOpenCreateTask }) => {
         }
       >
         <CheckSquare className="w-4 h-4" />
-        <span>Tasks</span>
+        <span>{isOwner || isManager ? 'Tasks' : 'My tasks'}</span>
       </NavLink>
 
       {(isOwner || isManager) && (

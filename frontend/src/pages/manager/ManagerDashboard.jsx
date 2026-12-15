@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import { DashboardStatsSkeleton } from '../../components/common/Skeleton';
-import { getUrgencyConfig, formatDeadline } from '../../utils/formatters';
+import { formatUrgencyDot, formatDeadline } from '../../utils/formatters';
 
 export const ManagerDashboard = ({ onOpenCreateTask }) => {
   const { user } = useAuth();
@@ -72,7 +72,7 @@ export const ManagerDashboard = ({ onOpenCreateTask }) => {
 
         <div className="flex items-center gap-2">
           <button
-            onClick={() => navigate('/approvals')}
+            onClick={() => navigate('/tasks?status=shared_for_approval')}
             className="px-3 py-1.5 bg-card hover:bg-[#EEE9DE] text-[#3D372D] text-[12px] font-medium rounded border border-[#E3DCCD] transition-colors"
           >
             Approvals Queue ({pendingApprovals.length})
@@ -98,7 +98,7 @@ export const ManagerDashboard = ({ onOpenCreateTask }) => {
             </div>
           </div>
           <button
-            onClick={() => navigate('/approvals')}
+            onClick={() => navigate('/tasks?status=shared_for_approval')}
             className="px-2.5 py-1 bg-[#D97706] hover:bg-[#B45309] text-white font-medium text-[11px] rounded transition-colors flex-shrink-0"
           >
             Review Approvals
@@ -150,7 +150,7 @@ export const ManagerDashboard = ({ onOpenCreateTask }) => {
               <p className="text-[11px] text-[#6F6758]">Submissions requiring approval</p>
             </div>
             <button
-              onClick={() => navigate('/approvals')}
+              onClick={() => navigate('/tasks?status=shared_for_approval')}
               className="text-[12px] font-medium text-[#17140F] hover:underline"
             >
               Full Queue
@@ -175,7 +175,6 @@ export const ManagerDashboard = ({ onOpenCreateTask }) => {
                 <tbody className="divide-y divide-[#E3DCCD]">
                   {pendingApprovals.slice(0, 5).map((t) => {
                     const assignee = team.find(e => e.id === t.assignedTo);
-                    const urgency = getUrgencyConfig(t.urgency);
                     return (
                       <tr key={t.id} className="hover:bg-[#F8F5EE] transition-colors">
                         <td className="py-2.5 px-3 font-medium text-[#17140F] max-w-[200px] truncate">
@@ -185,10 +184,7 @@ export const ManagerDashboard = ({ onOpenCreateTask }) => {
                           {assignee?.name || 'Assigned Artist'}
                         </td>
                         <td className="py-2.5 px-3">
-                          <span className={`inline-flex items-center gap-1 text-[11px] font-semibold ${urgency.textColor}`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${urgency.dotClass}`} />
-                            {urgency.label}
-                          </span>
+                          {formatUrgencyDot(t.urgency) || <span className="text-[11px] text-faint">Normal</span>}
                         </td>
                         <td className="py-2.5 px-3 text-right">
                           <button

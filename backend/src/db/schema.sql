@@ -139,3 +139,62 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS notifications_recipient_idx ON notifications (recipient_id, created_at DESC);
+
+-- Client video review (Frame.io-style). A task can have several drafts
+-- (versions); each version has timecoded comments; share links let a client
+-- review without an account.
+CREATE TABLE IF NOT EXISTS review_assets (
+  id               TEXT PRIMARY KEY,
+  task_id          TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  version          INTEGER NOT NULL,
+  name             TEXT NOT NULL,
+  size             BIGINT NOT NULL DEFAULT 0,
+  mime_type        TEXT NOT NULL DEFAULT 'video/mp4',
+  duration_ms      INTEGER,
+  width            INTEGER,
+  height           INTEGER,
+  fps              NUMERIC(6,3) NOT NULL DEFAULT 30,
+  storage_key      TEXT NOT NULL,
+  upload_id        TEXT,
+  status           TEXT NOT NULL DEFAULT 'uploading' CHECK (status IN ('uploading', 'ready')),
+  decision         TEXT CHECK (decision IN ('approved', 'changes_requested')),
+  decision_by      TEXT,
+  decision_note    TEXT,
+  decided_at       TIMESTAMPTZ,
+  uploaded_by      TEXT REFERENCES users(id) ON DELETE SET NULL,
+  uploaded_by_name TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (task_id, version)
+);
+CREATE INDEX IF NOT EXISTS review_assets_task_idx ON review_assets (task_id, version);
+
+CREATE TABLE IF NOT EXISTS review_links (
+  id             TEXT PRIMARY KEY,
+  task_id        TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  password_hash  TEXT,
+  allow_download BOOLEAN NOT NULL DEFAULT FALSE,
+  expires_at     TIMESTAMPTZ,
+  revoked_at     TIMESTAMPTZ,
+  last_opened_at TIMESTAMPTZ,
+  created_by     TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS review_links_task_idx ON review_links (task_id);
+
+CREATE TABLE IF NOT EXISTS review_comments (
+  id          TEXT PRIMARY KEY,
+  asset_id    TEXT NOT NULL REFERENCES review_assets(id) ON DELETE CASCADE,
+  parent_id   TEXT REFERENCES review_comments(id) ON DELETE CASCADE,
+  time_ms     INTEGER,
+  body        TEXT NOT NULL,
+  drawing     JSONB,
+  internal    BOOLEAN NOT NULL DEFAULT FALSE,
+  author_type TEXT NOT NULL CHECK (author_type IN ('team', 'guest')),
+  user_id     TEXT REFERENCES users(id) ON DELETE SET NULL,
+  author_name TEXT NOT NULL,
+  link_id     TEXT REFERENCES review_links(id) ON DELETE SET NULL,
+  resolved_at TIMESTAMPTZ,
+  resolved_by TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS review_comments_asset_idx ON review_comments (asset_id, time_ms, created_at);

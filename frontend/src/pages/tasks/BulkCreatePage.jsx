@@ -423,7 +423,7 @@ export const BulkCreatePage = () => {
           >
             <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMore ? 'rotate-180' : ''}`} />
             More options
-            <span className="text-faint">· {type.replace('_', ' ')}, {urgency} priority, {spacingDays === 0 ? 'all due the same day' : spacingDays === 7 ? 'one a week' : `one every ${spacingDays} day${spacingDays === 1 ? '' : 's'}`}</span>
+            <span className="text-faint">· {type.replace('_', ' ')}, {urgency === 'high' ? 'urgent' : 'normal priority'}, {spacingDays === 0 ? 'all due the same day' : spacingDays === 7 ? 'one a week' : `one every ${spacingDays} day${spacingDays === 1 ? '' : 's'}`}</span>
           </button>
           {showMore && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3 p-3 rounded-lg bg-paper-2/70 border border-dashed border-line-strong">
@@ -438,9 +438,8 @@ export const BulkCreatePage = () => {
               <div>
                 <label className={labelClass}>Priority</label>
                 <select value={urgency} onChange={(e) => setUrgency(e.target.value)} className={inputClass} aria-label="Priority">
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
+                  <option value="medium">Normal</option>
+                  <option value="high">Urgent</option>
                 </select>
               </div>
               <div>
