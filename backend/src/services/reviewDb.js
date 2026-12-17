@@ -55,6 +55,7 @@ const toAsset = (r) => r && ({
   decidedAt: r.decided_at,
   uploadedBy: r.uploaded_by,
   uploadedByName: r.uploaded_by_name,
+  storageMode: r.storage_mode || null,
   createdAt: r.created_at
 });
 
@@ -330,12 +331,12 @@ module.exports = {
       try {
         const { rows } = await query(
           `INSERT INTO review_assets (id, item_id, version, name, size, mime_type, duration_ms, width, height, fps,
-                                      storage_key, uploaded_by, uploaded_by_name)
+                                      storage_key, uploaded_by, uploaded_by_name, storage_mode)
            VALUES ($1, $2, (SELECT COALESCE(MAX(version), 0) + 1 FROM review_assets WHERE item_id = $2),
-                   $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                   $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
            RETURNING *`,
           [data.id, data.itemId, data.name, data.size, data.mimeType, data.durationMs, data.width, data.height,
-           data.fps, data.storageKey, data.uploadedBy, data.uploadedByName]
+           data.fps, data.storageKey, data.uploadedBy, data.uploadedByName, data.storageMode || null]
         );
         return toAsset(rows[0]);
       } catch (err) {

@@ -306,3 +306,11 @@ CREATE INDEX IF NOT EXISTS review_links_folder_idx ON review_links (folder_id);
 CREATE INDEX IF NOT EXISTS review_links_project_idx ON review_links (project_id);
 CREATE INDEX IF NOT EXISTS review_items_updated_idx ON review_items (project_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS review_comments_parent_idx ON review_comments (parent_id);
+
+-- Where each version's file lives ('r2' or 'local'). A server only plays the
+-- versions in its own storage; a version uploaded on someone's computer
+-- (local disk) is shown on the live site with a clear note instead.
+ALTER TABLE review_assets ADD COLUMN IF NOT EXISTS storage_mode TEXT;
+UPDATE review_assets a SET storage_mode = 'local'
+ WHERE storage_mode IS NULL
+   AND EXISTS (SELECT 1 FROM review_renditions r WHERE r.asset_id = a.id AND r.storage_mode = 'local');

@@ -253,6 +253,12 @@ export const ItemPage = () => {
         </div>
       )}
 
+      {storage.mode === 'local' && (
+        <div className="rounded-xl px-4 py-2.5 text-[12px] bg-[#FCEFD9] border border-[#F1D9A8] text-[#6B4504]">
+          Videos uploaded here are saved on this computer only, so the live site and clients can’t play them. Add the R2 keys to
+          backend/.env (same as on Vercel) and restart, so uploads go to cloud storage.
+        </div>
+      )}
       {uploadsOff && (
         <div className="rounded-xl px-4 py-3 text-[12.5px] bg-[#FCEFD9] border border-[#F1D9A8] text-[#6B4504]">
           Uploads are off on this server: video storage (Cloudflare R2) isn’t set up yet.

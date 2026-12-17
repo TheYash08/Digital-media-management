@@ -83,8 +83,22 @@ const readComment = async (asset, body) => {
 const RENDITION_ORDER = ['1080p', '720p', '540p'];
 const copyName = (name, kind) => `${name.replace(/\.[a-z0-9]+$/i, '')}_${kind}.mp4`;
 
+// A version whose file sits in other storage than this server's (e.g.
+// uploaded on a computer without R2 keys, so it's only on that disk).
+const elsewhere = (a) => !!a.storageMode && a.storageMode !== storage.mode();
+
 // renditions: this version's smaller copies (from reviewDb.renditionsFor).
-const publicAsset = async (a, { allowDownload = true, renditions = [] } = {}) => ({
+const publicAsset = async (a, opts = {}) => (elsewhere(a)
+  ? {
+    ...(await publicAssetHere({ ...a, status: 'elsewhere' }, { ...opts, renditions: [] })),
+    status: a.status,
+    unavailable: a.storageMode === 'local'
+      ? 'This version was uploaded from a computer that keeps videos on its own disk, so it can’t be played here. Upload it again here, or move it to cloud storage.'
+      : 'This version is stored somewhere this server can’t reach.'
+  }
+  : publicAssetHere(a, opts));
+
+const publicAssetHere = async (a, { allowDownload = true, renditions = [] } = {}) => ({
   id: a.id,
   itemId: a.itemId,
   version: a.version,
@@ -657,7 +671,7 @@ team.post('/uploads', async (req, res) => {
     asset = await reviewDb.createAsset({
       id, itemId: item.id, name, size, mimeType,
       durationMs: int(b.durationMs, 6 * 3600 * 1000), width: int(b.width, 16384), height: int(b.height, 16384), fps,
-      storageKey, uploadedBy: req.user.id, uploadedByName: req.user.name
+      storageKey, uploadedBy: req.user.id, uploadedByName: req.user.name, storageMode: storage.mode()
     });
     upload = await storage.startUpload({ key: storageKey, size, contentType: mimeType });
   } catch (err) {

@@ -287,6 +287,14 @@ Pages update the moment someone comments, uploads or decides:
   with *publish* and *subscribe* rights) and redeploy. Without it, pages
   refresh every few seconds instead.
 
+### Videos uploaded on a computer without R2
+
+Local and live share one database. If a computer has no `R2_*` keys in
+`backend/.env`, its uploads stay on that computer's disk: the live site lists
+them but says they can't be played there. To fix it, add the R2 keys to that
+computer's `backend/.env`, then run `npm run videos:to-r2` in `backend/` to copy
+those videos (and their smaller copies) into the bucket.
+
 Drafts should be browser-playable (H.264 MP4 is safest). ProRes and some HEVC
 files can't be played in Chrome; the upload dialog checks this before uploading.
 

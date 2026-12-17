@@ -440,7 +440,11 @@ export const ReviewPlayer = ({
             onPointerUp={onDrawEnd}
             onPointerCancel={onDrawEnd}
           />
-          {videoError && <p className="absolute bottom-4 inset-x-4 text-center text-[12.5px] text-white bg-signal-600/90 rounded-lg px-3 py-2">{videoError}</p>}
+          {asset.unavailable ? (
+            <div className="absolute inset-0 flex items-center justify-center p-6">
+              <p className="max-w-md text-center text-[13px] text-white/90 bg-white/[0.06] border border-white/10 rounded-xl px-4 py-3">{asset.unavailable}</p>
+            </div>
+          ) : videoError && <p className="absolute bottom-4 inset-x-4 text-center text-[12.5px] text-white bg-signal-600/90 rounded-lg px-3 py-2">{videoError}</p>}
           {drawMode && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-ink/90 border border-white/10 rounded-xl px-1.5 py-1 shadow-modal">
               {[['pen', PenLine, 'Pen'], ['arrow', MoveUpRight, 'Arrow']].map(([value, Icon, label]) => (

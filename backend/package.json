@@ -7,6 +7,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "worker": "node worker.js",
+    "videos:to-r2": "node scripts/move-local-videos-to-r2.js",
     "db:setup": "node scripts/db-setup.js"
   },
   "dependencies": {
