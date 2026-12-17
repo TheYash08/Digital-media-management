@@ -441,8 +441,8 @@ export const ReviewPlayer = ({
             onPointerCancel={onDrawEnd}
           />
           {asset.unavailable ? (
-            <div className="absolute inset-0 flex items-center justify-center p-6">
-              <p className="max-w-md text-center text-[13px] text-white/90 bg-white/[0.06] border border-white/10 rounded-xl px-4 py-3">{asset.unavailable}</p>
+            <div className="absolute inset-0 z-20 flex items-center justify-center p-6 bg-black">
+              <p className="max-w-md text-center text-[13px] text-white/90 bg-[#1f1c17] border border-white/10 rounded-xl px-4 py-3">{asset.unavailable}</p>
             </div>
           ) : videoError && <p className="absolute bottom-4 inset-x-4 text-center text-[12.5px] text-white bg-signal-600/90 rounded-lg px-3 py-2">{videoError}</p>}
           {drawMode && (
