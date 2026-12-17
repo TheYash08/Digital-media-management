@@ -66,7 +66,10 @@ export const Header = () => {
   const handleNotificationClick = (notif) => {
     markAsRead(notif.id);
     setShowNotifMenu(false);
-    if (notif.taskId) {
+    // Review notifications open the video; task ones open the task.
+    if (notif.link && notif.link.startsWith('/')) {
+      navigate(notif.link);
+    } else if (notif.taskId) {
       navigate(`/tasks?taskId=${notif.taskId}`);
     }
   };
@@ -78,7 +81,7 @@ export const Header = () => {
     if (path.includes('/tasks')) return { section: 'Workspace', page: 'Tasks Pipeline' };
     if (path.includes('/clients')) return { section: 'Management', page: 'Clients' };
     if (path.includes('/files')) return { section: 'Workspace', page: 'Files' };
-    if (path.includes('/review')) return { section: 'Workspace', page: 'Review' };
+    if (path.includes('/review')) return { section: 'Workspace', page: 'Reviews' };
     if (path.includes('/team')) return { section: 'Management', page: 'Team Directory' };
     if (path.includes('/notifications')) return { section: 'System', page: 'Notifications' };
     if (path.includes('/profile')) return { section: 'System', page: 'User Profile' };

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { CheckCircle2, RotateCcw, Lock, AlertCircle, X } from 'lucide-react';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { CheckCircle2, RotateCcw, Lock, AlertCircle, X, ArrowLeft, MessageSquare } from 'lucide-react';
 import { guestService, guestSession } from '../../services/reviewService';
 import ReviewPlayer from '../../components/review/ReviewPlayer';
 import usePolling from '../../components/review/usePolling';
 import BrandMark from '../../components/common/BrandMark';
+import { LabelPill, VideoThumb } from '../../components/review/workspaceUi';
 
 const NAME_KEY = 'velnox_review_name';
 const readName = () => { try { return localStorage.getItem(NAME_KEY) || ''; } catch { return ''; } };
@@ -25,9 +26,66 @@ const Shell = ({ reviewer, children }) => (
   </div>
 );
 
+// What asking for changes means under the client's plan, shown before they do it.
+const revisionNotice = (rev) => {
+  if (!rev || rev.free === null) return null;
+  const { round, billable, lastFree } = rev.next;
+  if (billable) {
+    return { tone: 'bill', text: `This would be revision ${round}. Your plan includes ${rev.free} free revision${rev.free === 1 ? '' : 's'} per video, so this one is billed${rev.fee ? ` at ${rev.fee}` : ''}. Tip: put all your notes in this round.` };
+  }
+  if (lastFree) {
+    return { tone: 'last', text: `This is your last free revision (${round} of ${rev.free}). After this, changes are billed${rev.fee ? ` at ${rev.fee} each` : ''}, so include every note now.` };
+  }
+  return { tone: 'ok', text: `Revision ${round} of ${rev.free} included in your plan.` };
+};
+const NOTICE_CLS = { bill: 'bg-signal-50 text-signal-800 border-signal-200', last: 'bg-[#FCEFD9] text-[#6B4504] border-[#F1D9A8]', ok: 'bg-paper-2 text-mute border-line' };
+
+// Grid of the videos in a shared folder or project.
+const Contents = ({ contents, onOpen }) => {
+  const groups = new Map();
+  contents.items.forEach((it) => {
+    const k = it.folderPath || '';
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(it);
+  });
+  return (
+    <div className="space-y-6">
+      <div>
+        <div className="eyebrow mb-1.5">Shared with you</div>
+        <h1 className="page-title !text-[22px] sm:!text-[28px]">{contents.title}</h1>
+        <p className="mt-1 text-[13px] text-mute">Open a video to watch it, leave notes on the timeline and approve it or ask for changes.</p>
+      </div>
+      {contents.items.length === 0 ? (
+        <div className="panel p-10 text-center text-[13px] text-mute">No videos have been added here yet. Check back soon.</div>
+      ) : [...groups.entries()].map(([folder, list]) => (
+        <section key={folder || 'root'}>
+          {folder && <div className="eyebrow mb-2">{folder}</div>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {list.map((it) => (
+              <button key={it.id} onClick={() => onOpen(it.id)} className="group text-left panel overflow-hidden hover:border-line-strong hover:shadow-sm transition">
+                <VideoThumb asset={it.latest} />
+                <div className="p-3 space-y-1.5">
+                  <div className="text-[13px] font-medium text-ink truncate group-hover:underline underline-offset-2">{it.name}</div>
+                  <div className="flex items-center gap-2 text-[11px] text-mute">
+                    <LabelPill label={it.label} />
+                    {it.openComments > 0 && <span className="inline-flex items-center gap-1"><MessageSquare className="w-3 h-3" />{it.openComments}</span>}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+};
+
 // What a client sees when they open a review link: no account, just their name.
 export const ClientReviewPage = () => {
   const { token } = useParams();
+  const [params, setParams] = useSearchParams();
+  const openItem = params.get('v') || null; // a video opened from a shared folder
+  const [contents, setContents] = useState(null);
   const [info, setInfo] = useState(null);
   const [fatal, setFatal] = useState('');
   const [entered, setEntered] = useState(!!guestSession.get(token));
@@ -49,27 +107,38 @@ export const ClientReviewPage = () => {
       .catch((err) => setFatal(err.message || 'This review link is not valid.'));
   }, [token]);
 
+  const isList = info && info.kind !== 'item';
+
   const load = useCallback(async () => {
+    if (!info) return;
     try {
-      const res = await guestService.review(token);
+      if (info.kind !== 'item' && !openItem) {
+        setContents(await guestService.contents(token));
+        setData(null);
+        return;
+      }
+      const res = await guestService.review(token, info.kind === 'item' ? null : openItem);
       setData(res);
       const newest = res.assets[res.assets.length - 1]?.id || null;
       const prevLatest = latestRef.current;
+      // A new version arrived: the last decision message no longer applies.
+      if (prevLatest && newest !== prevLatest) setBanner('');
       // Follow a new version if they were watching the latest one.
       setActiveId((cur) => (res.assets.some((a) => a.id === cur) && cur !== prevLatest ? cur : newest));
       latestRef.current = newest;
     } catch (err) {
       if (err.status === 401) { guestSession.clear(token); setEntered(false); return; }
+      if (err.status === 404 && openItem) { setParams({}); return; }
       if (err.status === 404 || err.status === 410) setFatal(err.message);
     }
-  }, [token]);
+  }, [token, info, openItem, setParams]);
 
-  useEffect(() => { if (entered) load(); }, [entered, load]);
-  usePolling(load, 5000, entered && !!data);
+  useEffect(() => { if (entered) { setData(null); latestRef.current = null; load(); } }, [entered, load]);
+  usePolling(load, isList && !openItem ? 15000 : 5000, entered && (!!data || !!contents));
 
   useEffect(() => {
-    document.title = info ? `Review · ${info.title}` : 'Review · Velnox';
-  }, [info]);
+    document.title = data?.item ? `Review · ${data.item.name}` : info ? `Review · ${info.title}` : 'Review · Velnox';
+  }, [info, data]);
 
   const join = async (e) => {
     e.preventDefault();
@@ -141,10 +210,19 @@ export const ClientReviewPage = () => {
     );
   }
 
-  if (!data) return <Shell><div className="eyebrow p-10 text-center">Loading the video</div></Shell>;
+  if (isList && !openItem) {
+    if (!contents) return <Shell reviewer={readName()}><div className="eyebrow p-10 text-center">Loading</div></Shell>;
+    return (
+      <Shell reviewer={readName()}>
+        <Contents contents={contents} onOpen={(id) => setParams({ v: id })} />
+      </Shell>
+    );
+  }
+
+  if (!data) return <Shell reviewer={readName()}><div className="eyebrow p-10 text-center">Loading the video</div></Shell>;
 
   const latest = data.assets[data.assets.length - 1];
-  const finished = data.task.status === 'finished';
+  const notice = revisionNotice(data.revision);
 
   const decisionBar = latest && (
     <div className="border-b border-line p-3 space-y-2">
@@ -156,11 +234,10 @@ export const ClientReviewPage = () => {
             {latest.decision === 'changes_requested' && ' The team is working on the next version.'}
           </span>
         </div>
-      ) : finished ? (
-        <div className="rounded-lg px-3 py-2 text-[12.5px] bg-[#E3F2E8] text-[#1E5E36]">This piece is approved and finished.</div>
       ) : (
         <>
           <p className="text-[12px] text-mute">Done reviewing <strong className="text-ink">v{latest.version}</strong>?</p>
+          {notice && <p className={`text-[11.5px] rounded-md border px-2.5 py-1.5 ${NOTICE_CLS[notice.tone]}`}>{notice.text}</p>}
           <div className="grid grid-cols-2 gap-2">
             <button onClick={() => { setDeciding('changes_requested'); setDecisionError(''); }} className="btn-line !py-2">
               <RotateCcw className="w-3.5 h-3.5" /> Request changes
@@ -178,8 +255,13 @@ export const ClientReviewPage = () => {
   return (
     <Shell reviewer={readName()}>
       <div className="mb-4">
-        <div className="eyebrow mb-1.5">{data.task.clientName ? `For ${data.task.clientName}` : 'Review'}</div>
-        <h1 className="page-title !text-[22px] sm:!text-[28px]">{data.task.title}</h1>
+        {isList && (
+          <button onClick={() => setParams({})} className="inline-flex items-center gap-1 text-[12px] text-mute hover:text-ink mb-2">
+            <ArrowLeft className="w-3.5 h-3.5" /> All videos in {info.title}
+          </button>
+        )}
+        <div className="eyebrow mb-1.5">{data.clientName ? `For ${data.clientName}` : 'Review'}</div>
+        <h1 className="page-title !text-[22px] sm:!text-[28px]">{data.item.name}</h1>
       </div>
       {data.assets.length === 0 ? (
         <div className="panel p-10 text-center text-[13px] text-mute">No video has been shared here yet. Check back soon.</div>
@@ -211,6 +293,9 @@ export const ClientReviewPage = () => {
               <button onClick={() => setDeciding(null)} aria-label="Close" className="p-1.5 rounded text-mute hover:bg-paper-2"><X className="w-4 h-4" /></button>
             </div>
             <div className="px-5 py-4 space-y-3">
+              {deciding === 'changes_requested' && notice && (
+                <p className={`text-[12px] rounded-lg border px-3 py-2 ${NOTICE_CLS[notice.tone]}`}>{notice.text}</p>
+              )}
               <p className="text-[12.5px] text-mute">
                 {deciding === 'approved'
                   ? 'The team will be told it’s good to go.'

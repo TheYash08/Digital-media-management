@@ -198,3 +198,66 @@ CREATE TABLE IF NOT EXISTS review_comments (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS review_comments_asset_idx ON review_comments (asset_id, time_ms, created_at);
+
+-- ---------------------------------------------------------------------
+-- Review workspace (Frame.io-style). Projects hold nested folders, folders
+-- hold review items, and an item is one video with its stack of versions
+-- (review_assets). Linking an item to a task is optional.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS review_projects (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  client_id  TEXT REFERENCES clients(id) ON DELETE SET NULL,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS review_projects_client_idx ON review_projects (client_id);
+
+CREATE TABLE IF NOT EXISTS review_folders (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES review_projects(id) ON DELETE CASCADE,
+  parent_id  TEXT REFERENCES review_folders(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS review_folders_parent_idx ON review_folders (project_id, parent_id);
+
+CREATE TABLE IF NOT EXISTS review_items (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES review_projects(id) ON DELETE CASCADE,
+  folder_id  TEXT REFERENCES review_folders(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  task_id    TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+  label      TEXT NOT NULL DEFAULT 'none' CHECK (label IN ('none', 'needs_review', 'in_progress', 'approved')),
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS review_items_folder_idx ON review_items (project_id, folder_id);
+CREATE INDEX IF NOT EXISTS review_items_task_idx ON review_items (task_id);
+
+-- Versions now belong to an item. task_id is kept (nullable) only so older
+-- deployments keep working; new code leaves it empty.
+ALTER TABLE review_assets ADD COLUMN IF NOT EXISTS item_id TEXT REFERENCES review_items(id) ON DELETE CASCADE;
+ALTER TABLE review_assets ALTER COLUMN task_id DROP NOT NULL;
+ALTER TABLE review_assets DROP CONSTRAINT IF EXISTS review_assets_task_id_fkey;
+ALTER TABLE review_assets DROP CONSTRAINT IF EXISTS review_assets_task_id_version_key;
+CREATE UNIQUE INDEX IF NOT EXISTS review_assets_item_version ON review_assets (item_id, version);
+
+-- A share link points at one item, a folder (and everything inside it) or a
+-- whole project.
+ALTER TABLE review_links ADD COLUMN IF NOT EXISTS item_id TEXT REFERENCES review_items(id) ON DELETE CASCADE;
+ALTER TABLE review_links ADD COLUMN IF NOT EXISTS folder_id TEXT REFERENCES review_folders(id) ON DELETE CASCADE;
+ALTER TABLE review_links ADD COLUMN IF NOT EXISTS project_id TEXT REFERENCES review_projects(id) ON DELETE CASCADE;
+ALTER TABLE review_links ALTER COLUMN task_id DROP NOT NULL;
+ALTER TABLE review_links DROP CONSTRAINT IF EXISTS review_links_task_id_fkey;
+
+-- Revisions included per video for this client (NULL = not tracked) and what
+-- an extra round costs, shown to the client before they ask for one.
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS free_revisions INTEGER;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS revision_fee TEXT NOT NULL DEFAULT '';
+
+-- Where a notification opens when it isn't about a task (e.g. a review item).
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS link TEXT;

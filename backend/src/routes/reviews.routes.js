@@ -1,6 +1,6 @@
 // Client video review (Frame.io-style).
 //
-//   /api/reviews        the team: drafts, timecoded comments, share links
+//   /api/reviews        the team: projects, folders, videos, comments, links
 //   /api/review-links   the client, through a share link (no account)
 //   /api/review-media   signed video playback and local upload parts
 const express = require('express');
@@ -75,10 +75,12 @@ const readComment = async (asset, body) => {
   return { data: { assetId: asset.id, parentId, timeMs, body: text, drawing: drawing.value } };
 };
 
+
 // ---------- What the browser gets ----------
 
 const publicAsset = async (a, { allowDownload = true } = {}) => ({
   id: a.id,
+  itemId: a.itemId,
   version: a.version,
   name: a.name,
   size: a.size,
@@ -127,44 +129,109 @@ const publicLink = (l) => ({
   createdAt: l.createdAt
 });
 
-// A client's Approve / Request changes moves the task like a manager's would.
-const applyDecision = async ({ task, asset, decision, note, actor }) => {
-  const latest = (await reviewDb.listAssets(task.id, { readyOnly: true })).pop();
+// An item as a card in a grid: its newest version (for the thumbnail) and counts.
+const publicCard = async (s, { forGuest = false, folderPath } = {}) => ({
+  id: s.id,
+  name: s.name,
+  label: s.label,
+  folderId: forGuest ? undefined : s.folderId,
+  taskId: forGuest ? undefined : s.taskId,
+  folderPath,
+  versions: s.versions,
+  rounds: s.rounds,
+  openComments: s.openComments,
+  lastActivity: s.lastActivity,
+  latest: s.latest && s.latest.status === 'ready' ? await publicAsset(s.latest, { allowDownload: false }) : null
+});
+
+const LABELS = ['none', 'needs_review', 'in_progress', 'approved'];
+
+// ---------- Revisions ----------
+// "Round" = each time the client sent the video back. A client can include a
+// number of free rounds per video; after that each round is billable.
+const revisionTerms = async (project) => {
+  const client = project?.clientId ? await db.getClientById(project.clientId) : null;
+  return {
+    free: client && Number.isInteger(client.freeRevisions) ? client.freeRevisions : null,
+    fee: client?.revisionFee || ''
+  };
+};
+
+const revisionInfo = async (project, rounds) => {
+  const terms = await revisionTerms(project);
+  const next = rounds + 1;
+  return {
+    rounds,
+    free: terms.free,
+    fee: terms.fee,
+    // What the next "Request changes" would be.
+    next: {
+      round: next,
+      billable: terms.free !== null && next > terms.free,
+      lastFree: terms.free !== null && next === terms.free
+    }
+  };
+};
+
+// ---------- Notifications ----------
+const itemLink = (item) => `/reviews/item/${item.id}`;
+
+const notifyTeam = async ({ item, task, exclude, type, title, message }) => {
+  const latest = (await reviewDb.listAssets(item.id, { readyOnly: true })).pop();
+  const project = await reviewDb.getProject(item.projectId);
+  const ids = new Set([item.createdBy, latest?.uploadedBy, project?.createdBy, task?.assignedTo, task?.managerId || task?.createdBy]
+    .filter(Boolean));
+  if (exclude) ids.delete(exclude);
+  for (const recipientId of ids) {
+    await db.createNotification({ recipientId, type, title, message, taskId: task?.id || null, link: itemLink(item) });
+  }
+};
+
+// A client's Approve / Request changes. Updates the item's label, the linked
+// task (if any) and tells the team.
+const applyDecision = async ({ item, asset, decision, note, actor }) => {
+  const latest = (await reviewDb.listAssets(item.id, { readyOnly: true })).pop();
   if (!latest || latest.id !== asset.id) return { error: [400, 'Only the latest version can be approved or sent back.'] };
-  if (task.status === 'finished') return { error: [400, 'This task is already approved.'] };
+  if (latest.decision) return { error: [400, `v${latest.version} has already been ${latest.decision === 'approved' ? 'approved' : 'sent back'}.`] };
   if (decision === 'changes_requested' && !note) {
     const open = (await reviewDb.listComments([asset.id], { includeInternal: false })).filter((c) => !c.resolvedAt);
     if (!open.length) return { error: [400, 'Add a note or a comment on the video saying what to change.'] };
   }
 
+  const project = await reviewDb.getProject(item.projectId);
+  const rev = await revisionInfo(project, await reviewDb.revisionRounds(item.id));
   const updated = await reviewDb.setDecision(asset.id, { decision, by: actor.name, note });
+  await reviewDb.updateItem(item.id, { label: decision === 'approved' ? 'approved' : 'in_progress' });
+
   const label = `v${asset.version}`;
-  if (decision === 'approved') {
-    const now = new Date().toISOString();
-    await db.addComment(task.id, { content: `Approved ${label}${note ? `: ${note}` : '.'}` }, actor);
-    await db.updateTask(task.id, { status: 'finished', approvedAt: now, finishedAt: now }, actor, {
-      action: 'TASK_APPROVED', message: `${actor.name} approved ${label} on the review link. Task completed.`
-    });
-  } else {
-    const open = (await reviewDb.listComments([asset.id], { includeInternal: false })).filter((c) => !c.resolvedAt && !c.parentId);
-    const summary = `Changes requested on ${label}${open.length ? ` (${open.length} comment${open.length === 1 ? '' : 's'} on the video)` : ''}${note ? `: ${note}` : '.'}`;
-    await db.addComment(task.id, { content: summary, isChangeRequest: true }, actor);
-    await db.updateTask(task.id, { status: 'changes_requested' }, actor, {
-      action: 'CHANGES_REQUESTED', message: `${actor.name} requested changes on ${label} via the review link.`
-    });
+  const roundText = decision === 'changes_requested'
+    ? `revision ${rev.next.round}${rev.free !== null ? (rev.next.billable ? ' · billable' : ` of ${rev.free} included`) : ''}`
+    : '';
+
+  const task = item.taskId ? await db.getTaskById(item.taskId) : null;
+  if (task && task.status !== 'finished') {
+    if (decision === 'approved') {
+      const now = new Date().toISOString();
+      await db.addComment(task.id, { content: `Approved ${label} of "${item.name}"${note ? `: ${note}` : '.'}` }, actor);
+      await db.updateTask(task.id, { status: 'finished', approvedAt: now, finishedAt: now }, actor, {
+        action: 'TASK_APPROVED', message: `${actor.name} approved ${label} on the review link. Task completed.`
+      });
+    } else {
+      const open = (await reviewDb.listComments([asset.id], { includeInternal: false })).filter((c) => !c.resolvedAt && !c.parentId);
+      const summary = `Changes requested on ${label} (${roundText})${open.length ? `, ${open.length} comment${open.length === 1 ? '' : 's'} on the video` : ''}${note ? `: ${note}` : '.'}`;
+      await db.addComment(task.id, { content: summary, isChangeRequest: true }, actor);
+      await db.updateTask(task.id, { status: 'changes_requested' }, actor, {
+        action: 'CHANGES_REQUESTED', message: `${actor.name} requested changes on ${label} via the review link.`
+      });
+    }
   }
 
-  const recipients = [...new Set([task.assignedTo, task.managerId || task.createdBy].filter(Boolean))]
-    .filter((id) => id !== actor.id);
-  for (const recipientId of recipients) {
-    await db.createNotification({
-      recipientId,
-      type: decision === 'approved' ? 'TASK_APPROVED' : 'CHANGES_REQUESTED',
-      title: decision === 'approved' ? `Client approved ${label}` : `Client asked for changes on ${label}`,
-      message: `${actor.name} ${decision === 'approved' ? 'approved' : 'requested changes on'} "${task.title}".${note ? ` "${note.slice(0, 140)}"` : ''}`,
-      taskId: task.id
-    });
-  }
+  await notifyTeam({
+    item, task, exclude: actor.id,
+    type: decision === 'approved' ? 'TASK_APPROVED' : 'CHANGES_REQUESTED',
+    title: decision === 'approved' ? `Client approved ${item.name} ${label}` : `Changes requested on ${item.name} (${roundText})`,
+    message: `${actor.name} ${decision === 'approved' ? 'approved' : 'asked for changes on'} ${label}.${note ? ` "${note.slice(0, 140)}"` : ''}`
+  });
   return { asset: updated };
 };
 
@@ -180,90 +247,336 @@ const limited = (key, max, windowMs) => {
   return list.length > max;
 };
 
+// Remove stored video files after their rows are gone (best effort).
+const removeFiles = async (assets) => {
+  for (let i = 0; i < assets.length; i += 5) {
+    await Promise.all(assets.slice(i, i + 5).map((a) =>
+      storage.remove({ key: a.storageKey, uploadId: a.uploadId, status: a.status }).catch(() => {})));
+  }
+};
+
+const cleanName = (v, max = 120) => cleanText(v, max).replace(/[\\/]+/g, ' ').replace(/\s+/g, ' ');
+
 // =====================================================================
 // Team routes: /api/reviews
+// Everyone on the team sees the whole review workspace (like a shared
+// drive). Owners and managers run projects and share links; anyone can
+// upload, comment and organise their own uploads.
 // =====================================================================
 const team = asyncRouter();
 team.use(authenticateToken);
 
-const loadTask = async (req, res) => {
-  const task = await db.getTaskById(req.params.taskId);
-  if (!task) { fail(res, 404, 'Task not found.'); return null; }
-  if (!(await canAccessTask(req.user, task))) { fail(res, 403, 'You do not have access to this task.'); return null; }
-  return task;
-};
+const isLead = (user) => user.role === 'owner' || user.role === 'manager';
+const isOwner = (user) => user.role === 'owner';
 
+const loadProject = async (req, res, id = req.params.id) => {
+  const project = await reviewDb.getProject(id);
+  if (!project) { fail(res, 404, 'That project no longer exists.'); return null; }
+  return project;
+};
+const loadFolder = async (req, res, id = req.params.id) => {
+  const folder = await reviewDb.getFolder(id);
+  if (!folder) { fail(res, 404, 'That folder no longer exists.'); return null; }
+  return folder;
+};
+const loadItem = async (req, res, id = req.params.id) => {
+  const item = await reviewDb.getItem(id);
+  if (!item) { fail(res, 404, 'That video no longer exists.'); return null; }
+  return item;
+};
 const loadAsset = async (req, res) => {
   const asset = await reviewDb.getAsset(req.params.id);
-  if (!asset) { fail(res, 404, 'That draft no longer exists.'); return null; }
-  const task = await db.getTaskById(asset.taskId);
-  if (!task || !(await canAccessTask(req.user, task))) { fail(res, 403, 'You do not have access to this task.'); return null; }
-  return { asset, task };
+  if (!asset || !asset.itemId) { fail(res, 404, 'That version no longer exists.'); return null; }
+  const item = await reviewDb.getItem(asset.itemId);
+  if (!item) { fail(res, 404, 'That video no longer exists.'); return null; }
+  return { asset, item };
 };
 
-const canUpload = (user, task) => user.role !== 'employee' || task.assignedTo === user.id;
-const canShare = (user) => user.role === 'owner' || user.role === 'manager';
+const readClientId = async (value) => {
+  if (value === undefined) return { value: undefined };
+  if (!value) return { value: null };
+  const client = await db.getClientById(String(value));
+  return client ? { value: client.id } : { error: 'That client no longer exists.' };
+};
 
 team.get('/status', (req, res) => {
   res.json({ success: true, storage: storage.mode(), uploads: storage.mode() !== 'off', maxBytes: storage.maxBytes() });
 });
 
-// Everything the review page needs for one task. Polled every few seconds.
-team.get('/tasks/:taskId', async (req, res) => {
-  const task = await loadTask(req, res);
-  if (!task) return;
-  const assets = await reviewDb.listAssets(task.id);
-  const visible = assets.filter((a) => a.status === 'ready' || a.uploadedBy === req.user.id);
-  const comments = await reviewDb.listComments(visible.map((a) => a.id));
-  const links = canShare(req.user) ? await reviewDb.listLinks(task.id) : [];
-  return res.json({
+// ---------- Projects ----------
+team.get('/projects', async (req, res) => {
+  const projects = await reviewDb.listProjects();
+  const covers = await Promise.all(projects.map(async (p) => {
+    const a = p.coverId ? await reviewDb.getAsset(p.coverId) : null;
+    return a ? publicAsset(a, { allowDownload: false }) : null;
+  }));
+  res.json({
     success: true,
-    task: {
-      id: task.id, title: task.title, status: task.status, clientId: task.clientId, clientName: task.clientName,
-      assignedTo: task.assignedTo, deadline: task.deadline
-    },
+    projects: projects.map((p, i) => ({
+      id: p.id, name: p.name, clientId: p.clientId, clientName: p.clientName, itemCount: p.itemCount,
+      lastActivity: p.lastActivity, cover: covers[i]
+    })),
+    can: { create: isLead(req.user) },
+    uploads: storage.mode() !== 'off'
+  });
+});
+
+team.post('/projects', async (req, res) => {
+  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can create projects.');
+  const name = cleanName(req.body?.name);
+  if (!name) return fail(res, 400, 'Give the project a name.');
+  const client = await readClientId(req.body?.clientId);
+  if (client.error) return fail(res, 400, client.error);
+  const project = await reviewDb.createProject({ name, clientId: client.value, createdBy: req.user.id });
+  res.status(201).json({ success: true, project });
+});
+
+team.patch('/projects/:id', async (req, res) => {
+  const project = await loadProject(req, res);
+  if (!project) return;
+  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can change a project.');
+  const name = req.body?.name !== undefined ? cleanName(req.body.name) : undefined;
+  if (name === '') return fail(res, 400, 'The project needs a name.');
+  const client = await readClientId(req.body?.clientId);
+  if (client.error) return fail(res, 400, client.error);
+  res.json({ success: true, project: await reviewDb.updateProject(project.id, { name, clientId: client.value }) });
+});
+
+team.delete('/projects/:id', async (req, res) => {
+  const project = await loadProject(req, res);
+  if (!project) return;
+  if (!isOwner(req.user)) return fail(res, 403, 'Only the owner can delete a whole project.');
+  const assets = await reviewDb.assetsUnder({ projectId: project.id });
+  await reviewDb.deleteProject(project.id);
+  await removeFiles(assets);
+  res.json({ success: true, message: `${project.name} deleted.` });
+});
+
+// Folder view: sub-folders, videos, breadcrumbs and the links shared from here.
+const browse = async (req, res) => {
+  const project = await loadProject(req, res, req.params.id);
+  if (!project) return;
+  let folder = null;
+  if (req.params.folderId) {
+    folder = await loadFolder(req, res, req.params.folderId);
+    if (!folder) return;
+    if (folder.projectId !== project.id) return fail(res, 404, 'That folder is not in this project.');
+  }
+  const [path, folders, items, allFolders, links] = await Promise.all([
+    reviewDb.folderPath(folder?.id),
+    reviewDb.listFolders(project.id, folder?.id || null),
+    reviewDb.listItemSummaries({ projectId: project.id, folderId: folder?.id || null }),
+    reviewDb.allFolders(project.id),
+    isLead(req.user) ? reviewDb.listLinks(folder ? { folderId: folder.id } : { projectId: project.id }) : []
+  ]);
+  res.json({
+    success: true,
+    project,
+    folder,
+    path: path.map((f) => ({ id: f.id, name: f.name })),
+    folders,
+    items: await Promise.all(items.map((s) => publicCard(s))),
+    allFolders: allFolders.map((f) => ({ id: f.id, name: f.name, parentId: f.parentId })),
+    links: links.map(publicLink),
+    revisionTerms: await revisionTerms(project),
+    can: { manage: isLead(req.user), share: isLead(req.user), deleteProject: isOwner(req.user), upload: storage.mode() !== 'off' },
+    storage: { mode: storage.mode(), maxBytes: storage.maxBytes() }
+  });
+};
+team.get('/projects/:id', browse);
+team.get('/projects/:id/folders/:folderId', browse);
+
+// ---------- Folders ----------
+team.post('/projects/:id/folders', async (req, res) => {
+  const project = await loadProject(req, res);
+  if (!project) return;
+  const name = cleanName(req.body?.name, 80);
+  if (!name) return fail(res, 400, 'Give the folder a name.');
+  let parentId = null;
+  if (req.body?.parentId) {
+    const parent = await loadFolder(req, res, req.body.parentId);
+    if (!parent) return;
+    if (parent.projectId !== project.id) return fail(res, 400, 'That folder is not in this project.');
+    parentId = parent.id;
+  }
+  const folder = await reviewDb.createFolder({ projectId: project.id, parentId, name, createdBy: req.user.id });
+  res.status(201).json({ success: true, folder });
+});
+
+team.patch('/folders/:id', async (req, res) => {
+  const folder = await loadFolder(req, res);
+  if (!folder) return;
+  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can rename or move folders.');
+  const name = req.body?.name !== undefined ? cleanName(req.body.name, 80) : undefined;
+  if (name === '') return fail(res, 400, 'The folder needs a name.');
+  let parentId;
+  if (req.body?.parentId !== undefined) {
+    parentId = req.body.parentId || null;
+    if (parentId) {
+      const target = await reviewDb.getFolder(parentId);
+      if (!target || target.projectId !== folder.projectId) return fail(res, 400, 'That folder is not in this project.');
+      if ((await reviewDb.folderTreeIds(folder.id)).includes(parentId)) {
+        return fail(res, 400, 'A folder can’t go inside itself.');
+      }
+    }
+  }
+  res.json({ success: true, folder: await reviewDb.updateFolder(folder.id, { name, parentId }) });
+});
+
+team.delete('/folders/:id', async (req, res) => {
+  const folder = await loadFolder(req, res);
+  if (!folder) return;
+  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can delete folders.');
+  const assets = await reviewDb.assetsUnder({ folderIds: await reviewDb.folderTreeIds(folder.id) });
+  await reviewDb.deleteFolder(folder.id);
+  await removeFiles(assets);
+  res.json({ success: true, message: `${folder.name} deleted.` });
+});
+
+// ---------- Items (one video and its versions) ----------
+team.get('/items/:id', async (req, res) => {
+  const item = await loadItem(req, res);
+  if (!item) return;
+  const project = await reviewDb.getProject(item.projectId);
+  const assets = await reviewDb.listAssets(item.id);
+  const visible = assets.filter((a) => a.status === 'ready' || a.uploadedBy === req.user.id);
+  const [comments, links, path, task, rounds, allFolders] = await Promise.all([
+    reviewDb.listComments(visible.map((a) => a.id)),
+    isLead(req.user) ? reviewDb.listLinks({ itemId: item.id }) : [],
+    reviewDb.folderPath(item.folderId),
+    item.taskId ? db.getTaskById(item.taskId) : null,
+    reviewDb.revisionRounds(item.id),
+    reviewDb.allFolders(item.projectId)
+  ]);
+  res.json({
+    success: true,
+    item,
+    project: { id: project.id, name: project.name, clientId: project.clientId, clientName: project.clientName },
+    path: path.map((f) => ({ id: f.id, name: f.name })),
+    allFolders: allFolders.map((f) => ({ id: f.id, name: f.name, parentId: f.parentId })),
+    task: task ? { id: task.id, title: task.title, status: task.status } : null,
     assets: await Promise.all(visible.map((a) => publicAsset(a))),
     comments: comments.map((c) => publicComment(c)),
     links: links.map(publicLink),
-    can: { upload: canUpload(req.user, task), share: canShare(req.user) },
+    revision: await revisionInfo(project, rounds),
+    can: {
+      upload: storage.mode() !== 'off',
+      share: isLead(req.user),
+      manage: isLead(req.user) || item.createdBy === req.user.id,
+      delete: isOwner(req.user) || item.createdBy === req.user.id
+    },
     storage: { mode: storage.mode(), maxBytes: storage.maxBytes() }
   });
 });
 
-// Start uploading a new draft. The browser sends the parts straight to
-// storage, then calls /complete.
-team.post('/tasks/:taskId/uploads', async (req, res) => {
-  const task = await loadTask(req, res);
-  if (!task) return;
-  if (!canUpload(req.user, task)) return fail(res, 403, 'Only the person assigned, a manager or the owner can upload drafts.');
-  if (storage.mode() === 'off') return fail(res, 503, new storage.VideoStorageUnavailableError().message);
-
+team.patch('/items/:id', async (req, res) => {
+  const item = await loadItem(req, res);
+  if (!item) return;
   const b = req.body || {};
-  const name = cleanText(b.name, 160).replace(/[\\/]+/g, ' ');
+  const fields = {};
+  if (b.label !== undefined) {
+    if (!LABELS.includes(b.label)) return fail(res, 400, 'Unknown status.');
+    fields.label = b.label;
+  }
+  const manage = isLead(req.user) || item.createdBy === req.user.id;
+  if (b.name !== undefined || b.folderId !== undefined || b.taskId !== undefined) {
+    if (!manage) return fail(res, 403, 'Only the owner, a manager or whoever added this video can change it.');
+  }
+  if (b.name !== undefined) {
+    fields.name = cleanName(b.name);
+    if (!fields.name) return fail(res, 400, 'The video needs a name.');
+  }
+  if (b.folderId !== undefined) {
+    if (b.folderId) {
+      const folder = await reviewDb.getFolder(b.folderId);
+      if (!folder || folder.projectId !== item.projectId) return fail(res, 400, 'That folder is not in this project.');
+    }
+    fields.folderId = b.folderId || null;
+  }
+  if (b.taskId !== undefined) {
+    if (b.taskId) {
+      const task = await db.getTaskById(b.taskId);
+      if (!task || !(await canAccessTask(req.user, task))) return fail(res, 400, 'That task no longer exists.');
+    }
+    fields.taskId = b.taskId || null;
+  }
+  res.json({ success: true, item: await reviewDb.updateItem(item.id, fields) });
+});
+
+team.delete('/items/:id', async (req, res) => {
+  const item = await loadItem(req, res);
+  if (!item) return;
+  if (!isOwner(req.user) && item.createdBy !== req.user.id) {
+    return fail(res, 403, 'Only the owner or whoever added this video can delete it.');
+  }
+  const assets = await reviewDb.assetsUnder({ itemId: item.id });
+  await reviewDb.deleteItem(item.id);
+  await removeFiles(assets);
+  res.json({ success: true, message: `${item.name} deleted.` });
+});
+
+// Videos linked to a task (shown in the task's details).
+team.get('/tasks/:taskId/items', async (req, res) => {
+  const task = await db.getTaskById(req.params.taskId);
+  if (!task || !(await canAccessTask(req.user, task))) return fail(res, 404, 'Task not found.');
+  const items = await reviewDb.listItemSummaries({ taskId: task.id });
+  res.json({ success: true, items: await Promise.all(items.map((s) => publicCard(s))) });
+});
+
+// ---------- Uploading ----------
+// Start uploading a video: a new item in a project/folder, or a new version
+// of an existing item. The browser sends the parts straight to storage, then
+// calls /assets/:id/complete.
+team.post('/uploads', async (req, res) => {
+  if (storage.mode() === 'off') return fail(res, 503, new storage.VideoStorageUnavailableError().message);
+  const b = req.body || {};
+  const name = cleanName(b.name, 160);
   const ext = (name.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
   const mimeType = VIDEO_TYPES[ext];
-  if (!name || !mimeType) return fail(res, 400, 'Upload the draft as an MP4, MOV or WebM video.');
+  if (!name || !mimeType) return fail(res, 400, 'Upload the video as an MP4, MOV or WebM file.');
   const size = Number(b.size);
   if (!Number.isInteger(size) || size <= 0) return fail(res, 400, 'The file size is missing.');
   if (size > storage.maxBytes()) {
-    return fail(res, 400, `Drafts can be up to ${Math.round(storage.maxBytes() / 1024 ** 3)} GB. Export a smaller review copy (H.264, 1080p).`);
+    return fail(res, 400, `Videos can be up to ${Math.round(storage.maxBytes() / 1024 ** 3)} GB. Export a smaller review copy (H.264, 1080p).`);
   }
   const int = (v, max) => (Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) <= max ? Math.round(Number(v)) : null);
   const fpsNum = Number(b.fps);
   const fps = Number.isFinite(fpsNum) && fpsNum >= 1 && fpsNum <= 120 ? Math.round(fpsNum * 1000) / 1000 : 30;
 
-  const id = `ra_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-  const storageKey = `review/${task.id}/${id}.${ext}`;
-  let asset = await reviewDb.createAsset({
-    id, taskId: task.id, name, size, mimeType,
-    durationMs: int(b.durationMs, 6 * 3600 * 1000), width: int(b.width, 16384), height: int(b.height, 16384), fps,
-    storageKey, uploadedBy: req.user.id, uploadedByName: req.user.name
-  });
+  let item;
+  let createdItem = false;
+  if (b.itemId) {
+    item = await loadItem(req, res, b.itemId);
+    if (!item) return;
+  } else {
+    const project = await loadProject(req, res, b.projectId);
+    if (!project) return;
+    let folderId = null;
+    if (b.folderId) {
+      const folder = await loadFolder(req, res, b.folderId);
+      if (!folder) return;
+      if (folder.projectId !== project.id) return fail(res, 400, 'That folder is not in this project.');
+      folderId = folder.id;
+    }
+    const title = name.replace(/\.[a-z0-9]+$/i, '').replace(/[_]+/g, ' ').trim() || name;
+    item = await reviewDb.createItem({ projectId: project.id, folderId, name: title, createdBy: req.user.id });
+    createdItem = true;
+  }
+
+  const id = reviewDb.newId('ra');
+  const storageKey = `review/${item.projectId}/${id}.${ext}`;
+  let asset;
   let upload;
   try {
+    asset = await reviewDb.createAsset({
+      id, itemId: item.id, name, size, mimeType,
+      durationMs: int(b.durationMs, 6 * 3600 * 1000), width: int(b.width, 16384), height: int(b.height, 16384), fps,
+      storageKey, uploadedBy: req.user.id, uploadedByName: req.user.name
+    });
     upload = await storage.startUpload({ key: storageKey, size, contentType: mimeType });
   } catch (err) {
-    await reviewDb.deleteAsset(asset.id);
+    if (asset) await reviewDb.deleteAsset(asset.id);
+    if (createdItem) await reviewDb.deleteItem(item.id);
     if (err.code === 'VIDEO_STORAGE_UNAVAILABLE') return fail(res, 503, err.message);
     throw err;
   }
@@ -271,6 +584,7 @@ team.post('/tasks/:taskId/uploads', async (req, res) => {
   asset = { ...asset, uploadId: upload.uploadId };
   return res.status(201).json({
     success: true,
+    item,
     asset: await publicAsset(asset),
     upload: { partSize: upload.partSize, parts: upload.parts, direct: storage.mode() === 'r2' }
   });
@@ -279,7 +593,7 @@ team.post('/tasks/:taskId/uploads', async (req, res) => {
 team.post('/assets/:id/complete', async (req, res) => {
   const found = await loadAsset(req, res);
   if (!found) return;
-  const { asset, task } = found;
+  const { asset, item } = found;
   if (asset.uploadedBy !== req.user.id) return fail(res, 403, 'Only the person uploading can finish this upload.');
   if (asset.status === 'ready') return res.json({ success: true, asset: await publicAsset(asset) });
 
@@ -300,36 +614,46 @@ team.post('/assets/:id/complete', async (req, res) => {
     throw err;
   }
   const ready = await reviewDb.markReady(asset.id);
-  await db.updateTask(task.id, {}, req.user, {
-    action: 'FILE_UPLOADED', message: `${req.user.name} uploaded draft v${ready.version} (${ready.name}) for review.`
-  });
-  return res.json({ success: true, message: `Draft v${ready.version} is ready.`, asset: await publicAsset(ready) });
+  // A new version goes back to "Needs review".
+  await reviewDb.updateItem(item.id, { label: 'needs_review' });
+  await reviewDb.touchProject(item.projectId);
+  if (item.taskId) {
+    await db.updateTask(item.taskId, {}, req.user, {
+      action: 'FILE_UPLOADED', message: `${req.user.name} uploaded v${ready.version} of "${item.name}" for review.`
+    }).catch(() => {});
+  }
+  return res.json({ success: true, message: `v${ready.version} is ready.`, asset: await publicAsset(ready) });
 });
 
-// Remove a draft (or a failed upload). Owner, or whoever uploaded it.
+// Remove a version (or a failed upload). Owner, or whoever uploaded it. When
+// the last version goes, the empty video goes too.
 team.delete('/assets/:id', async (req, res) => {
   const found = await loadAsset(req, res);
   if (!found) return;
-  const { asset } = found;
-  if (req.user.role !== 'owner' && asset.uploadedBy !== req.user.id) {
-    return fail(res, 403, 'Only the owner or the person who uploaded this draft can delete it.');
+  const { asset, item } = found;
+  if (!isOwner(req.user) && asset.uploadedBy !== req.user.id) {
+    return fail(res, 403, 'Only the owner or the person who uploaded this version can delete it.');
   }
   await reviewDb.deleteAsset(asset.id);
-  await storage.remove({ key: asset.storageKey, uploadId: asset.uploadId, status: asset.status });
-  return res.json({ success: true, message: `v${asset.version} deleted.` });
+  await removeFiles([asset]);
+  const left = await reviewDb.listAssets(item.id);
+  if (!left.length) await reviewDb.deleteItem(item.id);
+  return res.json({ success: true, message: `v${asset.version} deleted.`, itemDeleted: !left.length });
 });
 
+// ---------- Comments ----------
 team.post('/assets/:id/comments', async (req, res) => {
   const found = await loadAsset(req, res);
   if (!found) return;
-  const { asset } = found;
-  if (asset.status !== 'ready') return fail(res, 400, 'This draft is still uploading.');
+  const { asset, item } = found;
+  if (asset.status !== 'ready') return fail(res, 400, 'This version is still uploading.');
   const { data, error } = await readComment(asset, req.body || {});
   if (error) return fail(res, 400, error);
   const comment = await reviewDb.createComment({
     ...data, internal: !!req.body.internal && !data.parentId, authorType: 'team',
     userId: req.user.id, authorName: req.user.name
   });
+  await reviewDb.touchItem(item.id);
   return res.status(201).json({ success: true, comment: publicComment(comment) });
 });
 
@@ -352,19 +676,34 @@ team.patch('/comments/:id', async (req, res) => {
 team.delete('/comments/:id', async (req, res) => {
   const found = await loadComment(req, res);
   if (!found) return;
-  if (req.user.role !== 'owner' && found.comment.userId !== req.user.id) {
+  if (!isOwner(req.user) && found.comment.userId !== req.user.id) {
     return fail(res, 403, 'You can only delete your own comments.');
   }
   await reviewDb.deleteComment(found.comment.id);
   return res.json({ success: true });
 });
 
-// Share links
-team.post('/tasks/:taskId/links', async (req, res) => {
-  const task = await loadTask(req, res);
-  if (!task) return;
-  if (!canShare(req.user)) return fail(res, 403, 'Only the owner or a manager can share drafts with the client.');
+// ---------- Share links (one video, a folder or a whole project) ----------
+team.post('/links', async (req, res) => {
+  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can share with the client.');
   const b = req.body || {};
+  const target = {};
+  if (b.itemId) {
+    const item = await loadItem(req, res, b.itemId);
+    if (!item) return;
+    if (!(await reviewDb.listAssets(item.id, { readyOnly: true })).length) return fail(res, 400, 'Upload a version before sharing.');
+    target.itemId = item.id;
+  } else if (b.folderId) {
+    const folder = await loadFolder(req, res, b.folderId);
+    if (!folder) return;
+    target.folderId = folder.id;
+  } else if (b.projectId) {
+    const project = await loadProject(req, res, b.projectId);
+    if (!project) return;
+    target.projectId = project.id;
+  } else {
+    return fail(res, 400, 'Choose what to share.');
+  }
   let expiresAt = null;
   if (b.expiresInDays !== undefined && b.expiresInDays !== null && b.expiresInDays !== '') {
     const days = Number(b.expiresInDays);
@@ -378,17 +717,14 @@ team.post('/tasks/:taskId/links', async (req, res) => {
     }
     passwordHash = await bcrypt.hash(b.password, 10);
   }
-  const link = await reviewDb.createLink({ taskId: task.id, passwordHash, allowDownload: !!b.allowDownload, expiresAt, createdBy: req.user.id });
+  const link = await reviewDb.createLink({ ...target, passwordHash, allowDownload: !!b.allowDownload, expiresAt, createdBy: req.user.id });
   return res.status(201).json({ success: true, link: publicLink(link) });
 });
 
 team.delete('/links/:id', async (req, res) => {
+  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can turn off links.');
   const link = await reviewDb.getLink(req.params.id);
   if (!link) return fail(res, 404, 'Link not found.');
-  req.params.taskId = link.taskId;
-  const task = await loadTask(req, res);
-  if (!task) return;
-  if (!canShare(req.user)) return fail(res, 403, 'Only the owner or a manager can turn off review links.');
   await reviewDb.revokeLink(link.id);
   return res.json({ success: true, message: 'Link turned off.' });
 });
@@ -417,6 +753,34 @@ const readSession = (token, linkId) => {
   }
 };
 
+// What a link opens: { kind: 'item' | 'folder' | 'project', title, project }.
+const linkScope = async (link) => {
+  if (link.itemId) {
+    const item = await reviewDb.getItem(link.itemId);
+    if (!item) return null;
+    return { kind: 'item', title: item.name, item, project: await reviewDb.getProject(item.projectId) };
+  }
+  if (link.folderId) {
+    const folder = await reviewDb.getFolder(link.folderId);
+    if (!folder) return null;
+    return { kind: 'folder', title: folder.name, folder, project: await reviewDb.getProject(folder.projectId) };
+  }
+  if (link.projectId) {
+    const project = await reviewDb.getProject(link.projectId);
+    return project ? { kind: 'project', title: project.name, project } : null;
+  }
+  return null;
+};
+
+// Is this item reachable through the link?
+const inScope = async (scope, item) => {
+  if (!item) return false;
+  if (scope.kind === 'item') return scope.item.id === item.id;
+  if (scope.kind === 'project') return item.projectId === scope.project.id;
+  if (!item.folderId) return false;
+  return (await reviewDb.folderTreeIds(scope.folder.id)).includes(item.folderId);
+};
+
 // Resolves the link in the URL. Sends the error itself and returns null when
 // the link is wrong, turned off or expired.
 const loadLink = async (req, res) => {
@@ -424,9 +788,9 @@ const loadLink = async (req, res) => {
   const link = id ? await reviewDb.getLink(id) : null;
   if (!link || link.revokedAt) { fail(res, 404, 'This review link is not valid any more. Ask the agency for a new one.'); return null; }
   if (link.expiresAt && new Date(link.expiresAt) < new Date()) { fail(res, 410, 'This review link has expired. Ask the agency for a new one.'); return null; }
-  const task = await db.getTaskById(link.taskId);
-  if (!task) { fail(res, 404, 'This review is no longer available.'); return null; }
-  return { link, task };
+  const scope = await linkScope(link);
+  if (!scope) { fail(res, 404, 'This review is no longer available.'); return null; }
+  return { link, scope };
 };
 
 const requireGuest = async (req, res) => {
@@ -437,13 +801,20 @@ const requireGuest = async (req, res) => {
   return { ...found, guest: session, actor: { id: null, name: `${session.name} (client)`, role: 'client' } };
 };
 
+// The item a guest is acting on: from the body/query, or the link's own item.
+const guestItem = async (req, res, found, id) => {
+  const item = found.scope.kind === 'item' ? found.scope.item : await reviewDb.getItem(id);
+  if (!item || !(await inScope(found.scope, item))) { fail(res, 404, 'That video is not part of this review.'); return null; }
+  return item;
+};
+
 client.get('/', async (req, res) => {
   const found = await loadLink(req, res);
   if (!found) return;
-  const { link, task } = found;
+  const { link, scope } = found;
   return res.json({
     success: true,
-    review: { title: task.title, clientName: task.clientName, needsPassword: link.hasPassword }
+    review: { kind: scope.kind, title: scope.title, clientName: scope.project?.clientName || null, needsPassword: link.hasPassword }
   });
 });
 
@@ -461,20 +832,54 @@ client.post('/session', async (req, res) => {
   return res.json({ success: true, session: makeSession(found.link.id, name), name });
 });
 
+// Shared folder or project: every video inside, with the folder it sits in.
+client.get('/contents', async (req, res) => {
+  const found = await requireGuest(req, res);
+  if (!found) return;
+  const { scope } = found;
+  if (scope.kind === 'item') return res.json({ success: true, kind: 'item', items: [] });
+  const folders = await reviewDb.allFolders(scope.project.id);
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const pathOf = (folderId) => {
+    const names = [];
+    for (let f = byId.get(folderId); f; f = byId.get(f.parentId)) {
+      if (scope.kind === 'folder' && f.id === scope.folder.id) break;
+      names.unshift(f.name);
+    }
+    return names.join(' / ');
+  };
+  const summaries = scope.kind === 'folder'
+    ? await reviewDb.listItemSummaries({ folderIds: await reviewDb.folderTreeIds(scope.folder.id) })
+    : await reviewDb.listItemSummaries({ projectId: scope.project.id });
+  const items = await Promise.all(summaries.filter((s) => s.versions > 0)
+    .map((s) => publicCard(s, { forGuest: true, folderPath: pathOf(s.folderId) })));
+  items.sort((a, b) => a.folderPath.localeCompare(b.folderPath) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  return res.json({ success: true, kind: scope.kind, title: scope.title, items });
+});
+
+// One video in the review: its versions, the client-visible comments and
+// what the next round of changes would mean.
 client.get('/review', async (req, res) => {
   const found = await requireGuest(req, res);
   if (!found) return;
-  const { link, task } = found;
-  const assets = await reviewDb.listAssets(task.id, { readyOnly: true });
+  const item = await guestItem(req, res, found, req.query.item);
+  if (!item) return;
+  const assets = await reviewDb.listAssets(item.id, { readyOnly: true });
   const comments = await reviewDb.listComments(assets.map((a) => a.id), { includeInternal: false });
+  const project = await reviewDb.getProject(item.projectId);
   return res.json({
     success: true,
-    task: { title: task.title, clientName: task.clientName, status: task.status },
-    assets: await Promise.all(assets.map((a) => publicAsset(a, { allowDownload: link.allowDownload }))),
-    comments: comments.map((c) => publicComment(c, { forGuest: true }))
+    item: { id: item.id, name: item.name, label: item.label },
+    clientName: project?.clientName || null,
+    assets: await Promise.all(assets.map((a) => publicAsset(a, { allowDownload: found.link.allowDownload }))),
+    comments: comments.map((c) => publicComment(c, { forGuest: true })),
+    revision: await revisionInfo(project, await reviewDb.revisionRounds(item.id))
   });
 });
 
+// Tell the team a client is leaving notes, at most once per video every 30
+// minutes, so a long review session isn't twenty notifications.
+const commentPings = new Map();
 client.post('/comments', async (req, res) => {
   const found = await requireGuest(req, res);
   if (!found) return;
@@ -482,7 +887,10 @@ client.post('/comments', async (req, res) => {
     return fail(res, 429, 'That is a lot of comments at once. Wait a minute and try again.');
   }
   const asset = await reviewDb.getAsset(req.body?.assetId);
-  if (!asset || asset.taskId !== found.task.id || asset.status !== 'ready') return fail(res, 404, 'That draft is not part of this review.');
+  if (!asset || asset.status !== 'ready') return fail(res, 404, 'That version is not part of this review.');
+  const item = await guestItem(req, res, found, asset.itemId);
+  if (!item) return;
+  if (item.id !== asset.itemId) return fail(res, 404, 'That version is not part of this review.');
   if (req.body.parentId) {
     const parent = await reviewDb.getComment(req.body.parentId);
     if (parent?.internal) return fail(res, 404, 'That comment no longer exists.');
@@ -492,6 +900,17 @@ client.post('/comments', async (req, res) => {
   const comment = await reviewDb.createComment({
     ...data, authorType: 'guest', authorName: found.guest.name, linkId: found.link.id
   });
+  await reviewDb.touchItem(item.id);
+  const pingKey = `${item.id}:${found.guest.name}`;
+  if (!commentPings.has(pingKey) || Date.now() - commentPings.get(pingKey) > 30 * 60 * 1000) {
+    commentPings.set(pingKey, Date.now());
+    if (commentPings.size > 2000) commentPings.clear();
+    await notifyTeam({
+      item, type: 'TASK_UPDATE',
+      title: `${found.guest.name} is commenting on ${item.name}`,
+      message: `“${data.body.slice(0, 120)}” on v${asset.version}.`
+    });
+  }
   return res.status(201).json({ success: true, comment: publicComment(comment, { forGuest: true }) });
 });
 
@@ -501,9 +920,12 @@ client.post('/decision', async (req, res) => {
   const decision = req.body?.decision;
   if (!['approved', 'changes_requested'].includes(decision)) return fail(res, 400, 'Choose Approve or Request changes.');
   const asset = await reviewDb.getAsset(req.body?.assetId);
-  if (!asset || asset.taskId !== found.task.id || asset.status !== 'ready') return fail(res, 404, 'That draft is not part of this review.');
+  if (!asset || asset.status !== 'ready') return fail(res, 404, 'That version is not part of this review.');
+  const item = await guestItem(req, res, found, asset.itemId);
+  if (!item) return;
+  if (item.id !== asset.itemId) return fail(res, 404, 'That version is not part of this review.');
   const note = cleanText(req.body.note, 1000);
-  const result = await applyDecision({ task: found.task, asset, decision, note, actor: found.actor });
+  const result = await applyDecision({ item, asset, decision, note, actor: found.actor });
   if (result.error) return fail(res, result.error[0], result.error[1]);
   return res.json({
     success: true,

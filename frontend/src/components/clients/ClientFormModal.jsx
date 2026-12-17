@@ -7,7 +7,7 @@ import { SOCIAL_PLATFORMS } from './clientUtils';
 const EMPTY = {
   name: '', industry: '', status: 'active',
   contactName: '', contactEmail: '', contactPhone: '', website: '',
-  socials: {}, notes: '', monthlyTarget: ''
+  socials: {}, notes: '', monthlyTarget: '', freeRevisions: '', revisionFee: ''
 };
 
 const inputClass =
@@ -21,7 +21,7 @@ export const ClientFormModal = ({ client = null, onClose, onSaved }) => {
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    setForm(client ? { ...EMPTY, ...client, monthlyTarget: client.monthlyTarget ? String(client.monthlyTarget) : '', socials: { ...(client.socials || {}) } } : EMPTY);
+    setForm(client ? { ...EMPTY, ...client, monthlyTarget: client.monthlyTarget ? String(client.monthlyTarget) : '', freeRevisions: client.freeRevisions ?? '', revisionFee: client.revisionFee || '', socials: { ...(client.socials || {}) } } : EMPTY);
   }, [client]);
 
   useEffect(() => {
@@ -46,6 +46,8 @@ export const ClientFormModal = ({ client = null, onClose, onSaved }) => {
       contactName: form.contactName, contactEmail: form.contactEmail, contactPhone: form.contactPhone,
       website: form.website, notes: form.notes,
       monthlyTarget: form.monthlyTarget === '' ? 0 : Number(form.monthlyTarget),
+      freeRevisions: form.freeRevisions === '' ? null : Number(form.freeRevisions),
+      revisionFee: form.revisionFee,
       socials: Object.fromEntries(Object.entries(form.socials).map(([k, v]) => [k, (v || '').trim()]).filter(([, v]) => v))
     };
     try {
@@ -116,6 +118,25 @@ export const ClientFormModal = ({ client = null, onClose, onSaved }) => {
               />
               <p className="text-[11px] text-mute mt-1">Retainer: how many reels or posts you owe them each month. Leave empty if none.</p>
             </div>
+          </section>
+
+          <section>
+            <h4 className="eyebrow mb-2">Revisions</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="cf-free" className="block text-[11.5px] text-mute mb-1">Free revisions per video</label>
+                <input id="cf-free" type="number" min={0} max={50} step={1} inputMode="numeric" value={form.freeRevisions}
+                  onChange={set('freeRevisions')} placeholder="e.g. 2" className={inputClass} />
+              </div>
+              <div>
+                <label htmlFor="cf-fee" className="block text-[11.5px] text-mute mb-1">Each extra revision costs</label>
+                <input id="cf-fee" value={form.revisionFee} onChange={set('revisionFee')} maxLength={60} placeholder="e.g. ₹1,500" className={inputClass} />
+              </div>
+            </div>
+            <p className="text-[11px] text-mute mt-1">
+              Each time the client presses “Request changes” on a review counts as one revision. They’re told before using their last free
+              one and before a paid one. Leave empty to not track revisions.
+            </p>
           </section>
 
           <section>

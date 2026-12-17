@@ -16,7 +16,10 @@ export const NotificationsPage = () => {
 
   const handleNotificationClick = (notif) => {
     markAsRead(notif.id);
-    if (notif.taskId) {
+    // Review notifications open the video; task ones open the task.
+    if (notif.link && notif.link.startsWith('/')) {
+      navigate(notif.link);
+    } else if (notif.taskId) {
       navigate(`/tasks?taskId=${notif.taskId}`);
     }
   };
@@ -86,9 +89,9 @@ export const NotificationsPage = () => {
                 </p>
                 <div className="flex items-center gap-3 text-[11px] text-[#6F6758]">
                   <span>{notif.createdAt ? format(new Date(notif.createdAt), 'dd MMM yyyy, HH:mm') : ''}</span>
-                  {notif.taskId && (
+                  {(notif.link || notif.taskId) && (
                     <span className="text-brand-dark font-medium hover:underline">
-                      View Task Details →
+                      {notif.link ? 'Open video →' : 'View Task Details →'}
                     </span>
                   )}
                 </div>

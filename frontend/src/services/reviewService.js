@@ -3,12 +3,28 @@ import api, { request } from './api';
 // ---------- Team ----------
 export const reviewService = {
   status: () => api.get('/reviews/status'),
-  getTask: (taskId) => api.get(`/reviews/tasks/${taskId}`, {}, { retries: 0 }),
+  // Projects and folders
+  projects: () => api.get('/reviews/projects', {}, { retries: 0 }),
+  createProject: (data) => api.post('/reviews/projects', data),
+  updateProject: (id, data) => api.patch(`/reviews/projects/${id}`, data),
+  deleteProject: (id) => api.delete(`/reviews/projects/${id}`),
+  browse: (projectId, folderId) =>
+    api.get(folderId ? `/reviews/projects/${projectId}/folders/${folderId}` : `/reviews/projects/${projectId}`, {}, { retries: 0 }),
+  createFolder: (projectId, data) => api.post(`/reviews/projects/${projectId}/folders`, data),
+  updateFolder: (id, data) => api.patch(`/reviews/folders/${id}`, data),
+  deleteFolder: (id) => api.delete(`/reviews/folders/${id}`),
+  // Videos (items) and their versions
+  getItem: (id) => api.get(`/reviews/items/${id}`, {}, { retries: 0 }),
+  updateItem: (id, data) => api.patch(`/reviews/items/${id}`, data),
+  deleteItem: (id) => api.delete(`/reviews/items/${id}`),
+  taskItems: (taskId) => api.get(`/reviews/tasks/${taskId}/items`, {}, { retries: 0 }),
+  deleteAsset: (assetId) => api.delete(`/reviews/assets/${assetId}`),
+  // Comments
   addComment: (assetId, data) => api.post(`/reviews/assets/${assetId}/comments`, data),
   setResolved: (commentId, resolved) => api.patch(`/reviews/comments/${commentId}`, { resolved }),
   deleteComment: (commentId) => api.delete(`/reviews/comments/${commentId}`),
-  deleteAsset: (assetId) => api.delete(`/reviews/assets/${assetId}`),
-  createLink: (taskId, data) => api.post(`/reviews/tasks/${taskId}/links`, data),
+  // Share links: target is { itemId } | { folderId } | { projectId }
+  createLink: (target, data) => api.post('/reviews/links', { ...target, ...data }),
   revokeLink: (linkId) => api.delete(`/reviews/links/${linkId}`)
 };
 
@@ -30,7 +46,8 @@ export const guestService = {
   startSession: (token, data) => request(`/review-links/${encodeURIComponent(token)}/session`, {
     method: 'POST', body: JSON.stringify(data), headers: { Authorization: '' }
   }),
-  review: (token) => request(`/review-links/${encodeURIComponent(token)}/review`, { method: 'GET', headers: guestHeaders(token), retries: 0 }),
+  contents: (token) => request(`/review-links/${encodeURIComponent(token)}/contents`, { method: 'GET', headers: guestHeaders(token), retries: 0 }),
+  review: (token, itemId) => request(`/review-links/${encodeURIComponent(token)}/review${itemId ? `?item=${encodeURIComponent(itemId)}` : ''}`, { method: 'GET', headers: guestHeaders(token), retries: 0 }),
   addComment: (token, data) => request(`/review-links/${encodeURIComponent(token)}/comments`, {
     method: 'POST', body: JSON.stringify(data), headers: guestHeaders(token)
   }),
@@ -68,9 +85,10 @@ const putPart = (url, blob, { onProgress, signal }) => new Promise((resolve, rej
   xhr.send(blob);
 });
 
-export async function uploadDraft(taskId, file, meta, { onProgress, signal } = {}) {
-  const init = await api.post(`/reviews/tasks/${taskId}/uploads`, {
-    name: file.name, size: file.size, ...meta
+// target: { itemId } for a new version, or { projectId, folderId } for a new video.
+export async function uploadDraft(target, file, meta, { onProgress, signal } = {}) {
+  const init = await api.post('/reviews/uploads', {
+    ...target, name: file.name, size: file.size, ...meta
   });
   const { asset, upload } = init;
   const loaded = new Map();
@@ -105,9 +123,9 @@ export async function uploadDraft(taskId, file, meta, { onProgress, signal } = {
   try {
     await Promise.all(Array.from({ length: Math.min(3, upload.parts.length) }, worker));
     const done = await api.post(`/reviews/assets/${asset.id}/complete`, { parts: results }, { timeout: 120000 });
-    return done.asset;
+    return { ...done.asset, item: init.item };
   } catch (err) {
-    // Don't leave a half-finished draft behind.
+    // Don't leave a half-finished upload behind (an empty new video goes with it).
     api.delete(`/reviews/assets/${asset.id}`).catch(() => {});
     throw err;
   }

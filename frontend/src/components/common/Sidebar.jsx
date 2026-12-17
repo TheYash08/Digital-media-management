@@ -10,7 +10,8 @@ import {
   User,
   Plus,
   Building2,
-  FolderOpen
+  FolderOpen,
+  Clapperboard
 } from 'lucide-react';
 import BrandMark from './BrandMark';
 import Avatar from './Avatar';
@@ -24,6 +25,7 @@ export const Sidebar = ({ onOpenCreateTask }) => {
     ...(isOwner || isManager ? [{ label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard }] : []),
     { label: isOwner || isManager ? 'Tasks' : 'My tasks', to: '/tasks', icon: CheckSquare },
     ...(isOwner ? [{ label: 'Clients', to: '/clients', icon: Building2 }] : []),
+    { label: 'Reviews', to: '/reviews', icon: Clapperboard },
     { label: 'Files', to: '/files', icon: FolderOpen },
     ...(isOwner || isManager ? [{ label: 'Team', to: '/team', icon: Users }] : [])
   ];

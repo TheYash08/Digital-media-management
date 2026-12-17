@@ -24,7 +24,9 @@ const ClientsPage = lazy(() => import('./pages/clients/ClientsPage'));
 const BulkCreatePage = lazy(() => import('./pages/tasks/BulkCreatePage'));
 const ClientDetailPage = lazy(() => import('./pages/clients/ClientDetailPage'));
 const FilesPage = lazy(() => import('./pages/files/FilesPage'));
-const ReviewPage = lazy(() => import('./pages/review/ReviewPage'));
+const ProjectPage = lazy(() => import('./pages/review/ProjectPage'));
+const ItemPage = lazy(() => import('./pages/review/ItemPage'));
+const ReviewsPage = lazy(() => import('./pages/review/ReviewsPage'));
 const ClientReviewPage = lazy(() => import('./pages/review/ClientReviewPage'));
 
 // Lightweight page loader fallback
@@ -179,10 +181,37 @@ function App() {
               />
 
               <Route
-                path="/review/:taskId"
+                path="/reviews"
                 element={
                   <ProtectedRoute>
-                    <ReviewPage />
+                    <ReviewsPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/reviews/item/:itemId"
+                element={
+                  <ProtectedRoute>
+                    <ItemPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/reviews/:projectId"
+                element={
+                  <ProtectedRoute>
+                    <ProjectPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/reviews/:projectId/f/:folderId"
+                element={
+                  <ProtectedRoute>
+                    <ProjectPage />
                   </ProtectedRoute>
                 }
               />

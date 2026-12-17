@@ -61,6 +61,8 @@ const toClient = (r) => r && ({
   notes: r.notes,
   status: r.status,
   monthlyTarget: r.monthly_target || 0,
+  freeRevisions: r.free_revisions ?? null,
+  revisionFee: r.revision_fee || '',
   createdBy: r.created_by,
   createdAt: r.created_at
 });
@@ -133,7 +135,9 @@ const CLIENT_COLUMNS = {
   socials: 'socials',
   notes: 'notes',
   status: 'status',
-  monthlyTarget: 'monthly_target'
+  monthlyTarget: 'monthly_target',
+  freeRevisions: 'free_revisions',
+  revisionFee: 'revision_fee'
 };
 
 const clientNameTaken = (err) => {
@@ -201,6 +205,7 @@ const toNotification = (r) => ({
   title: r.title,
   message: r.message,
   taskId: r.task_id,
+  link: r.link || null,
   read: r.read,
   createdAt: r.created_at
 });
@@ -252,9 +257,10 @@ const insertActivity = (q, taskId, user, action, message) =>
 
 const insertNotification = async (q, data) => {
   const { rows } = await q.query(
-    `INSERT INTO notifications (id, recipient_id, type, title, message, task_id)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-    [newId('notif'), data.recipientId, data.type || 'TASK_UPDATE', data.title, data.message, data.taskId || null]
+    `INSERT INTO notifications (id, recipient_id, type, title, message, task_id, link)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [newId('notif'), data.recipientId, data.type || 'TASK_UPDATE', data.title, data.message, data.taskId || null,
+     data.link || null]
   );
   return toNotification(rows[0]);
 };

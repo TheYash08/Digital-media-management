@@ -72,6 +72,22 @@ const validateClient = (body, { partial = false } = {}) => {
   } else if (body.monthlyTarget === '' || body.monthlyTarget === null) {
     data.monthlyTarget = 0;
   }
+  // Revisions included per video (empty = not tracked) and the price of an
+  // extra round, shown to the client before they ask for one.
+  if (body.freeRevisions !== undefined) {
+    if (body.freeRevisions === '' || body.freeRevisions === null) data.freeRevisions = null;
+    else {
+      const n = Number(body.freeRevisions);
+      if (!Number.isInteger(n) || n < 0 || n > 50) return { error: 'Free revisions must be a whole number from 0 to 50.' };
+      data.freeRevisions = n;
+    }
+  }
+  if (body.revisionFee !== undefined) {
+    if (typeof body.revisionFee !== 'string') return { error: 'Revision fee must be text, like ₹1,500.' };
+    const fee = body.revisionFee.trim();
+    if (fee.length > 60) return { error: 'Revision fee is too long (max 60 characters).' };
+    data.revisionFee = fee;
+  }
   if (body.status !== undefined) {
     if (!STATUSES.includes(body.status)) return { error: `Status must be one of: ${STATUSES.join(', ')}.` };
     data.status = body.status;

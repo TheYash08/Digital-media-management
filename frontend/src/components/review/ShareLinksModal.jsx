@@ -8,8 +8,16 @@ const inputClass =
 
 export const reviewUrl = (token) => `${window.location.origin}/r/${token}`;
 
-// Create and manage the links a client uses to review the drafts.
-export const ShareLinksModal = ({ taskId, taskTitle, links, onClose, onChanged }) => {
+const BLURB = {
+  item: 'They can watch every version, comment on the timeline and approve. No account needed.',
+  folder: 'They see every video in this folder (and the folders inside it), and comment on or approve each one.',
+  project: 'They see every video in the project, and comment on or approve each one.'
+};
+
+// Create and manage the links a client uses to review a video, a folder or a
+// whole project. target: { itemId } | { folderId } | { projectId }.
+export const ShareLinksModal = ({ target, title, links, onClose, onChanged }) => {
+  const kind = target.itemId ? 'item' : target.folderId ? 'folder' : 'project';
   const [form, setForm] = useState({ password: '', expiresInDays: '', allowDownload: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -44,7 +52,7 @@ export const ShareLinksModal = ({ taskId, taskTitle, links, onClose, onChanged }
     setBusy(true);
     setError('');
     try {
-      const res = await reviewService.createLink(taskId, {
+      const res = await reviewService.createLink(target, {
         password: form.password || undefined,
         expiresInDays: form.expiresInDays ? Number(form.expiresInDays) : undefined,
         allowDownload: form.allowDownload
@@ -75,7 +83,7 @@ export const ShareLinksModal = ({ taskId, taskTitle, links, onClose, onChanged }
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-line">
           <div className="min-w-0">
             <h3 id="share-title" className="font-display text-[19px] font-semibold text-ink">Share with the client</h3>
-            <p className="text-[11px] text-mute mt-0.5 truncate">They can watch every version, comment on the timeline and approve. No account needed.</p>
+            <p className="text-[11px] text-mute mt-0.5">{BLURB[kind]}</p>
           </div>
           <button onClick={onClose} aria-label="Close" className="p-1.5 rounded text-mute hover:bg-paper-2"><X className="w-4 h-4" /></button>
         </div>
@@ -129,11 +137,13 @@ export const ShareLinksModal = ({ taskId, taskTitle, links, onClose, onChanged }
             </div>
             <label className="flex items-center gap-2 text-[12px] text-ink cursor-pointer">
               <input type="checkbox" checked={form.allowDownload} onChange={(e) => setForm((f) => ({ ...f, allowDownload: e.target.checked }))} className="accent-[#E5461C]" />
-              Let the client download the video
+              Let the client download {kind === 'item' ? 'the video' : 'the videos'}
             </label>
             <button type="submit" disabled={busy} className="btn-ink w-full">{busy ? 'Creating…' : 'Create link and copy'}</button>
           </form>
-          <p className="text-[11px] text-mute">Links are for “{taskTitle}”. Each new version shows up on the same link.</p>
+          <p className="text-[11px] text-mute">
+            Links are for “{title}”. {kind === 'item' ? 'Each new version shows up on the same link.' : 'Videos added here later show up on the same link.'}
+          </p>
         </div>
       </div>
     </div>

@@ -212,9 +212,23 @@ To start fresh, either:
 
 ## Client video review (Cloudflare R2)
 
-Editors upload drafts on a task (**Review** button), the team shares a link,
-and the client comments on exact frames, draws on the picture and approves or
-requests changes. No account is needed on the client's side.
+**Reviews** in the sidebar is a Frame.io-style workspace, separate from tasks:
+
+- **Projects → folders (any depth) → videos.** Each video keeps a stack of
+  versions (v1, v2, …). Drop files anywhere on a folder to upload them, drop a
+  file on a video to add its next version, and drag videos onto folders to move
+  them. Thumbnails scrub through the video on hover.
+- **Share** one video, a folder or a whole project. The client opens the link
+  (optional password and expiry), comments on exact frames, draws on the picture
+  and approves or requests changes. No account is needed on the client's side.
+- **Status labels** (Needs review, In progress, Approved) follow uploads and
+  client decisions, and can be set by hand.
+- **Linking a task is optional.** If a video is linked, the client's decision
+  also moves the task.
+- **Revisions:** on a client, set *Free revisions per video* and the fee for
+  each extra one. Every "Request changes" counts as one revision; the client is
+  warned before their last free one and before a billable one, and the team sees
+  billable revisions on the video.
 
 - **On your computer** drafts are stored in `backend/uploads/review`, so it
   works with no setup.

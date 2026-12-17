@@ -1,13 +1,43 @@
-// Data access for client video review: drafts (versions), timecoded
-// comments and client share links.
+// Data access for the review workspace: projects, nested folders, review
+// items (one video and its versions), timecoded comments and share links.
 const crypto = require('crypto');
-const { query, withTransaction } = require('../db/pool');
+const { query } = require('../db/pool');
 
 const newId = (prefix) => `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
+const toProject = (r) => r && ({
+  id: r.id,
+  name: r.name,
+  clientId: r.client_id,
+  clientName: r.client_name || null,
+  createdBy: r.created_by,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at
+});
+
+const toFolder = (r) => r && ({
+  id: r.id,
+  projectId: r.project_id,
+  parentId: r.parent_id,
+  name: r.name,
+  createdAt: r.created_at
+});
+
+const toItem = (r) => r && ({
+  id: r.id,
+  projectId: r.project_id,
+  folderId: r.folder_id,
+  name: r.name,
+  taskId: r.task_id,
+  label: r.label,
+  createdBy: r.created_by,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at
+});
+
 const toAsset = (r) => r && ({
   id: r.id,
-  taskId: r.task_id,
+  itemId: r.item_id,
   version: r.version,
   name: r.name,
   size: Number(r.size),
@@ -46,7 +76,9 @@ const toComment = (r) => r && ({
 
 const toLink = (r) => r && ({
   id: r.id,
-  taskId: r.task_id,
+  itemId: r.item_id,
+  folderId: r.folder_id,
+  projectId: r.project_id,
   hasPassword: !!r.password_hash,
   passwordHash: r.password_hash,
   allowDownload: r.allow_download,
@@ -57,12 +89,230 @@ const toLink = (r) => r && ({
   createdAt: r.created_at
 });
 
+const PROJECT_SELECT = `SELECT p.*, c.name AS client_name FROM review_projects p LEFT JOIN clients c ON c.id = p.client_id`;
+
+// Per-item summary used by grids: newest ready version, version count, open
+// comments, how many times the client asked for changes, last activity.
+const ITEM_SUMMARY = `
+  SELECT i.*,
+         v.versions, v.latest_id, v.rounds,
+         cm.open_comments, cm.last_comment
+    FROM review_items i
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::int AS versions,
+             (ARRAY_AGG(a.id ORDER BY a.version DESC))[1] AS latest_id,
+             COUNT(*) FILTER (WHERE a.decision = 'changes_requested')::int AS rounds
+        FROM review_assets a WHERE a.item_id = i.id AND a.status = 'ready') v ON true
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*) FILTER (WHERE c.resolved_at IS NULL AND c.parent_id IS NULL AND c.internal = FALSE)::int AS open_comments,
+             MAX(c.created_at) AS last_comment
+        FROM review_comments c JOIN review_assets a ON a.id = c.asset_id
+       WHERE a.item_id = i.id) cm ON true`;
+
 module.exports = {
-  // Drafts
-  async listAssets(taskId, { readyOnly = false } = {}) {
+  newId,
+
+  // ---------- Projects ----------
+  async listProjects() {
     const { rows } = await query(
-      `SELECT * FROM review_assets WHERE task_id = $1 ${readyOnly ? "AND status = 'ready'" : ''} ORDER BY version`,
-      [taskId]
+      `SELECT p.*, c.name AS client_name,
+              (SELECT COUNT(*) FROM review_items i WHERE i.project_id = p.id)::int AS item_count,
+              (SELECT a.id FROM review_assets a JOIN review_items i ON i.id = a.item_id
+                WHERE i.project_id = p.id AND a.status = 'ready' ORDER BY a.created_at DESC LIMIT 1) AS cover_id,
+              GREATEST(p.updated_at,
+                       (SELECT MAX(i.updated_at) FROM review_items i WHERE i.project_id = p.id)) AS last_activity
+         FROM review_projects p LEFT JOIN clients c ON c.id = p.client_id
+        ORDER BY last_activity DESC NULLS LAST`
+    );
+    return rows.map((r) => ({ ...toProject(r), itemCount: r.item_count, coverId: r.cover_id, lastActivity: r.last_activity }));
+  },
+
+  async getProject(id) {
+    const { rows } = await query(`${PROJECT_SELECT} WHERE p.id = $1`, [id]);
+    return toProject(rows[0]) || null;
+  },
+
+  async createProject({ name, clientId, createdBy }) {
+    const { rows } = await query(
+      'INSERT INTO review_projects (id, name, client_id, created_by) VALUES ($1, $2, $3, $4) RETURNING id',
+      [newId('rp'), name, clientId || null, createdBy]
+    );
+    return this.getProject(rows[0].id);
+  },
+
+  async updateProject(id, { name, clientId }) {
+    await query(
+      `UPDATE review_projects SET name = COALESCE($1, name),
+              client_id = CASE WHEN $2::boolean THEN $3 ELSE client_id END, updated_at = NOW()
+        WHERE id = $4`,
+      [name ?? null, clientId !== undefined, clientId || null, id]
+    );
+    return this.getProject(id);
+  },
+
+  async deleteProject(id) {
+    await query('DELETE FROM review_projects WHERE id = $1', [id]);
+  },
+
+  async touchProject(id) {
+    await query('UPDATE review_projects SET updated_at = NOW() WHERE id = $1', [id]);
+  },
+
+  // ---------- Folders ----------
+  async getFolder(id) {
+    const { rows } = await query('SELECT * FROM review_folders WHERE id = $1', [id]);
+    return toFolder(rows[0]) || null;
+  },
+
+  async listFolders(projectId, parentId) {
+    const { rows } = await query(
+      `SELECT f.*,
+              (SELECT COUNT(*) FROM review_items i WHERE i.folder_id = f.id)::int AS item_count,
+              (SELECT COUNT(*) FROM review_folders s WHERE s.parent_id = f.id)::int AS folder_count
+         FROM review_folders f
+        WHERE f.project_id = $1 AND f.parent_id IS NOT DISTINCT FROM $2
+        ORDER BY LOWER(f.name)`,
+      [projectId, parentId || null]
+    );
+    return rows.map((r) => ({ ...toFolder(r), itemCount: r.item_count, folderCount: r.folder_count }));
+  },
+
+  async allFolders(projectId) {
+    const { rows } = await query('SELECT * FROM review_folders WHERE project_id = $1 ORDER BY LOWER(name)', [projectId]);
+    return rows.map(toFolder);
+  },
+
+  // The folder and every folder inside it, at any depth.
+  async folderTreeIds(folderId) {
+    const { rows } = await query(
+      `WITH RECURSIVE t AS (SELECT id FROM review_folders WHERE id = $1
+                            UNION ALL SELECT f.id FROM review_folders f JOIN t ON f.parent_id = t.id)
+       SELECT id FROM t`,
+      [folderId]
+    );
+    return rows.map((r) => r.id);
+  },
+
+  // Root-first chain of folders down to (and including) folderId.
+  async folderPath(folderId) {
+    if (!folderId) return [];
+    const { rows } = await query(
+      `WITH RECURSIVE t AS (SELECT *, 0 AS depth FROM review_folders WHERE id = $1
+                            UNION ALL SELECT f.*, t.depth + 1 FROM review_folders f JOIN t ON f.id = t.parent_id)
+       SELECT * FROM t ORDER BY depth DESC`,
+      [folderId]
+    );
+    return rows.map(toFolder);
+  },
+
+  async createFolder({ projectId, parentId, name, createdBy }) {
+    const { rows } = await query(
+      'INSERT INTO review_folders (id, project_id, parent_id, name, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      [newId('rf'), projectId, parentId || null, name, createdBy]
+    );
+    await this.touchProject(projectId);
+    return toFolder(rows[0]);
+  },
+
+  async updateFolder(id, { name, parentId }) {
+    const { rows } = await query(
+      `UPDATE review_folders SET name = COALESCE($1, name),
+              parent_id = CASE WHEN $2::boolean THEN $3 ELSE parent_id END
+        WHERE id = $4 RETURNING *`,
+      [name ?? null, parentId !== undefined, parentId || null, id]
+    );
+    return toFolder(rows[0]);
+  },
+
+  async deleteFolder(id) {
+    await query('DELETE FROM review_folders WHERE id = $1', [id]);
+  },
+
+  // ---------- Items ----------
+  async getItem(id) {
+    const { rows } = await query('SELECT * FROM review_items WHERE id = $1', [id]);
+    return toItem(rows[0]) || null;
+  },
+
+  // Items with their summary. Filter by { projectId, folderId } (folderId null
+  // = project root), { folderIds } (several folders), { ids } or { taskId }.
+  async listItemSummaries(filter) {
+    const where = [];
+    const params = [];
+    const p = (v) => { params.push(v); return `$${params.length}`; };
+    if (filter.projectId) where.push(`i.project_id = ${p(filter.projectId)}`);
+    if ('folderId' in filter) where.push(`i.folder_id IS NOT DISTINCT FROM ${p(filter.folderId || null)}`);
+    if (filter.folderIds) where.push(`(i.folder_id = ANY(${p(filter.folderIds)})${filter.includeRoot ? ' OR i.folder_id IS NULL' : ''})`);
+    if (filter.ids) where.push(`i.id = ANY(${p(filter.ids)})`);
+    if (filter.taskId) where.push(`i.task_id = ${p(filter.taskId)}`);
+    const { rows } = await query(`${ITEM_SUMMARY} WHERE ${where.join(' AND ') || 'TRUE'} ORDER BY i.updated_at DESC`, params);
+    const latestIds = rows.map((r) => r.latest_id).filter(Boolean);
+    const latest = latestIds.length
+      ? (await query('SELECT * FROM review_assets WHERE id = ANY($1)', [latestIds])).rows.map(toAsset)
+      : [];
+    const byId = new Map(latest.map((a) => [a.id, a]));
+    return rows.map((r) => ({
+      ...toItem(r),
+      versions: r.versions || 0,
+      rounds: r.rounds || 0,
+      openComments: r.open_comments || 0,
+      latest: byId.get(r.latest_id) || null,
+      lastActivity: [r.updated_at, r.last_comment].filter(Boolean).map((d) => new Date(d)).sort((a, b) => b - a)[0]
+    }));
+  },
+
+  async createItem({ projectId, folderId, name, taskId, createdBy }) {
+    const { rows } = await query(
+      `INSERT INTO review_items (id, project_id, folder_id, name, task_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      [newId('ri'), projectId, folderId || null, name, taskId || null, createdBy]
+    );
+    return toItem(rows[0]);
+  },
+
+  async updateItem(id, fields) {
+    const sets = [];
+    const params = [];
+    const p = (v) => { params.push(v); return `$${params.length}`; };
+    if (fields.name !== undefined) sets.push(`name = ${p(fields.name)}`);
+    if (fields.label !== undefined) sets.push(`label = ${p(fields.label)}`);
+    if (fields.taskId !== undefined) sets.push(`task_id = ${p(fields.taskId || null)}`);
+    if (fields.folderId !== undefined) sets.push(`folder_id = ${p(fields.folderId || null)}`);
+    sets.push('updated_at = NOW()');
+    const { rows } = await query(`UPDATE review_items SET ${sets.join(', ')} WHERE id = ${p(id)} RETURNING *`, params);
+    return toItem(rows[0]) || null;
+  },
+
+  async touchItem(id) {
+    await query('UPDATE review_items SET updated_at = NOW() WHERE id = $1', [id]);
+  },
+
+  async deleteItem(id) {
+    await query('DELETE FROM review_items WHERE id = $1', [id]);
+  },
+
+  // Every stored file under a project / folder tree / item, for cleanup
+  // before the rows are deleted.
+  async assetsUnder({ projectId, folderIds, itemId }) {
+    let rows;
+    if (itemId) ({ rows } = await query('SELECT * FROM review_assets WHERE item_id = $1', [itemId]));
+    else if (folderIds) {
+      ({ rows } = await query(
+        'SELECT a.* FROM review_assets a JOIN review_items i ON i.id = a.item_id WHERE i.folder_id = ANY($1)', [folderIds]
+      ));
+    } else {
+      ({ rows } = await query(
+        'SELECT a.* FROM review_assets a JOIN review_items i ON i.id = a.item_id WHERE i.project_id = $1', [projectId]
+      ));
+    }
+    return rows.map(toAsset);
+  },
+
+  // ---------- Versions ----------
+  async listAssets(itemId, { readyOnly = false } = {}) {
+    const { rows } = await query(
+      `SELECT * FROM review_assets WHERE item_id = $1 ${readyOnly ? "AND status = 'ready'" : ''} ORDER BY version`,
+      [itemId]
     );
     return rows.map(toAsset);
   },
@@ -72,18 +322,18 @@ module.exports = {
     return toAsset(rows[0]) || null;
   },
 
-  // The next version number is taken inside the insert; the UNIQUE(task_id,
-  // version) constraint settles two uploads racing for the same number.
+  // The next version number is taken inside the insert; the unique
+  // (item_id, version) index settles two uploads racing for the same number.
   async createAsset(data) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         const { rows } = await query(
-          `INSERT INTO review_assets (id, task_id, version, name, size, mime_type, duration_ms, width, height, fps,
+          `INSERT INTO review_assets (id, item_id, version, name, size, mime_type, duration_ms, width, height, fps,
                                       storage_key, uploaded_by, uploaded_by_name)
-           VALUES ($1, $2, (SELECT COALESCE(MAX(version), 0) + 1 FROM review_assets WHERE task_id = $2),
+           VALUES ($1, $2, (SELECT COALESCE(MAX(version), 0) + 1 FROM review_assets WHERE item_id = $2),
                    $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
            RETURNING *`,
-          [data.id, data.taskId, data.name, data.size, data.mimeType, data.durationMs, data.width, data.height,
+          [data.id, data.itemId, data.name, data.size, data.mimeType, data.durationMs, data.width, data.height,
            data.fps, data.storageKey, data.uploadedBy, data.uploadedByName]
         );
         return toAsset(rows[0]);
@@ -119,7 +369,15 @@ module.exports = {
     return toAsset(rows[0]);
   },
 
-  // Comments
+  // How many times the client has sent this item back so far.
+  async revisionRounds(itemId) {
+    const { rows } = await query(
+      "SELECT COUNT(*)::int AS n FROM review_assets WHERE item_id = $1 AND decision = 'changes_requested'", [itemId]
+    );
+    return rows[0].n;
+  },
+
+  // ---------- Comments ----------
   async listComments(assetIds, { includeInternal = true } = {}) {
     if (!assetIds.length) return [];
     const { rows } = await query(
@@ -161,20 +419,23 @@ module.exports = {
     return rowCount > 0;
   },
 
-  // Share links
+  // ---------- Share links ----------
   async createLink(data) {
     const { rows } = await query(
-      `INSERT INTO review_links (id, task_id, password_hash, allow_download, expires_at, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [`rl${crypto.randomBytes(12).toString('base64url')}`, data.taskId, data.passwordHash || null,
-       !!data.allowDownload, data.expiresAt || null, data.createdBy]
+      `INSERT INTO review_links (id, item_id, folder_id, project_id, password_hash, allow_download, expires_at, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [`rl${crypto.randomBytes(12).toString('base64url')}`, data.itemId || null, data.folderId || null,
+       data.projectId || null, data.passwordHash || null, !!data.allowDownload, data.expiresAt || null, data.createdBy]
     );
     return toLink(rows[0]);
   },
 
-  async listLinks(taskId) {
+  // Live links that point exactly at this item, folder or project.
+  async listLinks({ itemId, folderId, projectId }) {
+    const col = itemId ? 'item_id' : folderId ? 'folder_id' : 'project_id';
     const { rows } = await query(
-      'SELECT * FROM review_links WHERE task_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC', [taskId]
+      `SELECT * FROM review_links WHERE ${col} = $1 AND revoked_at IS NULL ORDER BY created_at DESC`,
+      [itemId || folderId || projectId]
     );
     return rows.map(toLink);
   },
@@ -191,16 +452,5 @@ module.exports = {
 
   async touchLink(id) {
     await query('UPDATE review_links SET last_opened_at = NOW() WHERE id = $1', [id]);
-  },
-
-  // Counts for task lists: drafts and open client comments per task.
-  async summaryForTask(taskId) {
-    const { rows } = await query(
-      `SELECT (SELECT COUNT(*) FROM review_assets WHERE task_id = $1 AND status = 'ready')::int AS versions,
-              (SELECT COUNT(*) FROM review_comments c JOIN review_assets a ON a.id = c.asset_id
-                WHERE a.task_id = $1 AND c.resolved_at IS NULL AND c.parent_id IS NULL)::int AS open_comments`,
-      [taskId]
-    );
-    return { versions: rows[0].versions, openComments: rows[0].open_comments };
   }
 };

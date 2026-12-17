@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { 
@@ -26,11 +25,13 @@ import {
   Trash2,
   Link2,
   ExternalLink,
-  Eye,
-  Clapperboard
+  Eye
 } from 'lucide-react';
 import RequestChangesModal from './RequestChangesModal';
 import taskService from '../../services/taskService';
+import reviewService from '../../services/reviewService';
+import { Link } from 'react-router-dom';
+import { LabelPill } from '../review/workspaceUi';
 import fileService, { isProtectedFileUrl } from '../../services/fileService';
 import AddFilesModal from '../files/AddFilesModal';
 import FilePreviewModal from '../files/FilePreviewModal';
@@ -57,6 +58,15 @@ export const TaskDetailModal = ({
   const [addFiles, setAddFiles] = useState(null); // { mode, files }
   const [previewFile, setPreviewFile] = useState(null);
   const [dropActive, setDropActive] = useState(false);
+  const [reviewItems, setReviewItems] = useState([]);
+
+  // Review videos linked to this task (from the Reviews workspace).
+  useEffect(() => {
+    if (!isOpen || !task?.id) return undefined;
+    let alive = true;
+    reviewService.taskItems(task.id).then((res) => { if (alive) setReviewItems(res.items || []); }).catch(() => {});
+    return () => { alive = false; };
+  }, [isOpen, task?.id]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -234,14 +244,6 @@ export const TaskDetailModal = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <Link
-                to={`/review/${task.id}`}
-                onClick={onClose}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-ink text-[#FFFDF8] hover:bg-ink-2 text-[11.5px] font-medium"
-                title="Upload drafts and get timecoded feedback from the client"
-              >
-                <Clapperboard className="w-3.5 h-3.5" /> Review
-              </Link>
               <button
                 onClick={onClose}
                 aria-label="Close"
@@ -547,6 +549,23 @@ export const TaskDetailModal = ({
                   <span className="text-[#6F6758] text-[11px] block mb-1">Client</span>
                   <div className="font-medium text-[#17140F]">{task.clientName || 'No client'}</div>
                 </div>
+
+                {reviewItems.length > 0 && (
+                  <div className="pt-2">
+                    <span className="text-[#6F6758] text-[11px] block mb-1">Review videos</span>
+                    <ul className="space-y-1.5">
+                      {reviewItems.map((it) => (
+                        <li key={it.id}>
+                          <Link to={`/reviews/item/${it.id}`} onClick={onClose} className="flex items-center gap-2 font-medium text-[#17140F] hover:underline">
+                            <span className="truncate">{it.name}</span>
+                            <span className="font-mono text-[10px] text-mute shrink-0">v{it.latest?.version || it.versions}</span>
+                          </Link>
+                          <LabelPill label={it.label} className="mt-0.5" />
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
                 <div className="pt-2">
                   <span className="text-[#6F6758] text-[11px] block mb-1">Deadline</span>
