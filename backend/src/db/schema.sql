@@ -261,3 +261,48 @@ ALTER TABLE clients ADD COLUMN IF NOT EXISTS revision_fee TEXT NOT NULL DEFAULT 
 
 -- Where a notification opens when it isn't about a task (e.g. a review item).
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS link TEXT;
+
+-- People @mentioned in a review comment, as [{ "id": ..., "name": ... }].
+ALTER TABLE review_comments ADD COLUMN IF NOT EXISTS mentions JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+-- Smaller copies of each version (1080p / 720p / 540p) and a poster frame,
+-- made by the transcode worker (worker.js). Each row is also the job: the
+-- worker claims 'queued' rows. storage_mode keeps a worker on someone's
+-- computer from picking up jobs whose files live in R2, and the other way round.
+CREATE TABLE IF NOT EXISTS review_renditions (
+  id           TEXT PRIMARY KEY,
+  asset_id     TEXT NOT NULL REFERENCES review_assets(id) ON DELETE CASCADE,
+  kind         TEXT NOT NULL CHECK (kind IN ('1080p', '720p', '540p', 'poster')),
+  storage_mode TEXT NOT NULL DEFAULT 'r2',
+  status       TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'processing', 'ready', 'failed')),
+  size         BIGINT,
+  width        INTEGER,
+  height       INTEGER,
+  attempts     INTEGER NOT NULL DEFAULT 0,
+  error        TEXT,
+  locked_at    TIMESTAMPTZ,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (asset_id, kind)
+);
+CREATE INDEX IF NOT EXISTS review_renditions_queue_idx ON review_renditions (status, storage_mode, created_at);
+
+-- Rate limits shared by every server copy (Vercel runs many). Keys are
+-- SHA-256 hashes, so no email or IP address is stored here.
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key          TEXT PRIMARY KEY,
+  count        INTEGER NOT NULL DEFAULT 0,
+  window_start TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS rate_limits_window_idx ON rate_limits (window_start);
+
+-- Lookups that grow with traffic.
+CREATE INDEX IF NOT EXISTS notifications_unread_idx ON notifications (recipient_id) WHERE read = FALSE;
+CREATE INDEX IF NOT EXISTS tasks_status_idx ON tasks (status);
+CREATE INDEX IF NOT EXISTS tasks_deadline_idx ON tasks (deadline);
+CREATE INDEX IF NOT EXISTS task_activity_recent_idx ON task_activity (occurred_at DESC);
+CREATE INDEX IF NOT EXISTS review_links_item_idx ON review_links (item_id);
+CREATE INDEX IF NOT EXISTS review_links_folder_idx ON review_links (folder_id);
+CREATE INDEX IF NOT EXISTS review_links_project_idx ON review_links (project_id);
+CREATE INDEX IF NOT EXISTS review_items_updated_idx ON review_items (project_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS review_comments_parent_idx ON review_comments (parent_id);

@@ -229,6 +229,12 @@ To start fresh, either:
   each extra one. Every "Request changes" counts as one revision; the client is
   warned before their last free one and before a billable one, and the team sees
   billable revisions on the video.
+- **Compare** two versions side by side or with a wipe, in sync, frame by frame.
+- **@mentions** in comments suggest team members and notify them.
+- **Live updates:** comments, uploads and decisions appear on open pages
+  straight away (see "Live updates" below).
+- **Downloads in 1080p / 720p / 540p** and poster thumbnails, made by the
+  transcode worker (see "Transcode worker" below).
 
 - **On your computer** drafts are stored in `backend/uploads/review`, so it
   works with no setup.
@@ -256,6 +262,30 @@ To switch it on:
 4. Optional: add a lifecycle rule to abort incomplete multipart uploads after 1 day.
 5. In Vercel, add `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and
    `R2_BUCKET` to the project's environment variables, then redeploy.
+
+### Transcode worker (smaller copies and posters)
+
+After each upload the API queues smaller copies (only sizes below the
+original) and a poster frame. A worker with FFmpeg makes them:
+
+- **On your computer** `npm run dev` runs the worker in the background when
+  FFmpeg is installed (`REVIEW_WORKER=off` turns it off).
+- **In production** Vercel can't run FFmpeg. Run `npm run worker` (in
+  `backend/`) on any always-on machine with FFmpeg and the same `DATABASE_URL`,
+  `JWT_SECRET` and `R2_*` settings, or deploy `backend/Dockerfile.worker` to
+  Railway, Render, Fly.io or a small VPS. It needs no open port. A worker only
+  takes jobs for the storage it can reach (R2 or local disk).
+
+Until a worker has run, videos still play and download in their original size.
+
+### Live updates
+
+Pages update the moment someone comments, uploads or decides:
+
+- **Locally** the API streams the updates itself.
+- **On Vercel** add `ABLY_API_KEY` (a free Ably account is plenty; use a key
+  with *publish* and *subscribe* rights) and redeploy. Without it, pages
+  refresh every few seconds instead.
 
 Drafts should be browser-playable (H.264 MP4 is safest). ProRes and some HEVC
 files can't be played in Chrome; the upload dialog checks this before uploading.

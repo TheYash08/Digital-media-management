@@ -127,8 +127,15 @@ const storedSize = async (key) => {
   return (await fs.promises.stat(localPath(key))).size;
 };
 
-// A short-lived link the <video> element can play (and seek) from.
-const playbackUrl = async (key, { assetId, download = false, fileName = 'draft.mp4', ttlSeconds = 4 * 3600 } = {}) => {
+// Smaller copies made by the transcode worker sit next to the original:
+// "<key>.720p.mp4", "<key>.poster.jpg".
+const RENDITION_KINDS = ['1080p', '720p', '540p', 'poster'];
+const renditionKey = (key, kind) => (kind === 'poster' ? `${key}.poster.jpg` : `${key}.${kind}.mp4`);
+
+// A short-lived link the <video> element can play (and seek) from. `variant`
+// picks a smaller copy (or the poster) instead of the original.
+const playbackUrl = async (key, { assetId, download = false, fileName = 'draft.mp4', ttlSeconds = 4 * 3600, variant = '' } = {}) => {
+  if (variant) key = renditionKey(key, variant);
   if (mode() === 'r2') {
     const { GetObjectCommand } = require('@aws-sdk/client-s3');
     return presign(new GetObjectCommand({
@@ -138,7 +145,41 @@ const playbackUrl = async (key, { assetId, download = false, fileName = 'draft.m
   }
   const exp = Date.now() + ttlSeconds * 1000;
   const d = download ? 1 : 0;
+  if (variant) {
+    return `/api/review-media/${encodeURIComponent(assetId)}?d=${d}&v=${variant}&exp=${exp}&sig=${sign(`media:${assetId}:${d}:${variant}:${exp}`)}`;
+  }
   return `/api/review-media/${encodeURIComponent(assetId)}?d=${d}&exp=${exp}&sig=${sign(`media:${assetId}:${d}:${exp}`)}`;
+};
+
+// Where FFmpeg reads the original from: a file on disk, or a signed R2 link
+// (FFmpeg reads over HTTPS with range requests, so nothing is downloaded twice).
+const sourceFor = async (key) => {
+  if (mode() === 'r2') {
+    const { GetObjectCommand } = require('@aws-sdk/client-s3');
+    return presign(new GetObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key }), 12 * 3600);
+  }
+  return localPath(key);
+};
+
+// Store a finished file (a smaller copy or a poster) under `key`.
+const putFile = async (key, filePath, contentType) => {
+  if (mode() === 'r2') {
+    const { PutObjectCommand } = require('@aws-sdk/client-s3');
+    const { size } = await fs.promises.stat(filePath);
+    await r2().send(new PutObjectCommand({
+      Bucket: process.env.R2_BUCKET, Key: key, Body: fs.createReadStream(filePath), ContentLength: size, ContentType: contentType
+    }));
+    return size;
+  }
+  await fs.promises.mkdir(LOCAL_DIR, { recursive: true });
+  await fs.promises.copyFile(filePath, localPath(key));
+  return (await fs.promises.stat(localPath(key))).size;
+};
+
+// Remove the original and every smaller copy made from it.
+const removeWithRenditions = async ({ key, uploadId, status }) => {
+  await remove({ key, uploadId, status });
+  if (status === 'ready') await Promise.all(RENDITION_KINDS.map((k) => remove({ key: renditionKey(key, k), status: 'ready' })));
 };
 
 const remove = async ({ key, uploadId, status }) => {
@@ -159,6 +200,6 @@ const remove = async ({ key, uploadId, status }) => {
 };
 
 module.exports = {
-  mode, maxBytes, startUpload, writeLocalPart, completeUpload, storedSize, playbackUrl, remove,
-  localPath, partSizeFor, VideoStorageUnavailableError
+  mode, maxBytes, startUpload, writeLocalPart, completeUpload, storedSize, playbackUrl, remove, removeWithRenditions,
+  localPath, partSizeFor, sourceFor, putFile, renditionKey, RENDITION_KINDS, VideoStorageUnavailableError
 };

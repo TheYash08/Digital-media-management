@@ -49,6 +49,7 @@ app.use('/api/files', filesRoutes);
 app.use('/api/reviews', reviewRoutes.team);
 app.use('/api/review-links/:token', reviewRoutes.client);
 app.use('/api/review-media', reviewRoutes.media);
+app.get('/api/realtime/stream', require('./src/services/realtime').streamHandler);
 
 // Health Check
 app.get('/api/health', async (req, res) => {

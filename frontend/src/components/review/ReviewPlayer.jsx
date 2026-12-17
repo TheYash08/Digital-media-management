@@ -5,6 +5,8 @@ import {
   Check, CornerDownRight, MessageSquare, Lock, Download, X, Clock, Keyboard
 } from 'lucide-react';
 import { timecode, shortTime, contentRect, paintStrokes, DRAW_COLORS } from './reviewUtils';
+import { MentionTextarea, mentionIds, renderBody } from './mentions';
+import { formatFileSize } from '../../services/fileService';
 
 const isTyping = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
 
@@ -13,7 +15,8 @@ const isTyping = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAR
 //
 // viewer: { kind: 'team' | 'guest', name, canResolve, allowInternal, canDelete(comment) }
 export const ReviewPlayer = ({
-  assets, activeAssetId, onSelectAsset, comments, viewer, onPost, onResolve, onDelete, topRight, sidebarTop
+  assets, activeAssetId, onSelectAsset, comments, viewer, onPost, onResolve, onDelete, topRight, sidebarTop,
+  people = [] // team members who can be @mentioned (team view only)
 }) => {
   const asset = assets.find((a) => a.id === activeAssetId) || assets[assets.length - 1];
   const fps = asset?.fps || 30;
@@ -53,16 +56,34 @@ export const ReviewPlayer = ({
   const [hover, setHover] = useState(null); // { x, ms, comment }
   const [showKeys, setShowKeys] = useState(false);
 
-  // Keep the first signed URL for each draft so polling (which hands out
-  // fresh URLs) doesn't reload the video mid-review.
+  // Playback quality: the original, or a smaller copy made by the worker
+  // (smoother on slow connections). Falls back to the original.
+  const [quality, setQuality] = useState('original');
+  const readyCopies = (asset?.renditions || []).filter((r) => r.status === 'ready' && r.playbackUrl);
+  const current = quality === 'original' ? null : readyCopies.find((r) => r.kind === quality);
+  const freshUrl = current ? current.playbackUrl : asset?.playbackUrl;
+  const cacheKey = `${asset?.id}:${current ? quality : 'original'}`;
+  const resumeAt = useRef(null);
+
+  // Keep the first signed URL for each version/quality so polling (which
+  // hands out fresh URLs) doesn't reload the video mid-review.
   const src = useMemo(() => {
-    if (!asset?.playbackUrl) return null;
-    if (!srcCache.current.has(asset.id)) srcCache.current.set(asset.id, asset.playbackUrl);
-    return srcCache.current.get(asset.id);
-  }, [asset?.id, asset?.playbackUrl]);
+    if (!freshUrl) return null;
+    if (!srcCache.current.has(cacheKey)) srcCache.current.set(cacheKey, freshUrl);
+    return srcCache.current.get(cacheKey);
+  }, [cacheKey, freshUrl]);
+
+  const changeQuality = (q) => {
+    const v = videoRef.current;
+    resumeAt.current = v ? { t: v.currentTime, play: !v.paused } : null;
+    setQuality(q);
+  };
+  const [showDownloads, setShowDownloads] = useState(false);
 
   // Reset when switching versions.
   useEffect(() => {
+    setQuality('original');
+    setShowDownloads(false);
     setTimeMs(0);
     setPlaying(false);
     setActiveId(null);
@@ -278,7 +299,8 @@ export const ReviewPlayer = ({
         assetId: asset.id, body,
         timeMs: pinTime ? Math.round(timeMs) : null,
         drawing: draft.length ? { strokes: draft } : null,
-        internal: viewer.allowInternal ? internal : false
+        internal: viewer.allowInternal ? internal : false,
+        mentions: mentionIds(body, people)
       });
       setText('');
       setDraft([]);
@@ -295,7 +317,7 @@ export const ReviewPlayer = ({
     const body = replyText.trim();
     if (!body) return;
     try {
-      await onPost({ assetId: asset.id, body, parentId: parent.id });
+      await onPost({ assetId: asset.id, body, parentId: parent.id, mentions: mentionIds(body, people) });
       setReplyText('');
       setReplyTo(null);
     } catch (err) {
@@ -326,10 +348,43 @@ export const ReviewPlayer = ({
           </select>
           <span className="truncate text-[12px] text-[#FFFDF8]/55 hidden sm:inline">{asset.name}</span>
           <div className="ml-auto flex items-center gap-1.5">
+            {asset.processing && (
+              <span className="hidden sm:inline text-[11px] text-[#FFFDF8]/50" title="Smaller copies are being made">Preparing copies…</span>
+            )}
+            {readyCopies.length > 0 && (
+              <select value={current ? quality : 'original'} onChange={(e) => changeQuality(e.target.value)} aria-label="Playback quality"
+                className="bg-white/[0.08] border border-white/10 rounded-md text-[12px] px-1.5 py-1 focus:outline-none focus:border-white/40">
+                <option value="original" className="text-ink">Original{asset.height ? ` (${Math.min(asset.width, asset.height)}p)` : ''}</option>
+                {readyCopies.map((r) => <option key={r.kind} value={r.kind} className="text-ink">{r.kind}</option>)}
+              </select>
+            )}
             {asset.downloadUrl && (
-              <a href={asset.downloadUrl} className="p-1.5 rounded-md text-[#FFFDF8]/70 hover:text-white hover:bg-white/10" title="Download this version" aria-label="Download this version">
-                <Download className="w-4 h-4" />
-              </a>
+              <div className="relative">
+                <button type="button" onClick={() => setShowDownloads((o) => !o)} aria-expanded={showDownloads}
+                  className="p-1.5 rounded-md text-[#FFFDF8]/70 hover:text-white hover:bg-white/10" title="Download this version" aria-label="Download this version">
+                  <Download className="w-4 h-4" />
+                </button>
+                {showDownloads && (
+                  <div className="absolute right-0 top-full mt-1 z-30 w-56 bg-card text-ink border border-line rounded-lg shadow-lg py-1 text-[12.5px]"
+                    onMouseLeave={() => setShowDownloads(false)}>
+                    <div className="px-3 py-1 eyebrow">Download v{asset.version}</div>
+                    <a href={asset.downloadUrl} onClick={() => setShowDownloads(false)} className="flex items-center justify-between px-3 py-1.5 hover:bg-paper-2">
+                      <span>Original{asset.height ? ` · ${Math.min(asset.width, asset.height)}p` : ''}</span>
+                      <span className="text-faint text-[11px]">{asset.size ? formatFileSize(asset.size) : ''}</span>
+                    </a>
+                    {(asset.renditions || []).map((r) => (r.status === 'ready' && r.downloadUrl ? (
+                      <a key={r.kind} href={r.downloadUrl} onClick={() => setShowDownloads(false)} className="flex items-center justify-between px-3 py-1.5 hover:bg-paper-2">
+                        <span>{r.kind} · MP4</span>
+                        <span className="text-faint text-[11px]">{r.size ? formatFileSize(r.size) : ''}</span>
+                      </a>
+                    ) : (
+                      <div key={r.kind} className="flex items-center justify-between px-3 py-1.5 text-faint">
+                        <span>{r.kind}</span><span className="text-[11px]">Preparing…</span>
+                      </div>
+                    )))}
+                  </div>
+                )}
+              </div>
             )}
             {topRight}
           </div>
@@ -341,7 +396,7 @@ export const ReviewPlayer = ({
         >
           {src ? (
             <video
-              key={asset.id}
+              key={cacheKey}
               ref={videoRef}
               src={src}
               className="w-full h-full object-contain"
@@ -351,11 +406,21 @@ export const ReviewPlayer = ({
               onPlay={() => setPlaying(true)}
               onPause={() => { setPlaying(false); setTimeMs(Math.round((video()?.currentTime || 0) * 1000)); }}
               onSeeked={() => setTimeMs(Math.round((video()?.currentTime || 0) * 1000))}
-              onLoadedMetadata={(e) => { if (!asset.durationMs) setDurationMs(Math.round(e.currentTarget.duration * 1000)); measure(); }}
+              onLoadedMetadata={(e) => {
+                if (!asset.durationMs) setDurationMs(Math.round(e.currentTarget.duration * 1000));
+                measure();
+                // Pick up where we were after switching quality.
+                if (resumeAt.current) {
+                  const { t, play } = resumeAt.current;
+                  resumeAt.current = null;
+                  e.currentTarget.currentTime = t;
+                  if (play) e.currentTarget.play().catch(() => {});
+                }
+              }}
               onEnded={() => setPlaying(false)}
               onError={() => {
-                if (asset.playbackUrl && srcCache.current.get(asset.id) !== asset.playbackUrl) {
-                  srcCache.current.set(asset.id, asset.playbackUrl); // link expired: take the fresh one
+                if (freshUrl && srcCache.current.get(cacheKey) !== freshUrl) {
+                  srcCache.current.set(cacheKey, freshUrl); // link expired: take the fresh one
                   setVideoError('');
                   video()?.load();
                 } else {
@@ -558,7 +623,7 @@ export const ReviewPlayer = ({
                       )}
                       {c.drawing && <span className="inline-flex items-center gap-0.5 text-[10px] text-mute"><PenLine className="w-2.5 h-2.5" />Drawing</span>}
                     </div>
-                    <p className="mt-1.5 text-[13px] text-ink whitespace-pre-wrap break-words">{c.body}</p>
+                    <p className="mt-1.5 text-[13px] text-ink whitespace-pre-wrap break-words">{renderBody(c.body, c.mentions)}</p>
                     <div className="mt-1.5 flex items-center gap-3 text-[11.5px]">
                       <button onClick={() => { setReplyTo(replyTo === c.id ? null : c.id); setReplyText(''); }} className="text-mute hover:text-ink font-medium">Reply</button>
                       {viewer.canResolve && (
@@ -586,7 +651,7 @@ export const ReviewPlayer = ({
                                 <button onClick={() => onDelete(r)} className="text-faint hover:text-signal-600 ml-auto" aria-label="Delete reply"><X className="w-3 h-3" /></button>
                               )}
                             </div>
-                            <p className="text-ink whitespace-pre-wrap break-words">{r.body}</p>
+                            <p className="text-ink whitespace-pre-wrap break-words">{renderBody(r.body, r.mentions)}</p>
                           </li>
                         ))}
                       </ul>
@@ -594,7 +659,8 @@ export const ReviewPlayer = ({
                     {replyTo === c.id && (
                       <form onSubmit={(e) => { e.preventDefault(); submitReply(c); }} className="mt-2 flex items-start gap-1.5">
                         <CornerDownRight className="w-3.5 h-3.5 text-faint mt-2" />
-                        <textarea
+                        <MentionTextarea
+                          people={people}
                           autoFocus
                           value={replyText}
                           onChange={(e) => setReplyText(e.target.value)}
@@ -634,7 +700,8 @@ export const ReviewPlayer = ({
               </label>
             )}
           </div>
-          <textarea
+          <MentionTextarea
+            people={people}
             ref={textRef}
             value={text}
             onChange={(e) => { setText(e.target.value); setPostError(''); }}
@@ -642,7 +709,7 @@ export const ReviewPlayer = ({
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit(e); if (e.key === 'Escape') e.currentTarget.blur(); }}
             rows={2}
             maxLength={2000}
-            placeholder={`Comment at ${shortTime(timeMs)}… (C)`}
+            placeholder={`Comment at ${shortTime(timeMs)}…${people.length ? ' Type @ to mention someone.' : ''} (C)`}
             aria-label="Write a comment"
             className="w-full text-[13px] px-3 py-2 rounded-lg border border-line bg-card focus:outline-none focus:border-ink/50 resize-none"
           />

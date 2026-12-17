@@ -47,6 +47,28 @@ export const TaskDetailModal = ({
   onTaskUpdated,
   onTaskDeleted
 }) => {
+  // Task lists only carry counts, so the comments, files and history are
+  // loaded when the task is opened. A task passed in after an edit already
+  // has them.
+  const taskProp = task;
+  const [detail, setDetail] = useState(null);
+  const hasArrays = Array.isArray(taskProp?.comments);
+  useEffect(() => {
+    if (!isOpen || !taskProp?.id || hasArrays) return undefined;
+    let alive = true;
+    taskService.getTaskById(taskProp.id)
+      .then((res) => { if (alive && res.task) setDetail(res.task); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [isOpen, taskProp?.id, hasArrays]);
+  // eslint-disable-next-line no-param-reassign
+  task = hasArrays || !taskProp
+    ? taskProp
+    : detail && detail.id === taskProp.id
+      ? { ...taskProp, comments: detail.comments, attachments: detail.attachments, activity: detail.activity }
+      : taskProp;
+  const detailsLoading = !hasArrays && !(detail && detail.id === taskProp?.id);
+
   const { user, isOwner, isManager, isEmployee } = useAuth();
   const { showToast } = useNotifications();
   const [activeTab, setActiveTab] = useState('comments'); // 'comments' | 'attachments' | 'history'
@@ -282,7 +304,7 @@ export const TaskDetailModal = ({
                     }`}
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Comments ({task.comments?.length || 0})</span>
+                    <span>Comments ({task.comments?.length ?? task.commentCount ?? 0})</span>
                   </button>
 
                   <button
@@ -294,7 +316,7 @@ export const TaskDetailModal = ({
                     }`}
                   >
                     <Paperclip className="w-3.5 h-3.5" />
-                    <span>Files & Attachments ({task.attachments?.length || 0})</span>
+                    <span>Files & Attachments ({task.attachments?.length ?? task.attachmentCount ?? 0})</span>
                   </button>
 
                   <button
@@ -314,7 +336,9 @@ export const TaskDetailModal = ({
                 {activeTab === 'comments' && (
                   <div className="space-y-3">
                     <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                      {(!task.comments || task.comments.length === 0) ? (
+                      {detailsLoading ? (
+                        <p className="text-[12px] text-mute py-6 text-center">Loading comments…</p>
+                      ) : (!task.comments || task.comments.length === 0) ? (
                         <p className="text-xs text-[#6F6758] py-3 text-center">No comments yet.</p>
                       ) : (
                         task.comments.map((com) => (

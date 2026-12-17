@@ -42,43 +42,50 @@ export const RevisionBadge = ({ rounds, free, compact = false }) => {
   );
 };
 
-// Thumbnail of the newest version that scrubs through the video as the mouse
-// moves across it, like Frame.io. The browser fetches only the frames it
-// needs (range requests), so no separate thumbnail files are made.
+// Thumbnail of the newest version. Shows the poster frame (made by the
+// transcode worker) when there is one, and scrubs through the video as the
+// mouse moves across it, like Frame.io. The video is only loaded on hover
+// when a poster exists, so big folders stay light.
 export const VideoThumb = ({ asset, className = '', badge = null }) => {
   const ref = useRef(null);
   const [failed, setFailed] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const [pos, setPos] = useState(null);
   const portrait = asset && asset.height > asset.width;
+  const fit = portrait ? 'object-contain' : 'object-cover';
+  const showVideo = asset?.playbackUrl && !failed && (!asset.posterUrl || hovered);
 
   const onMove = (e) => {
-    const v = ref.current;
-    if (!v || !v.duration || !Number.isFinite(v.duration)) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = Math.min(Math.max((e.clientX - rect.left) / rect.width, 0), 0.999);
     setPos(ratio);
-    v.currentTime = ratio * v.duration;
+    const v = ref.current;
+    if (v && v.duration && Number.isFinite(v.duration)) v.currentTime = ratio * v.duration;
   };
   const onLeave = () => {
     setPos(null);
+    setHovered(false);
     if (ref.current && ref.current.duration) ref.current.currentTime = Math.min(0.5, ref.current.duration / 2);
   };
 
   return (
-    <div className={`relative aspect-video bg-ink overflow-hidden ${className}`} onMouseMove={onMove} onMouseLeave={onLeave}>
-      {asset?.playbackUrl && !failed ? (
+    <div className={`relative aspect-video bg-ink overflow-hidden ${className}`}
+      onMouseEnter={() => setHovered(true)} onMouseMove={onMove} onMouseLeave={onLeave}>
+      {asset?.posterUrl && <img src={asset.posterUrl} alt="" loading="lazy" className={`absolute inset-0 w-full h-full ${fit}`} />}
+      {showVideo ? (
         <video
           ref={ref}
           src={`${asset.playbackUrl}#t=0.5`}
           preload="metadata"
           muted
           playsInline
+          onLoadedMetadata={(e) => { if (pos !== null && e.currentTarget.duration) e.currentTarget.currentTime = pos * e.currentTarget.duration; }}
           onError={() => setFailed(true)}
-          className={`absolute inset-0 w-full h-full pointer-events-none ${portrait ? 'object-contain' : 'object-cover'}`}
+          className={`absolute inset-0 w-full h-full pointer-events-none ${fit}`}
         />
-      ) : (
+      ) : !asset?.posterUrl ? (
         <div className="absolute inset-0 flex items-center justify-center text-white/30"><Film className="w-8 h-8" /></div>
-      )}
+      ) : null}
       {asset && <span className="absolute top-2 left-2 font-mono text-[10px] px-1.5 py-0.5 rounded bg-black/70 text-white">v{asset.version}</span>}
       {badge && <span className="absolute top-2 right-2">{badge}</span>}
       {asset?.durationMs ? (

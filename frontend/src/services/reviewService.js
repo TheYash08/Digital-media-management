@@ -3,6 +3,8 @@ import api, { request } from './api';
 // ---------- Team ----------
 export const reviewService = {
   status: () => api.get('/reviews/status'),
+  people: () => api.get('/reviews/people'),
+  live: (params) => api.get('/reviews/live', params, { retries: 0 }),
   // Projects and folders
   projects: () => api.get('/reviews/projects', {}, { retries: 0 }),
   createProject: (data) => api.post('/reviews/projects', data),
@@ -46,6 +48,7 @@ export const guestService = {
   startSession: (token, data) => request(`/review-links/${encodeURIComponent(token)}/session`, {
     method: 'POST', body: JSON.stringify(data), headers: { Authorization: '' }
   }),
+  live: (token) => request(`/review-links/${encodeURIComponent(token)}/live`, { method: 'GET', headers: guestHeaders(token), retries: 0 }),
   contents: (token) => request(`/review-links/${encodeURIComponent(token)}/contents`, { method: 'GET', headers: guestHeaders(token), retries: 0 }),
   review: (token, itemId) => request(`/review-links/${encodeURIComponent(token)}/review${itemId ? `?item=${encodeURIComponent(itemId)}` : ''}`, { method: 'GET', headers: guestHeaders(token), retries: 0 }),
   addComment: (token, data) => request(`/review-links/${encodeURIComponent(token)}/comments`, {

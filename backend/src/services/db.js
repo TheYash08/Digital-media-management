@@ -46,6 +46,11 @@ const toTask = (r) => r && ({
     attachments: r.attachments || [],
     comments: r.comments || [],
     activity: r.activity || []
+  }),
+  // List rows carry counts instead of the full comment/attachment arrays.
+  ...(r.comment_count !== undefined && {
+    commentCount: r.comment_count,
+    attachmentCount: r.attachment_count
   })
 });
 
@@ -270,6 +275,37 @@ const fetchTask = async (q, id) => {
   return toTask(rows[0]) || null;
 };
 
+// WHERE clauses for task lists: who may see what, then the filters.
+// Adds its values to `params` and returns the conditions.
+const taskWhere = (filter, params) => {
+  const where = [];
+  const p = (value) => { params.push(value); return `$${params.length}`; };
+  if (filter.role === 'employee' && filter.userId) {
+    where.push(`t.assigned_to = ${p(filter.userId)}`);
+  } else if (filter.role === 'manager' && filter.userId) {
+    const me = p(filter.userId);
+    where.push(`(t.manager_id = ${me} OR t.created_by = ${me}
+                 OR t.assigned_to IN (SELECT id FROM users WHERE manager_id = ${me}))`);
+  }
+  if (filter.status) where.push(`LOWER(t.status) = LOWER(${p(filter.status)})`);
+  if (filter.urgency) where.push(`LOWER(t.urgency) = LOWER(${p(filter.urgency)})`);
+  if (filter.type) where.push(`LOWER(t.type) = LOWER(${p(filter.type)})`);
+  if (filter.assignedTo) where.push(`t.assigned_to = ${p(filter.assignedTo)}`);
+  if (filter.managerId) where.push(`t.manager_id = ${p(filter.managerId)}`);
+  if (filter.clientId === 'none') where.push('t.client_id IS NULL');
+  else if (filter.clientId) where.push(`t.client_id = ${p(filter.clientId)}`);
+  if (filter.search) {
+    const s = p(filter.search.toLowerCase());
+    where.push(`(POSITION(${s} IN LOWER(t.title)) > 0 OR POSITION(${s} IN LOWER(t.description)) > 0)`);
+  }
+  // One calendar day in the viewer's time zone, sent as an ISO range.
+  if (filter.dateFrom && filter.dateTo) {
+    const col = filter.dateBy === 'added' ? 't.created_at' : 't.deadline';
+    where.push(`${col} >= ${p(filter.dateFrom)} AND ${col} < ${p(filter.dateTo)}`);
+  }
+  return where;
+};
+
 // ---------- Public API ----------
 
 const db = {
@@ -365,36 +401,105 @@ const db = {
   },
 
   // Tasks. Pass { details: false } to skip comments/attachments/activity.
-  async getTasks(filter = {}, { details = true } = {}) {
-    const where = [];
+  // Tasks visible to filter.role/userId, newest first.
+  //   details: true      -> each task with its comments, attachments and activity
+  //   details: false     -> plain rows
+  //   details: 'summary' -> plain rows plus comment/attachment counts (task lists)
+  //   limit/offset       -> one page
+  async getTasks(filter = {}, { details = true, limit, offset = 0 } = {}) {
     const params = [];
-    const p = (value) => { params.push(value); return `$${params.length}`; };
-
-    if (filter.role === 'employee' && filter.userId) {
-      where.push(`t.assigned_to = ${p(filter.userId)}`);
-    } else if (filter.role === 'manager' && filter.userId) {
-      const me = p(filter.userId);
-      where.push(`(t.manager_id = ${me} OR t.created_by = ${me}
-                   OR t.assigned_to IN (SELECT id FROM users WHERE manager_id = ${me}))`);
+    const where = taskWhere(filter, params);
+    const base = details === true
+      ? TASK_WITH_DETAILS
+      : details === 'summary'
+        ? `SELECT t.*, ${CLIENT_NAME},
+                  (SELECT COUNT(*) FROM task_comments c WHERE c.task_id = t.id)::int AS comment_count,
+                  (SELECT COUNT(*) FROM task_attachments a WHERE a.task_id = t.id)::int AS attachment_count
+             FROM tasks t`
+        : `SELECT t.*, ${CLIENT_NAME} FROM tasks t`;
+    let page = '';
+    if (Number.isInteger(limit) && limit > 0) {
+      params.push(limit, Math.max(0, offset | 0));
+      page = ` LIMIT $${params.length - 1} OFFSET $${params.length}`;
     }
-    if (filter.status) where.push(`LOWER(t.status) = LOWER(${p(filter.status)})`);
-    if (filter.urgency) where.push(`LOWER(t.urgency) = LOWER(${p(filter.urgency)})`);
-    if (filter.type) where.push(`LOWER(t.type) = LOWER(${p(filter.type)})`);
-    if (filter.assignedTo) where.push(`t.assigned_to = ${p(filter.assignedTo)}`);
-    if (filter.managerId) where.push(`t.manager_id = ${p(filter.managerId)}`);
-    if (filter.clientId === 'none') where.push('t.client_id IS NULL');
-    else if (filter.clientId) where.push(`t.client_id = ${p(filter.clientId)}`);
-    if (filter.search) {
-      const s = p(filter.search.toLowerCase());
-      where.push(`(POSITION(${s} IN LOWER(t.title)) > 0 OR POSITION(${s} IN LOWER(t.description)) > 0)`);
-    }
-
-    const base = details ? TASK_WITH_DETAILS : `SELECT t.*, ${CLIENT_NAME} FROM tasks t`;
     const { rows } = await query(
-      `${base} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY t.created_at DESC, t.id`,
+      `${base} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY t.created_at DESC, t.id${page}`,
       params
     );
     return rows.map(toTask);
+  },
+
+  // How many tasks match, and how many per status (ignoring the status filter,
+  // so the Tasks page tabs show their own counts).
+  async countTasks(filter = {}) {
+    const params = [];
+    const where = taskWhere({ ...filter, status: undefined }, params);
+    const { rows } = await query(
+      `SELECT t.status, COUNT(*)::int AS n FROM tasks t ${where.length ? 'WHERE ' + where.join(' AND ') : ''} GROUP BY t.status`,
+      params
+    );
+    const byStatus = Object.fromEntries(rows.map((r) => [r.status, r.n]));
+    const all = rows.reduce((sum, r) => sum + r.n, 0);
+    return { all, byStatus, total: filter.status ? (byStatus[filter.status] || 0) : all };
+  },
+
+  // Numbers for the dashboards, computed in the database.
+  async taskStats(filter = {}) {
+    const params = [];
+    const where = taskWhere(filter, params);
+    const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
+    const { rows } = await query(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE status = 'not_started')::int AS not_started,
+              COUNT(*) FILTER (WHERE status = 'in_progress')::int AS in_progress,
+              COUNT(*) FILTER (WHERE status = 'shared_for_approval')::int AS shared_for_approval,
+              COUNT(*) FILTER (WHERE status = 'changes_requested')::int AS changes_requested,
+              COUNT(*) FILTER (WHERE status = 'finished')::int AS finished,
+              COUNT(*) FILTER (WHERE status <> 'finished' AND deadline < NOW())::int AS overdue,
+              COUNT(*) FILTER (WHERE status <> 'finished' AND urgency = 'high')::int AS urgent,
+              COUNT(*) FILTER (WHERE urgency = 'low')::int AS u_low,
+              COUNT(*) FILTER (WHERE urgency = 'medium')::int AS u_medium,
+              COUNT(*) FILTER (WHERE urgency = 'high')::int AS u_high,
+              COUNT(*) FILTER (WHERE type = 'video_editing')::int AS t_video,
+              COUNT(*) FILTER (WHERE type = 'graphic_design')::int AS t_graphic,
+              COUNT(*) FILTER (WHERE type = 'motion_graphics')::int AS t_motion
+         FROM tasks t ${w}`,
+      params
+    );
+    return rows[0];
+  },
+
+  // Per person: total, active, waiting for approval, finished and overdue tasks.
+  async workloadByAssignee() {
+    const { rows } = await query(
+      `SELECT assigned_to,
+              COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE status <> 'finished')::int AS active,
+              COUNT(*) FILTER (WHERE status = 'shared_for_approval')::int AS review,
+              COUNT(*) FILTER (WHERE status = 'finished')::int AS completed,
+              COUNT(*) FILTER (WHERE status <> 'finished' AND deadline < NOW())::int AS overdue
+         FROM tasks GROUP BY assigned_to`
+    );
+    return new Map(rows.map((r) => [r.assigned_to, r]));
+  },
+
+  // The latest activity across the tasks this person can see.
+  async recentActivity(filter = {}, limit = 15) {
+    const params = [];
+    const where = taskWhere(filter, params);
+    params.push(limit);
+    const { rows } = await query(
+      `SELECT act.id, act.user_id, act.user_name, act.action, act.message, act.occurred_at,
+              t.id AS task_id, t.title AS task_title
+         FROM task_activity act JOIN tasks t ON t.id = act.task_id
+        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+        ORDER BY act.occurred_at DESC, act.id DESC LIMIT $${params.length}`,
+      params
+    );
+    return rows.map((r) => ({
+      id: r.id, userId: r.user_id, userName: r.user_name, action: r.action, message: r.message,
+      timestamp: r.occurred_at, taskId: r.task_id, taskTitle: r.task_title
+    }));
   },
 
   async getTaskById(id) {

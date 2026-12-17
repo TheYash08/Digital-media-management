@@ -10,7 +10,7 @@ import { Building2 } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
 import NewTaskMenu from '../../components/tasks/NewTaskMenu';
 import Avatar from '../../components/common/Avatar';
-import { filterTasksByDate, isValidDay, isValidDateField, formatDay } from '../../utils/taskDateFilter';
+import { isValidDay, isValidDateField, formatDay } from '../../utils/taskDateFilter';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
 import EmptyState from '../../components/common/EmptyState';
@@ -24,6 +24,9 @@ import {
 } from 'lucide-react';
 import { format, isPast, isToday } from 'date-fns';
 
+const PAGE_SIZE = 50;
+const TAB_STATUS = { changes: 'changes_requested', approval: 'shared_for_approval', completed: 'finished' };
+
 export const TasksPage = () => {
   const { user, isOwner, isManager } = useAuth();
   // Employees only ever see their own tasks, so an Assignee column would just repeat their name.
@@ -31,6 +34,9 @@ export const TasksPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [tasks, setTasks] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [counts, setCounts] = useState({});
+  const [loadingMore, setLoadingMore] = useState(false);
   const [users, setUsers] = useState([]);
   const [selectedTask, setSelectedTask] = useState(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -40,6 +46,7 @@ export const TasksPage = () => {
 
   // Filter state initialized from URL search params if present
   const [search, setSearch] = useState(searchParams.get('search') || '');
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
   const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || '');
   const [urgencyFilter, setUrgencyFilter] = useState(searchParams.get('urgency') || '');
   const [typeFilter, setTypeFilter] = useState(searchParams.get('type') || '');
@@ -50,27 +57,48 @@ export const TasksPage = () => {
   const [dateDay, setDateDay] = useState(isValidDay(searchParams.get('date')) ? searchParams.get('date') : '');
   const [dateField, setDateField] = useState(isValidDateField(searchParams.get('dateBy')) ? searchParams.get('dateBy') : 'due');
 
-  const loadTasksAndUsers = async () => {
+  // Don't ask the server on every keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  // The server pages, filters and counts; the browser only holds what's shown.
+  const effectiveStatus = TAB_STATUS[quickTab] || statusFilter;
+  const queryFor = (offset) => {
+    let range = {};
+    if (isValidDay(dateDay)) {
+      const from = new Date(`${dateDay}T00:00:00`);
+      const to = new Date(from);
+      to.setDate(to.getDate() + 1);
+      range = { dateFrom: from.toISOString(), dateTo: to.toISOString(), dateBy: dateField };
+    }
+    return taskService.getTasks({
+      status: effectiveStatus,
+      urgency: urgencyFilter,
+      type: typeFilter,
+      search: debouncedSearch,
+      clientId: clientFilter,
+      ...range,
+      limit: PAGE_SIZE,
+      offset
+    });
+  };
+
+  const loadTasks = async () => {
     try {
-      const [tasksRes, usersRes] = await Promise.all([
-        taskService.getTasks({
-          status: statusFilter,
-          urgency: urgencyFilter,
-          type: typeFilter,
-          search,
-          clientId: clientFilter
-        }),
-        userService.getUsers()
-      ]);
-
-      if (tasksRes.success) setTasks(tasksRes.tasks || []);
-      if (usersRes.success) setUsers(usersRes.users || []);
-
-      // Check if taskId is provided in URL to open detail modal directly
+      const res = await queryFor(0);
+      if (res.success) {
+        setTasks(res.tasks || []);
+        setTotal(res.total ?? (res.tasks || []).length);
+        setCounts(res.counts || {});
+      }
+      // Open ?taskId=... even if it isn't on the first page.
       const urlTaskId = searchParams.get('taskId');
-      if (urlTaskId && tasksRes.tasks) {
-        const matchingTask = tasksRes.tasks.find(t => t.id === urlTaskId);
-        if (matchingTask) setSelectedTask(matchingTask);
+      if (urlTaskId) {
+        const onPage = (res.tasks || []).find((t) => t.id === urlTaskId);
+        if (onPage) setSelectedTask(onPage);
+        else taskService.getTaskById(urlTaskId).then((r) => r.task && setSelectedTask(r.task)).catch(() => {});
       }
     } catch (err) {
       console.error('Failed to load tasks:', err);
@@ -79,11 +107,31 @@ export const TasksPage = () => {
     }
   };
 
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const res = await queryFor(tasks.length);
+      if (res.success) {
+        setTasks((cur) => [...cur, ...(res.tasks || []).filter((t) => !cur.some((c) => c.id === t.id))]);
+        setTotal(res.total ?? total);
+        setCounts(res.counts || counts);
+      }
+    } catch (err) {
+      console.error('Failed to load more tasks:', err);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   useEffect(() => {
-    loadTasksAndUsers();
-    window.addEventListener('task-created', loadTasksAndUsers);
-    return () => window.removeEventListener('task-created', loadTasksAndUsers);
-  }, [statusFilter, urgencyFilter, typeFilter, search, clientFilter]);
+    loadTasks();
+    window.addEventListener('task-created', loadTasks);
+    return () => window.removeEventListener('task-created', loadTasks);
+  }, [effectiveStatus, urgencyFilter, typeFilter, debouncedSearch, clientFilter, dateDay, dateField]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    userService.getUsers().then((res) => res.success && setUsers(res.users || [])).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!isOwner && !isManager) return;
@@ -101,23 +149,10 @@ export const TasksPage = () => {
     setSearchParams({});
   };
 
-  // Quick tab filtering
-  const getTabFilteredTasks = () => {
-    if (quickTab === 'changes') {
-      return tasks.filter(t => t.status === 'changes_requested');
-    }
-    if (quickTab === 'approval') {
-      return tasks.filter(t => t.status === 'shared_for_approval');
-    }
-    if (quickTab === 'completed') {
-      return tasks.filter(t => t.status === 'finished');
-    }
-    return tasks;
-  };
-
-  const changesCount = tasks.filter(t => t.status === 'changes_requested').length;
-  const filteredTasks = filterTasksByDate(getTabFilteredTasks(), dateDay, dateField);
+  const changesCount = counts.changes_requested || 0;
+  const filteredTasks = tasks;
   const dateLabel = dateDay ? `${dateField === 'added' ? 'added on' : 'due on'} ${formatDay(dateDay)}` : '';
+  const hasMore = tasks.length < total;
 
   return (
     <div className="space-y-4">
@@ -139,10 +174,10 @@ export const TasksPage = () => {
       <div className="flex items-center justify-between border-b border-line text-[12.5px] overflow-x-auto">
         <div className="flex items-center gap-4 -mb-px">
           {[
-            { id: 'all', label: 'All', count: tasks.length },
+            { id: 'all', label: 'All', count: counts.all || 0 },
             { id: 'changes', label: 'Changes requested', count: changesCount, alert: changesCount > 0 },
-            { id: 'approval', label: 'For Approval', count: tasks.filter(t => t.status === 'shared_for_approval').length },
-            { id: 'completed', label: 'Finished', count: tasks.filter(t => t.status === 'finished').length }
+            { id: 'approval', label: 'For Approval', count: counts.shared_for_approval || 0 },
+            { id: 'completed', label: 'Finished', count: counts.finished || 0 }
           ].map((tab) => (
             <button
               key={tab.id}
@@ -162,7 +197,7 @@ export const TasksPage = () => {
         </div>
 
         <div className="text-[11px] text-[#6F6758] hidden sm:block">
-          Showing <strong>{filteredTasks.length}</strong> {filteredTasks.length === 1 ? 'task' : 'tasks'}{dateLabel && <> {dateLabel}</>}
+          Showing <strong>{filteredTasks.length}</strong>{total > filteredTasks.length ? <> of <strong>{total}</strong></> : null} {total === 1 ? 'task' : 'tasks'}{dateLabel && <> {dateLabel}</>}
         </div>
       </div>
 
@@ -283,7 +318,7 @@ export const TasksPage = () => {
           {/* Table Footer Bar */}
           <div className="px-4 py-2.5 border-t border-line flex items-center justify-between text-[12px] text-mute">
             <div>
-              <span>Total: <strong>{filteredTasks.length}</strong> {filteredTasks.length === 1 ? 'task' : 'tasks'}</span>
+              <span>Total: <strong>{total}</strong> {total === 1 ? 'task' : 'tasks'}</span>
             </div>
             <div className="text-[11px]">
               Click any row to open full task details
@@ -309,6 +344,14 @@ export const TasksPage = () => {
         </div>
       )}
 
+      {!isLoading && hasMore && (
+        <div className="flex justify-center">
+          <button onClick={loadMore} disabled={loadingMore} className="btn-line">
+            {loadingMore ? 'Loading…' : `Load ${Math.min(PAGE_SIZE, total - tasks.length)} more`}
+          </button>
+        </div>
+      )}
+
       {/* Task Detail Modal */}
       {selectedTask && (
         <TaskDetailModal
@@ -319,11 +362,11 @@ export const TasksPage = () => {
           manager={users.find(u => u.id === selectedTask.managerId)}
           onTaskUpdated={(updated) => {
             setSelectedTask(updated);
-            loadTasksAndUsers();
+            loadTasks();
           }}
           onTaskDeleted={() => {
             setSelectedTask(null);
-            loadTasksAndUsers();
+            loadTasks();
           }}
         />
       )}
@@ -332,7 +375,7 @@ export const TasksPage = () => {
       <TaskCreateModal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
-        onTaskCreated={() => loadTasksAndUsers()}
+        onTaskCreated={() => loadTasks()}
       />
 
     </div>

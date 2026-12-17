@@ -31,25 +31,17 @@ router.get('/', async (req, res) => {
 
 // GET /api/users/team (Team hierarchy with workloads)
 router.get('/team', async (req, res) => {
-  const allUsers = await db.getUsers({ isActive: true });
-  const allTasks = await db.getTasks({}, { details: false });
+  const [allUsers, workload] = await Promise.all([
+    db.getUsers({ isActive: true }),
+    db.workloadByAssignee() // counted in the database, not by loading every task
+  ]);
 
   const userWithWorkload = allUsers.map(u => {
     const safe = sanitizeUser(u, req.user);
-    const userTasks = allTasks.filter(t => t.assignedTo === u.id);
-    const activeTasks = userTasks.filter(t => t.status !== 'finished');
-    const completedTasks = userTasks.filter(t => t.status === 'finished');
-    const overdueTasks = activeTasks.filter(t => new Date(t.deadline) < new Date());
-
+    const w = workload.get(u.id) || { total: 0, active: 0, review: 0, completed: 0, overdue: 0 };
     return {
       ...safe,
-      taskStats: {
-        total: userTasks.length,
-        active: activeTasks.length,
-        review: userTasks.filter(t => t.status === 'shared_for_approval').length,
-        completed: completedTasks.length,
-        overdue: overdueTasks.length
-      }
+      taskStats: { total: w.total, active: w.active, review: w.review, completed: w.completed, overdue: w.overdue }
     };
   });
 

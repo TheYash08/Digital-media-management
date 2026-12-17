@@ -60,10 +60,13 @@ const validateTaskFields = (fields) => {
 };
 
 // GET /api/tasks (Filtered by role and query params)
+// Rows are light: comment and attachment counts instead of the full lists
+// (GET /api/tasks/:id has those). Pass limit/offset for one page; the reply
+// then also has the total and per-status counts for the page's tabs.
 router.get('/', async (req, res) => {
-  const { status, urgency, type, assignedTo, managerId, search, clientId } = req.query;
-
-  const tasks = await db.getTasks({
+  const { status, urgency, type, assignedTo, managerId, search, clientId, dateBy } = req.query;
+  const isoOrNull = (v) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+  const filter = {
     role: req.user.role,
     userId: req.user.id,
     status,
@@ -72,13 +75,24 @@ router.get('/', async (req, res) => {
     assignedTo,
     managerId,
     search,
-    clientId
-  });
+    clientId,
+    dateFrom: isoOrNull(req.query.dateFrom),
+    dateTo: isoOrNull(req.query.dateTo),
+    dateBy: dateBy === 'added' ? 'added' : 'due'
+  };
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 0, 0), 200);
+  const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+
+  const [tasks, counts] = await Promise.all([
+    db.getTasks(filter, { details: 'summary', limit: limit || undefined, offset }),
+    limit ? db.countTasks(filter) : null
+  ]);
 
   return res.json({
     success: true,
     count: tasks.length,
-    tasks
+    tasks,
+    ...(counts && { total: counts.total, counts: { all: counts.all, ...counts.byStatus } })
   });
 });
 

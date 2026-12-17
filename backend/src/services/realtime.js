@@ -1,0 +1,129 @@
+// Live updates for the review workspace ("something changed, reload").
+//
+//   ably   ABLY_API_KEY is set: events go out through Ably (works on Vercel,
+//          where a function can't hold a connection open).
+//   local  no key and not on Vercel: the API server streams events itself
+//          over Server-Sent Events. Good for one server on your computer.
+//   off    no key on Vercel: pages fall back to polling.
+//
+// Either way the browser opens an EventSource and reloads what it shows when
+// an event arrives. Events carry ids and a type only, never content.
+const crypto = require('crypto');
+const { sign, verifyExpiring } = require('../utils/signing');
+
+const ABLY = 'https://rest.ably.io';
+const key = () => process.env.ABLY_API_KEY || '';
+const mode = () => (key() ? 'ably' : process.env.VERCEL ? 'off' : 'local');
+
+// ---------- Local Server-Sent Events hub ----------
+const subscribers = new Map(); // channel -> Set<res>
+
+const sendLocal = (channel, event) => {
+  const set = subscribers.get(channel);
+  if (!set) return;
+  // Same shape Ably's SSE uses: { name, data: "<json string>" }.
+  const line = `data: ${JSON.stringify({ name: event.type, data: JSON.stringify(event) })}\n\n`;
+  for (const res of set) {
+    try { res.write(line); } catch { /* closed */ }
+  }
+};
+
+const streamHandler = (req, res) => {
+  const channels = String(req.query.ch || '').split(',').filter(Boolean).slice(0, 10);
+  if (!channels.length || !verifyExpiring(`live:${channels.join(',')}:${req.query.exp}`, req.query.exp, req.query.sig)) {
+    return res.status(403).json({ success: false, message: 'Live link expired.' });
+  }
+  res.set({
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  res.flushHeaders?.();
+  res.write('retry: 5000\n\n');
+  channels.forEach((c) => {
+    if (!subscribers.has(c)) subscribers.set(c, new Set());
+    subscribers.get(c).add(res);
+  });
+  const beat = setInterval(() => { try { res.write(': ping\n\n'); } catch { /* closed */ } }, 25000);
+  req.on('close', () => {
+    clearInterval(beat);
+    channels.forEach((c) => {
+      const set = subscribers.get(c);
+      if (!set) return;
+      set.delete(res);
+      if (!set.size) subscribers.delete(c);
+    });
+  });
+  return undefined;
+};
+
+// ---------- Ably ----------
+const ablyAuth = () => `Basic ${Buffer.from(key()).toString('base64')}`;
+
+const ablyPublish = async (channel, event) => {
+  const res = await fetch(`${ABLY}/channels/${encodeURIComponent(channel)}/messages`, {
+    method: 'POST',
+    headers: { Authorization: ablyAuth(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: event.type, data: JSON.stringify(event) })
+  });
+  if (!res.ok) throw new Error(`Ably publish failed (${res.status})`);
+};
+
+// A short-lived token that may only subscribe to these channels.
+const ablyToken = async (channels) => {
+  const [keyName, keySecret] = key().split(':');
+  const ttl = 60 * 60 * 1000;
+  const capability = JSON.stringify(Object.fromEntries(channels.map((c) => [c, ['subscribe']])));
+  const timestamp = Date.now();
+  const nonce = crypto.randomBytes(12).toString('hex');
+  const clientId = '';
+  const text = `${keyName}\n${ttl}\n${capability}\n${clientId}\n${timestamp}\n${nonce}\n`;
+  const mac = crypto.createHmac('sha256', keySecret).update(text).digest('base64');
+  const res = await fetch(`${ABLY}/keys/${encodeURIComponent(keyName)}/requestToken`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keyName, ttl, capability, timestamp, nonce, mac })
+  });
+  if (!res.ok) throw new Error(`Ably token request failed (${res.status})`);
+  return (await res.json()).token;
+};
+
+// ---------- Public API ----------
+
+// Tell every open page watching these channels that something changed.
+// Never throws: live updates are a nicety, polling covers any miss.
+const publish = async (channels, event) => {
+  const list = [...new Set(channels.filter(Boolean))];
+  if (!list.length) return;
+  try {
+    if (mode() === 'local') list.forEach((c) => sendLocal(c, event));
+    else if (mode() === 'ably') await Promise.all(list.map((c) => ablyPublish(c, event)));
+  } catch (err) {
+    console.warn('Live update not sent:', err.message);
+  }
+};
+
+// Where the browser should listen: { mode, url } or { mode: 'off' }.
+const connectInfo = async (channels) => {
+  const m = mode();
+  if (m === 'off' || !channels.length) return { mode: 'off' };
+  if (m === 'local') {
+    const exp = Date.now() + 6 * 3600 * 1000;
+    const ch = channels.join(',');
+    const sig = sign(`live:${ch}:${exp}`);
+    return { mode: 'local', url: `/api/realtime/stream?ch=${encodeURIComponent(ch)}&exp=${exp}&sig=${sig}` };
+  }
+  const token = await ablyToken(channels);
+  return {
+    mode: 'ably',
+    url: `https://realtime.ably.io/sse?v=1.2&channels=${channels.map(encodeURIComponent).join(',')}&accessToken=${encodeURIComponent(token)}`
+  };
+};
+
+const channels = {
+  item: (id) => `review:item:${id}`,
+  project: (id) => `review:project:${id}`
+};
+
+module.exports = { mode, publish, connectInfo, streamHandler, channels };

@@ -12,6 +12,7 @@ import { ProjectFormModal } from './ReviewsPage';
 import ShareLinksModal from '../../components/review/ShareLinksModal';
 import UploadDraftModal from '../../components/review/UploadDraftModal';
 import usePolling from '../../components/review/usePolling';
+import useLive from '../../components/review/useLive';
 import { LABELS, LabelPill, RevisionBadge, VideoThumb } from '../../components/review/workspaceUi';
 
 const inputClass =
@@ -174,7 +175,8 @@ export const ProjectPage = () => {
   }, [projectId, folderId]);
 
   useEffect(() => { setData(null); load(); }, [load]);
-  usePolling(load, 10000, !!data && !uploading && !dialog);
+  const live = useLive(() => reviewService.live({ project: projectId }), load, !!data, projectId);
+  usePolling(load, live ? 30000 : 10000, !!data && !uploading && !dialog);
 
   const items = useMemo(() => (data?.items || [])
     .filter((i) => !labelFilter || i.label === labelFilter)
@@ -261,6 +263,7 @@ export const ProjectPage = () => {
             {i === path.length - 1 ? <span className="text-ink">{p.name}</span> : <Link to={folderUrl(p.id)} className="hover:text-ink">{p.name}</Link>}
           </React.Fragment>
         ))}
+        {live && <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-[#1E7A44]" title="Updates appear instantly"><span className="w-1.5 h-1.5 rounded-full bg-[#1E7A44] animate-pulse" />Live</span>}
       </nav>
 
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">

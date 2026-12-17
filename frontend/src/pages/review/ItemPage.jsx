@@ -2,16 +2,18 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import {
-  ChevronRight, Share2, UploadCloud, Trash2, CheckCircle2, RotateCcw, Pencil, FolderInput, Link2, CheckSquare
+  ChevronRight, Share2, UploadCloud, Trash2, CheckCircle2, RotateCcw, Pencil, FolderInput, Link2, CheckSquare, Columns2
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import reviewService from '../../services/reviewService';
 import taskService from '../../services/taskService';
 import ReviewPlayer from '../../components/review/ReviewPlayer';
+import CompareView from '../../components/review/CompareView';
 import ShareLinksModal from '../../components/review/ShareLinksModal';
 import UploadDraftModal from '../../components/review/UploadDraftModal';
 import usePolling from '../../components/review/usePolling';
+import useLive from '../../components/review/useLive';
 import { LABELS, RevisionBadge } from '../../components/review/workspaceUi';
 import { formatStatusBadge } from '../../utils/formatters';
 import { Menu, MoveModal, NameModal } from './ProjectPage';
@@ -74,6 +76,12 @@ export const ItemPage = () => {
   const [activeId, setActiveId] = useState(null);
   const [dialog, setDialog] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [comparing, setComparing] = useState(false);
+  const [people, setPeople] = useState([]);
+
+  useEffect(() => {
+    reviewService.people().then((res) => setPeople(res.people || [])).catch(() => setPeople([]));
+  }, []);
   const latestRef = useRef(null);
 
   const load = useCallback(async () => {
@@ -93,7 +101,9 @@ export const ItemPage = () => {
   }, [itemId]);
 
   useEffect(() => { load(); }, [load]);
-  usePolling(load, 5000, !!data && !uploading && !dialog);
+  const live = useLive(() => reviewService.live({ item: itemId }), load, !!data, itemId);
+  // With live updates on, polling is only a safety net.
+  usePolling(load, live ? 30000 : 5000, !!data && !uploading && !dialog && !comparing);
 
   if (error && !data) {
     return (
@@ -177,6 +187,7 @@ export const ItemPage = () => {
             <Link to={`/reviews/${project.id}/f/${p.id}`} className="hover:text-ink">{p.name}</Link>
           </React.Fragment>
         ))}
+        {live && <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-[#1E7A44]" title="Updates appear instantly"><span className="w-1.5 h-1.5 rounded-full bg-[#1E7A44] animate-pulse" />Live</span>}
       </nav>
 
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
@@ -200,6 +211,11 @@ export const ItemPage = () => {
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          {assets.length > 1 && (
+            <button onClick={() => setComparing((c) => !c)} className={`btn-line ${comparing ? '!border-ink' : ''}`} aria-pressed={comparing}>
+              <Columns2 className="w-3.5 h-3.5" /> {comparing ? 'Back to review' : 'Compare'}
+            </button>
+          )}
           {can.share && (
             <button onClick={() => setDialog({ type: 'share' })} className="btn-line" disabled={!assets.length}>
               <Share2 className="w-3.5 h-3.5" /> Share{links.length ? <span className="num text-mute ml-0.5">{links.length}</span> : null}
@@ -245,6 +261,13 @@ export const ItemPage = () => {
 
       {assets.length === 0 ? (
         <div className="panel p-10 text-center text-[13px] text-mute">This version is still uploading. It appears here when it’s done.</div>
+      ) : comparing && assets.length > 1 ? (
+        <CompareView
+          assets={assets}
+          initialLeft={assets[assets.length - 2].id}
+          initialRight={assets[assets.length - 1].id}
+          onClose={() => setComparing(false)}
+        />
       ) : (
         <ReviewPlayer
           assets={assets}
@@ -256,6 +279,7 @@ export const ItemPage = () => {
             canDelete: (c) => c.authorType === 'team' && (isOwner || c.userId === user?.id)
           }}
           onPost={onPost}
+          people={people}
           onResolve={onResolve}
           onDelete={onDelete}
           topRight={canDeleteVersion && (

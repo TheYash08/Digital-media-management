@@ -5,102 +5,68 @@ const { authenticateToken } = require('../middleware/auth');
 router.use(authenticateToken);
 
 // GET /api/analytics
+// Counted in the database (not by loading every task), and kept for a few
+// seconds per person, since every dashboard visit asks for it.
+const CACHE_MS = 15 * 1000;
+const cache = new Map(); // `${role}:${id}` -> { at, body }
+
 router.get('/', async (req, res) => {
   const { role, id } = req.user;
-  const now = new Date();
+  const key = `${role}:${id}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return res.json(hit.body);
 
-  // Filter tasks based on role visibility
-  // (owners get every task; getTasks applies the employee/manager scoping)
-  const tasks = await db.getTasks({ role, userId: id });
-  const allTaskSummaries = await db.getTasks({}, { details: false });
+  const scope = { role, userId: id };
+  const [s, workload, employees, managers, recentActivity] = await Promise.all([
+    db.taskStats(scope),
+    db.workloadByAssignee(),
+    db.getUsers({ role: 'employee', isActive: true }),
+    db.getUsers({ role: 'manager', isActive: true }),
+    db.recentActivity(scope, 15)
+  ]);
 
-  const total = tasks.length;
-  const notStarted = tasks.filter(t => t.status === 'not_started').length;
-  const inProgress = tasks.filter(t => t.status === 'in_progress').length;
-  const sharedForApproval = tasks.filter(t => t.status === 'shared_for_approval').length;
-  const changesRequested = tasks.filter(t => t.status === 'changes_requested').length;
-  const finished = tasks.filter(t => t.status === 'finished').length;
-  const overdue = tasks.filter(t => t.status !== 'finished' && new Date(t.deadline) < now).length;
-  const urgent = tasks.filter(t => t.status !== 'finished' && t.urgency === 'high').length;
-
-  // Status breakdown for Donut Chart
-  const statusDistribution = [
-    { name: 'Not Started', value: notStarted, color: '#94A3B8' },
-    { name: 'In Progress', value: inProgress, color: '#A78BFA' },
-    { name: 'For Approval', value: sharedForApproval, color: '#F59E0B' },
-    { name: 'Changes Requested', value: changesRequested, color: '#EF4444' },
-    { name: 'Finished', value: finished, color: '#10B981' }
-  ];
-
-  // Urgency breakdown
-  const urgencyDistribution = [
-    { name: 'Low', count: tasks.filter(t => t.urgency === 'low').length, color: '#10B981' },
-    { name: 'Medium', count: tasks.filter(t => t.urgency === 'medium').length, color: '#F59E0B' },
-    { name: 'High', count: tasks.filter(t => t.urgency === 'high').length, color: '#EF4444' }
-  ];
-
-  // Department breakdown
-  const departmentDistribution = [
-    { name: 'Video Editing', count: tasks.filter(t => t.type === 'video_editing').length, fill: '#4C1D95' },
-    { name: 'Graphic Design', count: tasks.filter(t => t.type === 'graphic_design').length, fill: '#7C3AED' },
-    { name: 'Motion Graphics', count: tasks.filter(t => t.type === 'motion_graphics').length, fill: '#A78BFA' }
-  ];
-
-  // Employee workload breakdown (for managers & owners)
-  const employees = await db.getUsers({ role: 'employee', isActive: true });
-  const employeeWorkload = employees.map(emp => {
-    const empTasks = allTaskSummaries.filter(t => t.assignedTo === emp.id);
-    const active = empTasks.filter(t => t.status !== 'finished').length;
-    const completed = empTasks.filter(t => t.status === 'finished').length;
-    return {
-      id: emp.id,
-      name: emp.name,
-      department: emp.department,
-      active,
-      completed,
-      total: empTasks.length
-    };
-  });
-
-  // Recent activity stream (last 15 entries across visible tasks)
-  const allActivity = [];
-  tasks.forEach(task => {
-    if (task.activity && Array.isArray(task.activity)) {
-      task.activity.forEach(act => {
-        allActivity.push({
-          ...act,
-          taskId: task.id,
-          taskTitle: task.title
-        });
-      });
-    }
-  });
-
-  allActivity.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-  const recentActivity = allActivity.slice(0, 15);
-
-  return res.json({
+  const body = {
     success: true,
     summary: {
-      total,
-      notStarted,
-      inProgress,
-      sharedForApproval,
-      changesRequested,
-      finished,
-      overdue,
-      urgent,
-      activeEmployees: employees.filter(e => e.isActive).length,
-      activeManagers: (await db.getUsers({ role: 'manager', isActive: true })).length
+      total: s.total,
+      notStarted: s.not_started,
+      inProgress: s.in_progress,
+      sharedForApproval: s.shared_for_approval,
+      changesRequested: s.changes_requested,
+      finished: s.finished,
+      overdue: s.overdue,
+      urgent: s.urgent,
+      activeEmployees: employees.length,
+      activeManagers: managers.length
     },
     charts: {
-      statusDistribution,
-      urgencyDistribution,
-      departmentDistribution,
-      employeeWorkload
+      statusDistribution: [
+        { name: 'Not Started', value: s.not_started, color: '#94A3B8' },
+        { name: 'In Progress', value: s.in_progress, color: '#A78BFA' },
+        { name: 'For Approval', value: s.shared_for_approval, color: '#F59E0B' },
+        { name: 'Changes Requested', value: s.changes_requested, color: '#EF4444' },
+        { name: 'Finished', value: s.finished, color: '#10B981' }
+      ],
+      urgencyDistribution: [
+        { name: 'Low', count: s.u_low, color: '#10B981' },
+        { name: 'Medium', count: s.u_medium, color: '#F59E0B' },
+        { name: 'High', count: s.u_high, color: '#EF4444' }
+      ],
+      departmentDistribution: [
+        { name: 'Video Editing', count: s.t_video, fill: '#4C1D95' },
+        { name: 'Graphic Design', count: s.t_graphic, fill: '#7C3AED' },
+        { name: 'Motion Graphics', count: s.t_motion, fill: '#A78BFA' }
+      ],
+      employeeWorkload: employees.map((emp) => {
+        const w = workload.get(emp.id) || { total: 0, active: 0, completed: 0 };
+        return { id: emp.id, name: emp.name, department: emp.department, active: w.active, completed: w.completed, total: w.total };
+      })
     },
     recentActivity
-  });
+  };
+  cache.set(key, { at: Date.now(), body });
+  if (cache.size > 500) cache.clear();
+  return res.json(body);
 });
 
 module.exports = router;

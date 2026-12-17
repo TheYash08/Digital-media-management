@@ -12,6 +12,9 @@ import {
 import { format, isPast, isToday } from 'date-fns';
 
 export const TaskCard = ({ task, onClick, assignee, manager }) => {
+  // Task lists send counts; a full task (after an edit) has the arrays.
+  const commentCount = task.commentCount ?? task.comments?.length ?? 0;
+  const attachmentCount = task.attachmentCount ?? task.attachments?.length ?? 0;
   const dept = DEPARTMENTS[task.type] || { label: 'General' };
   
   const isOverdue = task.deadline && isPast(new Date(task.deadline)) && !isToday(new Date(task.deadline)) && task.status !== 'finished';
@@ -71,16 +74,16 @@ export const TaskCard = ({ task, onClick, assignee, manager }) => {
           </div>
 
           <div className="flex items-center gap-2 text-[#6F6758]">
-            {task.attachments?.length > 0 && (
-              <span className="flex items-center gap-0.5 text-[10px]" title={`${task.attachments.length} attachments`}>
+            {attachmentCount > 0 && (
+              <span className="flex items-center gap-0.5 text-[10px]" title={`${attachmentCount} attachments`}>
                 <Paperclip className="w-3 h-3" />
-                <span>{task.attachments.length}</span>
+                <span>{attachmentCount}</span>
               </span>
             )}
-            {task.comments?.length > 0 && (
-              <span className="flex items-center gap-0.5 text-[10px]" title={`${task.comments.length} comments`}>
+            {commentCount > 0 && (
+              <span className="flex items-center gap-0.5 text-[10px]" title={`${commentCount} comments`}>
                 <MessageSquare className="w-3 h-3" />
-                <span>{task.comments.length}</span>
+                <span>{commentCount}</span>
               </span>
             )}
           </div>

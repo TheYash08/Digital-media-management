@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, RotateCcw, Lock, AlertCircle, X, ArrowLeft, MessageSquare } from 'lucide-react';
+import { CheckCircle2, RotateCcw, Lock, AlertCircle, X, ArrowLeft, MessageSquare, Columns2 } from 'lucide-react';
 import { guestService, guestSession } from '../../services/reviewService';
 import ReviewPlayer from '../../components/review/ReviewPlayer';
+import CompareView from '../../components/review/CompareView';
 import usePolling from '../../components/review/usePolling';
+import useLive from '../../components/review/useLive';
 import BrandMark from '../../components/common/BrandMark';
 import { LabelPill, VideoThumb } from '../../components/review/workspaceUi';
 
@@ -99,6 +101,7 @@ export const ClientReviewPage = () => {
   const [note, setNote] = useState('');
   const [decisionError, setDecisionError] = useState('');
   const [banner, setBanner] = useState('');
+  const [comparing, setComparing] = useState(false);
   const latestRef = useRef(null);
 
   useEffect(() => {
@@ -134,7 +137,8 @@ export const ClientReviewPage = () => {
   }, [token, info, openItem, setParams]);
 
   useEffect(() => { if (entered) { setData(null); latestRef.current = null; load(); } }, [entered, load]);
-  usePolling(load, isList && !openItem ? 15000 : 5000, entered && (!!data || !!contents));
+  const live = useLive(() => guestService.live(token), load, entered && !!info && !comparing, `${token}:${openItem || ''}`);
+  usePolling(load, live ? 30000 : isList && !openItem ? 15000 : 5000, entered && (!!data || !!contents) && !comparing);
 
   useEffect(() => {
     document.title = data?.item ? `Review · ${data.item.name}` : info ? `Review · ${info.title}` : 'Review · Velnox';
@@ -261,10 +265,19 @@ export const ClientReviewPage = () => {
           </button>
         )}
         <div className="eyebrow mb-1.5">{data.clientName ? `For ${data.clientName}` : 'Review'}</div>
-        <h1 className="page-title !text-[22px] sm:!text-[28px]">{data.item.name}</h1>
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <h1 className="page-title !text-[22px] sm:!text-[28px]">{data.item.name}</h1>
+          {data.assets.length > 1 && (
+            <button onClick={() => setComparing((c) => !c)} className="btn-line" aria-pressed={comparing}>
+              <Columns2 className="w-3.5 h-3.5" /> {comparing ? 'Back to review' : 'Compare versions'}
+            </button>
+          )}
+        </div>
       </div>
       {data.assets.length === 0 ? (
         <div className="panel p-10 text-center text-[13px] text-mute">No video has been shared here yet. Check back soon.</div>
+      ) : comparing && data.assets.length > 1 ? (
+        <CompareView assets={data.assets} onClose={() => setComparing(false)} />
       ) : (
         <ReviewPlayer
           assets={data.assets}

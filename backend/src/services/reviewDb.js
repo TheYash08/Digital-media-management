@@ -71,6 +71,7 @@ const toComment = (r) => r && ({
   authorName: r.author_name,
   resolvedAt: r.resolved_at,
   resolvedBy: r.resolved_by,
+  mentions: r.mentions || [],
   createdAt: r.created_at
 });
 
@@ -377,6 +378,75 @@ module.exports = {
     return rows[0].n;
   },
 
+  // ---------- Smaller copies (renditions) ----------
+  async queueRenditions(assetId, kinds, storageMode) {
+    for (const kind of kinds) {
+      await query(
+        `INSERT INTO review_renditions (id, asset_id, kind, storage_mode) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (asset_id, kind) DO UPDATE SET status = 'queued', attempts = 0, error = NULL, updated_at = NOW()`,
+        [newId('rr'), assetId, kind, storageMode]
+      );
+    }
+  },
+
+  // { assetId: [rendition, ...] } for these versions.
+  async renditionsFor(assetIds) {
+    const out = new Map();
+    if (!assetIds.length) return out;
+    const { rows } = await query(
+      'SELECT * FROM review_renditions WHERE asset_id = ANY($1) ORDER BY created_at', [assetIds]
+    );
+    rows.forEach((r) => {
+      if (!out.has(r.asset_id)) out.set(r.asset_id, []);
+      out.get(r.asset_id).push({
+        id: r.id, assetId: r.asset_id, kind: r.kind, status: r.status, size: r.size ? Number(r.size) : null,
+        width: r.width, height: r.height, error: r.error
+      });
+    });
+    return out;
+  },
+
+  // Claim the oldest version with work waiting for this storage, and lock all
+  // its waiting copies. Copies stuck "processing" for 30 minutes (a crashed
+  // worker) are picked up again.
+  async claimRenditionJob(storageMode) {
+    const { rows } = await query(
+      `UPDATE review_renditions SET status = 'processing', locked_at = NOW(), attempts = attempts + 1, updated_at = NOW()
+        WHERE asset_id = (
+          SELECT asset_id FROM review_renditions
+           WHERE storage_mode = $1
+             AND (status = 'queued' OR (status = 'processing' AND locked_at < NOW() - INTERVAL '30 minutes'))
+           ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+          AND storage_mode = $1
+          AND (status = 'queued' OR (status = 'processing' AND locked_at < NOW() - INTERVAL '30 minutes'))
+       RETURNING *`,
+      [storageMode]
+    );
+    if (!rows.length) return null;
+    const asset = await this.getAsset(rows[0].asset_id);
+    return { asset, renditions: rows.map((r) => ({ id: r.id, kind: r.kind, attempts: r.attempts })) };
+  },
+
+  // Ready versions that never got copies (uploaded before the worker existed).
+  async assetsWithoutRenditions(limit = 20) {
+    const { rows } = await query(
+      `SELECT a.* FROM review_assets a
+        WHERE a.status = 'ready' AND a.item_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM review_renditions r WHERE r.asset_id = a.id)
+        ORDER BY a.created_at DESC LIMIT $1`,
+      [limit]
+    );
+    return rows.map(toAsset);
+  },
+
+  async finishRendition(id, { status, size, width, height, error }) {
+    await query(
+      `UPDATE review_renditions SET status = $1, size = $2, width = $3, height = $4, error = $5, locked_at = NULL, updated_at = NOW()
+        WHERE id = $6`,
+      [status, size ?? null, width ?? null, height ?? null, error ? String(error).slice(0, 500) : null, id]
+    );
+  },
+
   // ---------- Comments ----------
   async listComments(assetIds, { includeInternal = true } = {}) {
     if (!assetIds.length) return [];
@@ -397,11 +467,11 @@ module.exports = {
   async createComment(data) {
     const { rows } = await query(
       `INSERT INTO review_comments (id, asset_id, parent_id, time_ms, body, drawing, internal, author_type,
-                                    user_id, author_name, link_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+                                    user_id, author_name, link_id, mentions)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
       [newId('rc'), data.assetId, data.parentId || null, data.timeMs ?? null, data.body,
        data.drawing ? JSON.stringify(data.drawing) : null, !!data.internal, data.authorType,
-       data.userId || null, data.authorName, data.linkId || null]
+       data.userId || null, data.authorName, data.linkId || null, JSON.stringify(data.mentions || [])]
     );
     return toComment(rows[0]);
   },
