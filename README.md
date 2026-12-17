@@ -273,7 +273,12 @@ original) and a poster frame. A worker with FFmpeg makes them:
 - **In production** Vercel can't run FFmpeg. Run `npm run worker` (in
   `backend/`) on any always-on machine with FFmpeg and the same `DATABASE_URL`,
   `JWT_SECRET` and `R2_*` settings, or deploy `backend/Dockerfile.worker` to
-  Railway, Render, Fly.io or a small VPS. It needs no open port. A worker only
+  Railway, Render, Fly.io or a small VPS. It needs no open port.
+  On **Railway**: new service from this GitHub repo, set **Root Directory** to
+  `backend` (then `backend/railway.json` picks the Dockerfile and start
+  command), and add `DATABASE_URL`, `JWT_SECRET`, the four `R2_*` values and
+  `ABLY_API_KEY` as variables. The log should say `Transcode worker started
+  (storage: r2…)`; if a setting is missing it says which one. A worker only
   takes jobs for the storage it can reach (R2 or local disk).
 
 Until a worker has run, videos still play and download in their original size.

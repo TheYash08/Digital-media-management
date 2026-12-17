@@ -3,21 +3,32 @@
 //
 //   npm run worker
 //
-// It needs the same DATABASE_URL and R2_* settings as the API (and
-// ABLY_API_KEY if you use live updates). See Dockerfile.worker.
+// It needs the same DATABASE_URL, JWT_SECRET and R2_* settings as the API
+// (and ABLY_API_KEY if you use live updates). On Railway, backend/railway.json
+// builds it from Dockerfile.worker, which includes FFmpeg.
 require('dotenv').config({ path: require('path').join(__dirname, '.env') });
+
+// Check the settings before loading anything that needs them, so a missing
+// one shows up as a clear message instead of a stack trace.
+const REQUIRED = ['DATABASE_URL', 'JWT_SECRET', 'R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET'];
+const missing = REQUIRED.filter((k) => !process.env[k] || !String(process.env[k]).trim());
+if (missing.length) {
+  console.error(`Transcode worker can't start. Missing settings: ${missing.join(', ')}.`);
+  console.error('Add them as variables on this service (copy the values from Vercel), then redeploy.');
+  // Wait before exiting so the host doesn't restart it in a tight loop.
+  setTimeout(() => process.exit(1), 60 * 1000);
+  return;
+}
+
 const { startLoop, ffmpegAvailable } = require('./src/services/transcoder');
 const storage = require('./src/services/videoStorage');
 
 if (!ffmpegAvailable()) {
-  console.error('FFmpeg was not found. Install it, or set FFMPEG_PATH to the ffmpeg binary.');
-  process.exit(1);
+  console.error('FFmpeg was not found. Build with Dockerfile.worker (it installs FFmpeg), or set FFMPEG_PATH.');
+  setTimeout(() => process.exit(1), 60 * 1000);
+  return;
 }
-if (storage.mode() === 'off') {
-  console.error('Video storage is not configured (set the R2_* variables).');
-  process.exit(1);
-}
-console.log(`Transcode worker started (storage: ${storage.mode()}).`);
+console.log(`Transcode worker started (storage: ${storage.mode()}${process.env.ABLY_API_KEY ? ', live updates: Ably' : ''}).`);
 const stop = startLoop();
 const quit = () => { console.log('Stopping after the current file…'); stop(); setTimeout(() => process.exit(0), 1000); };
 process.on('SIGINT', quit);
