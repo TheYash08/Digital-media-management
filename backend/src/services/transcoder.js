@@ -3,7 +3,7 @@
 // clients can download a lighter file and grids load a still image.
 //
 // Jobs are rows in review_renditions. Run it as its own process
-// (`npm run worker`, see worker.js and Dockerfile.worker) on any machine with
+// (`npm run worker`, see worker.js and backend/Dockerfile) on any machine with
 // FFmpeg, or let the local API server run it in the background.
 const fs = require('fs');
 const os = require('os');

@@ -4,8 +4,8 @@
 //   npm run worker
 //
 // It needs the same DATABASE_URL, JWT_SECRET and R2_* settings as the API
-// (and ABLY_API_KEY if you use live updates). On Railway, backend/railway.json
-// builds it from Dockerfile.worker, which includes FFmpeg.
+// (and ABLY_API_KEY if you use live updates). On Railway it builds from the
+// Dockerfile (repo root or backend/), which includes FFmpeg.
 require('dotenv').config({ path: require('path').join(__dirname, '.env') });
 
 // Check the settings before loading anything that needs them, so a missing
@@ -24,7 +24,7 @@ const { startLoop, ffmpegAvailable } = require('./src/services/transcoder');
 const storage = require('./src/services/videoStorage');
 
 if (!ffmpegAvailable()) {
-  console.error('FFmpeg was not found. Build with Dockerfile.worker (it installs FFmpeg), or set FFMPEG_PATH.');
+  console.error('FFmpeg was not found. Build with the Dockerfile (it installs FFmpeg), or set FFMPEG_PATH.');
   setTimeout(() => process.exit(1), 60 * 1000);
   return;
 }
