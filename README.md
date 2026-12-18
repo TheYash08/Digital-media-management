@@ -272,11 +272,11 @@ original) and a poster frame. A worker with FFmpeg makes them:
   FFmpeg is installed (`REVIEW_WORKER=off` turns it off).
 - **In production** Vercel can't run FFmpeg. Run `npm run worker` (in
   `backend/`) on any always-on machine with FFmpeg and the same `DATABASE_URL`,
-  `JWT_SECRET` and `R2_*` settings, or deploy the `Dockerfile` to
+  and `R2_*` settings, or deploy the `Dockerfile` to
   Railway, Render, Fly.io or a small VPS. It needs no open port.
   On **Railway**: new service from this GitHub repo (Root Directory can be
   empty or `backend`: both have a Dockerfile that builds the worker with
-  FFmpeg; leave Start Command empty), and add `DATABASE_URL`, `JWT_SECRET`, the
+  FFmpeg; leave Start Command empty), and add `DATABASE_URL`, the
   four `R2_*` values and `ABLY_API_KEY` as variables. The log should say
   `Transcode worker started (storage: r2…)`; if a setting is missing it says
   which one. A worker only

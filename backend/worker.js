@@ -3,14 +3,14 @@
 //
 //   npm run worker
 //
-// It needs the same DATABASE_URL, JWT_SECRET and R2_* settings as the API
+// It needs the same DATABASE_URL and R2_* settings as the API
 // (and ABLY_API_KEY if you use live updates). On Railway it builds from the
 // Dockerfile (repo root or backend/), which includes FFmpeg.
 require('dotenv').config({ path: require('path').join(__dirname, '.env') });
 
 // Check the settings before loading anything that needs them, so a missing
 // one shows up as a clear message instead of a stack trace.
-const REQUIRED = ['DATABASE_URL', 'JWT_SECRET', 'R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET'];
+const REQUIRED = ['DATABASE_URL', 'R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET'];
 const missing = REQUIRED.filter((k) => !process.env[k] || !String(process.env[k]).trim());
 if (missing.length) {
   console.error(`Transcode worker can't start. Missing settings: ${missing.join(', ')}.`);
