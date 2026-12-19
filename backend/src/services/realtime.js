@@ -65,7 +65,8 @@ const ablyPublish = async (channel, event) => {
   const res = await fetch(`${ABLY}/channels/${encodeURIComponent(channel)}/messages`, {
     method: 'POST',
     headers: { Authorization: ablyAuth(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: event.type, data: JSON.stringify(event) }),
+    // clientId: the app may require identified clients (Ably error 40161).
+    body: JSON.stringify({ name: event.type, clientId: 'velnox-server', data: JSON.stringify(event) }),
     signal: AbortSignal.timeout(3000) // never hold a request up for long
   });
   if (!res.ok) {
