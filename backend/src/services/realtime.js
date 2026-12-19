@@ -59,42 +59,61 @@ const streamHandler = (req, res) => {
 };
 
 // ---------- Ably ----------
-const ablyAuth = () => `Basic ${Buffer.from(key()).toString('base64')}`;
+// This Ably app only accepts identified clients (error 40161), so both sides
+// use signed tokens that carry a name: the server publishes as
+// "velnox-server", and each page subscribes as a random "viewer-…".
+
+// Ask Ably for a token with these rights, signed with the key (no secret is sent).
+const requestToken = async (capability, clientId, ttl) => {
+  const [keyName, keySecret] = key().split(':');
+  const cap = JSON.stringify(capability);
+  const timestamp = Date.now();
+  const nonce = crypto.randomBytes(12).toString('hex');
+  const text = `${keyName}\n${ttl}\n${cap}\n${clientId}\n${timestamp}\n${nonce}\n`;
+  const mac = crypto.createHmac('sha256', keySecret).update(text).digest('base64');
+  const res = await fetch(`${ABLY}/keys/${encodeURIComponent(keyName)}/requestToken`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keyName, ttl, capability: cap, clientId, timestamp, nonce, mac }),
+    signal: AbortSignal.timeout(3000)
+  });
+  if (!res.ok) throw new Error(`Ably token request failed (${res.status})${await ablyDetail(res)}`);
+  const body = await res.json();
+  return { token: body.token, expires: body.expires || timestamp + ttl };
+};
+
+const ablyDetail = async (res) => {
+  try { const body = await res.json(); return body?.error ? ` ${body.error.code}: ${body.error.message}` : ''; } catch { return ''; }
+};
+
+// The server's own publish token, reused until shortly before it expires.
+let serverToken = null;
+const publishToken = async () => {
+  if (!serverToken || serverToken.expires - Date.now() < 5 * 60 * 1000) {
+    serverToken = await requestToken({ 'review:*': ['publish'] }, 'velnox-server', 60 * 60 * 1000);
+  }
+  return serverToken.token;
+};
 
 const ablyPublish = async (channel, event) => {
+  const token = await publishToken();
   const res = await fetch(`${ABLY}/channels/${encodeURIComponent(channel)}/messages`, {
     method: 'POST',
-    headers: { Authorization: ablyAuth(), 'Content-Type': 'application/json' },
-    // clientId: the app may require identified clients (Ably error 40161).
-    body: JSON.stringify({ name: event.type, clientId: 'velnox-server', data: JSON.stringify(event) }),
+    headers: { Authorization: `Bearer ${Buffer.from(token).toString('base64')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: event.type, data: JSON.stringify(event) }),
     signal: AbortSignal.timeout(3000) // never hold a request up for long
   });
   if (!res.ok) {
-    let detail = '';
-    try { const body = await res.json(); detail = body?.error ? ` ${body.error.code}: ${body.error.message}` : ''; } catch { /* not JSON */ }
-    throw new Error(`Ably publish failed (${res.status})${detail}`);
+    if (res.status === 401) serverToken = null; // get a fresh token next time
+    throw new Error(`Ably publish failed (${res.status})${await ablyDetail(res)}`);
   }
 };
 
 // A short-lived token that may only subscribe to these channels.
 const ablyToken = async (channels) => {
-  const [keyName, keySecret] = key().split(':');
-  const ttl = 60 * 60 * 1000;
-  const capability = JSON.stringify(Object.fromEntries(channels.map((c) => [c, ['subscribe']])));
-  const timestamp = Date.now();
-  const nonce = crypto.randomBytes(12).toString('hex');
-  // Ably refuses some subscriptions from anonymous tokens (error 40161), so
-  // each token carries a random viewer name. It identifies nothing.
-  const clientId = `viewer-${crypto.randomBytes(6).toString('hex')}`;
-  const text = `${keyName}\n${ttl}\n${capability}\n${clientId}\n${timestamp}\n${nonce}\n`;
-  const mac = crypto.createHmac('sha256', keySecret).update(text).digest('base64');
-  const res = await fetch(`${ABLY}/keys/${encodeURIComponent(keyName)}/requestToken`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ keyName, ttl, capability, clientId, timestamp, nonce, mac })
-  });
-  if (!res.ok) throw new Error(`Ably token request failed (${res.status})`);
-  return (await res.json()).token;
+  const capability = Object.fromEntries(channels.map((c) => [c, ['subscribe']]));
+  const { token } = await requestToken(capability, `viewer-${crypto.randomBytes(6).toString('hex')}`, 60 * 60 * 1000);
+  return token;
 };
 
 // ---------- Public API ----------
