@@ -355,6 +355,14 @@ team.get('/people', async (req, res) => {
   });
 });
 
+// Owner only: send a test live update to a project and report what Ably said.
+team.post('/live/check', async (req, res) => {
+  if (!isOwner(req.user)) return fail(res, 403, 'Only the owner can run this check.');
+  const project = await loadProject(req, res, String(req.body?.project || ''));
+  if (!project) return;
+  res.json({ success: true, ...(await realtime.check(realtime.channels.project(project.id))) });
+});
+
 // Where to listen for live updates on a project page or a video page.
 team.get('/live', async (req, res) => {
   let channels = [];

@@ -68,7 +68,11 @@ const ablyPublish = async (channel, event) => {
     body: JSON.stringify({ name: event.type, data: JSON.stringify(event) }),
     signal: AbortSignal.timeout(3000) // never hold a request up for long
   });
-  if (!res.ok) throw new Error(`Ably publish failed (${res.status})`);
+  if (!res.ok) {
+    let detail = '';
+    try { const body = await res.json(); detail = body?.error ? ` ${body.error.code}: ${body.error.message}` : ''; } catch { /* not JSON */ }
+    throw new Error(`Ably publish failed (${res.status})${detail}`);
+  }
 };
 
 // A short-lived token that may only subscribe to these channels.
@@ -107,6 +111,19 @@ const publish = async (channels, event) => {
   }
 };
 
+// Owner check: send one test event and report Ably's answer.
+const check = async (channel) => {
+  const m = mode();
+  if (m !== 'ably') return { mode: m, ok: m === 'local', error: m === 'off' ? 'ABLY_API_KEY is not set on this server.' : null };
+  const keyName = key().split(':')[0] || '';
+  try {
+    await ablyPublish(channel, { type: 'check' });
+    return { mode: m, ok: true, keyName };
+  } catch (err) {
+    return { mode: m, ok: false, keyName, error: err.message };
+  }
+};
+
 // Where the browser should listen: { mode, url } or { mode: 'off' }.
 const connectInfo = async (channels) => {
   const m = mode();
@@ -129,4 +146,4 @@ const channels = {
   project: (id) => `review:project:${id}`
 };
 
-module.exports = { mode, publish, connectInfo, streamHandler, channels };
+module.exports = { mode, publish, check, connectInfo, streamHandler, channels };
