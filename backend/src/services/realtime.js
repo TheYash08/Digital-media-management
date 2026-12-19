@@ -65,7 +65,8 @@ const ablyPublish = async (channel, event) => {
   const res = await fetch(`${ABLY}/channels/${encodeURIComponent(channel)}/messages`, {
     method: 'POST',
     headers: { Authorization: ablyAuth(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: event.type, data: JSON.stringify(event) })
+    body: JSON.stringify({ name: event.type, data: JSON.stringify(event) }),
+    signal: AbortSignal.timeout(3000) // never hold a request up for long
   });
   if (!res.ok) throw new Error(`Ably publish failed (${res.status})`);
 };

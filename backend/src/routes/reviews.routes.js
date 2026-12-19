@@ -424,7 +424,7 @@ team.patch('/projects/:id', async (req, res) => {
   const client = await readClientId(req.body?.clientId);
   if (client.error) return fail(res, 400, client.error);
   const updated = await reviewDb.updateProject(project.id, { name, clientId: client.value });
-  liveProject(project.id, 'project');
+  await liveProject(project.id, 'project');
   res.json({ success: true, project: updated });
 });
 
@@ -489,7 +489,7 @@ team.post('/projects/:id/folders', async (req, res) => {
     parentId = parent.id;
   }
   const folder = await reviewDb.createFolder({ projectId: project.id, parentId, name, createdBy: req.user.id });
-  liveProject(project.id, 'folder');
+  await liveProject(project.id, 'folder');
   res.status(201).json({ success: true, folder });
 });
 
@@ -511,7 +511,7 @@ team.patch('/folders/:id', async (req, res) => {
     }
   }
   const updated = await reviewDb.updateFolder(folder.id, { name, parentId });
-  liveProject(folder.projectId, 'folder');
+  await liveProject(folder.projectId, 'folder');
   res.json({ success: true, folder: updated });
 });
 
@@ -521,7 +521,7 @@ team.delete('/folders/:id', async (req, res) => {
   if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can delete folders.');
   const assets = await reviewDb.assetsUnder({ folderIds: await reviewDb.folderTreeIds(folder.id) });
   await reviewDb.deleteFolder(folder.id);
-  liveProject(folder.projectId, 'folder');
+  await liveProject(folder.projectId, 'folder');
   await removeFiles(assets);
   res.json({ success: true, message: `${folder.name} deleted.` });
 });
@@ -597,7 +597,7 @@ team.patch('/items/:id', async (req, res) => {
     fields.taskId = b.taskId || null;
   }
   const updated = await reviewDb.updateItem(item.id, fields);
-  live(item, 'item');
+  await live(item, 'item');
   res.json({ success: true, item: updated });
 });
 
@@ -609,7 +609,7 @@ team.delete('/items/:id', async (req, res) => {
   }
   const assets = await reviewDb.assetsUnder({ itemId: item.id });
   await reviewDb.deleteItem(item.id);
-  live(item, 'item-deleted');
+  await live(item, 'item-deleted');
   await removeFiles(assets);
   res.json({ success: true, message: `${item.name} deleted.` });
 });
@@ -727,7 +727,7 @@ team.post('/assets/:id/complete', async (req, res) => {
       action: 'FILE_UPLOADED', message: `${req.user.name} uploaded v${ready.version} of "${item.name}" for review.`
     }).catch(() => {});
   }
-  live(item, 'version');
+  await live(item, 'version');
   return res.json({ success: true, message: `v${ready.version} is ready.`, asset: await publicAsset(ready) });
 });
 
@@ -744,7 +744,7 @@ team.delete('/assets/:id', async (req, res) => {
   await removeFiles([asset]);
   const left = await reviewDb.listAssets(item.id);
   if (!left.length) await reviewDb.deleteItem(item.id);
-  live(item, left.length ? 'version' : 'item-deleted');
+  await live(item, left.length ? 'version' : 'item-deleted');
   return res.json({ success: true, message: `v${asset.version} deleted.`, itemDeleted: !left.length });
 });
 
@@ -773,7 +773,7 @@ team.post('/assets/:id/comments', async (req, res) => {
       link: `/reviews/item/${item.id}`
     });
   }
-  live(item, 'comment');
+  await live(item, 'comment');
   return res.status(201).json({ success: true, comment: publicComment(comment) });
 });
 
@@ -790,7 +790,7 @@ team.patch('/comments/:id', async (req, res) => {
   if (!found) return;
   if (typeof req.body?.resolved !== 'boolean') return fail(res, 400, 'Nothing to change.');
   const comment = await reviewDb.setResolved(found.comment.id, req.body.resolved, req.user.name);
-  live(found.item, 'comment');
+  await live(found.item, 'comment');
   return res.json({ success: true, comment: publicComment(comment) });
 });
 
@@ -801,7 +801,7 @@ team.delete('/comments/:id', async (req, res) => {
     return fail(res, 403, 'You can only delete your own comments.');
   }
   await reviewDb.deleteComment(found.comment.id);
-  live(found.item, 'comment');
+  await live(found.item, 'comment');
   return res.json({ success: true });
 });
 
@@ -1051,7 +1051,7 @@ client.post('/comments', async (req, res) => {
       message: `“${data.body.slice(0, 120)}” on v${asset.version}.`
     });
   }
-  live(item, 'comment');
+  await live(item, 'comment');
   return res.status(201).json({ success: true, comment: publicComment(comment, { forGuest: true }) });
 });
 
@@ -1068,7 +1068,7 @@ client.post('/decision', async (req, res) => {
   const note = cleanText(req.body.note, 1000);
   const result = await applyDecision({ item, asset, decision, note, actor: found.actor });
   if (result.error) return fail(res, result.error[0], result.error[1]);
-  live(item, 'decision');
+  await live(item, 'decision');
   return res.json({
     success: true,
     message: decision === 'approved' ? 'Approved. The team has been told.' : 'Sent back to the team with your notes.',
