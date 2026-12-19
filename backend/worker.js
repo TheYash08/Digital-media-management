@@ -20,6 +20,8 @@ if (missing.length) {
   return;
 }
 
+const sentry = require('./src/config/sentry');
+sentry.init('worker');
 const { startLoop, ffmpegAvailable } = require('./src/services/transcoder');
 const storage = require('./src/services/videoStorage');
 
@@ -29,7 +31,12 @@ if (!ffmpegAvailable()) {
   return;
 }
 console.log(`Transcode worker started (storage: ${storage.mode()}${process.env.ABLY_API_KEY ? ', live updates: Ably' : ''}).`);
-const stop = startLoop();
+const stop = startLoop({
+  log: (msg) => {
+    console.log(msg);
+    if (/failed/.test(msg)) sentry.capture(new Error(msg));
+  }
+});
 const quit = () => { console.log('Stopping after the current file…'); stop(); setTimeout(() => process.exit(0), 1000); };
 process.on('SIGINT', quit);
 process.on('SIGTERM', quit);

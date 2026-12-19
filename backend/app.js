@@ -2,6 +2,8 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
+const sentry = require('./src/config/sentry');
+sentry.init('api');
 
 const authRoutes = require('./src/routes/auth.routes');
 const tasksRoutes = require('./src/routes/tasks.routes');
@@ -13,6 +15,7 @@ const filesRoutes = require('./src/routes/files.routes');
 const reviewRoutes = require('./src/routes/reviews.routes');
 
 const app = express();
+app.disable('x-powered-by');
 
 // On Vercel the app sits behind Vercel's proxy; trust it so req.ip is the
 // real client address (the login rate limiter keys on it).
@@ -83,11 +86,16 @@ app.use((err, req, res, next) => {
     return res.status(400).json({ success: false, message: 'The request body could not be read.' });
   }
   console.error('Server error:', err);
-  res.status(500).json({
+  sentry.capture(err, { method: req.method, path: req.path });
+  const reply = () => res.status(500).json({
     success: false,
     message: 'Internal server error occurred.',
     error: process.env.NODE_ENV === 'development' ? err.message : undefined
   });
+  // Vercel freezes the function as soon as it replies, so send the error
+  // report first (at most 2 s; flush does nothing when Sentry is off).
+  if (process.env.VERCEL) sentry.flush(2000).finally(reply);
+  else reply();
 });
 
 module.exports = app;

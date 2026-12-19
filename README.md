@@ -149,7 +149,7 @@ Run these from the repository root.
 │   ├── scripts/db-setup.js    Creates tables and loads data
 │   └── src/
 │       ├── config/jwt.js      Token signing and verification
-│       ├── db/schema.sql      Database tables
+│       ├── db/pool.js         Database connection
 │       ├── db/pool.js         Postgres connection pool and transactions
 │       ├── middleware/        Auth, role checks, login rate limiting
 │       ├── models/seedData.js Demo users and tasks
@@ -192,7 +192,7 @@ Every route except login needs an `Authorization: Bearer <token>` header.
 
 ## Database
 
-Data lives in six PostgreSQL tables, defined in `backend/src/db/schema.sql`:
+Data lives in six PostgreSQL tables, defined by the migrations in `backend/migrations/`:
 
 | Table | Holds |
 | --- | --- |
@@ -303,6 +303,22 @@ those videos (and their smaller copies) into the bucket.
 
 Drafts should be browser-playable (H.264 MP4 is safest). ProRes and some HEVC
 files can't be played in Chrome; the upload dialog checks this before uploading.
+
+## Database changes, tests and error tracking
+
+- **Migrations** live in `backend/migrations/`. The first one is the baseline
+  (the whole schema as it was). Add a change with `npm run migrate:new -- name`,
+  check it with `npm run migrate` (a dry run) and apply it with
+  `npm run migrate -- --apply`. Apply to the **staging** branch first; the live
+  database only after that works.
+- `npm run db:setup` is for local demo databases only. It refuses to run in
+  production, and needs `--wipe-remote` before it will replace data in a
+  database that isn't on your computer.
+- **Tests:** `npm test` in `backend/` starts a private Postgres just for the run
+  (no Docker, no Neon), applies the migrations, loads the demo data and checks
+  login, tasks and permissions. It can't touch the live or staging database.
+- **Sentry:** set `SENTRY_DSN` (API and worker) and `VITE_SENTRY_DSN` (browser).
+  With them empty nothing is sent. `npm run sentry:test` sends one test error.
 
 ## Deploying to Vercel
 

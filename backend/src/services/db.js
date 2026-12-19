@@ -880,7 +880,9 @@ const db = {
 
     await withTransaction(async (client) => {
       await client.query(
-        'TRUNCATE notifications, task_activity, task_attachments, task_comments, tasks, files, clients, users'
+        // CASCADE also clears the review workspace and anything else that
+        // points at these rows: the seed replaces the whole database.
+        'TRUNCATE notifications, task_activity, task_attachments, task_comments, tasks, files, clients, users CASCADE'
       );
 
       for (const u of users) {

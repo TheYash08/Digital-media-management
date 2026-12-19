@@ -1,5 +1,8 @@
 {
   "name": "velnox-frontend",
+  "engines": {
+    "node": ">=22"
+  },
   "private": true,
   "version": "1.0.0",
   "type": "module",
@@ -9,6 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@sentry/react": "^11.28.0",
     "clsx": "^2.1.1",
     "date-fns": "^3.6.0",
     "lucide-react": "^0.395.0",

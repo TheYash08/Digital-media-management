@@ -1,5 +1,8 @@
 {
   "name": "velnox-backend",
+  "engines": {
+    "node": ">=22"
+  },
   "version": "1.0.0",
   "description": "Backend API for Velnox Agency & Task Management PWA",
   "main": "server.js",
@@ -8,11 +11,16 @@
     "dev": "node --watch server.js",
     "worker": "node worker.js",
     "videos:to-r2": "node scripts/move-local-videos-to-r2.js",
-    "db:setup": "node scripts/db-setup.js"
+    "db:setup": "node scripts/db-setup.js",
+    "migrate": "node scripts/migrate.js",
+    "migrate:new": "node-pg-migrate create --migrations-dir migrations",
+    "test": "jest --runInBand",
+    "sentry:test": "node scripts/sentry-test.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",
     "@aws-sdk/s3-request-presigner": "^3.1189.0",
+    "@sentry/node": "^11.28.0",
     "@vercel/blob": "^1.1.1",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
@@ -20,7 +28,12 @@
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.1",
-    "pg": "^8.23.1",
-    "uuid": "^9.0.1"
+    "node-pg-migrate": "^7.9.1",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^19.0.0-beta.20",
+    "jest": "^30.5.2",
+    "supertest": "^7.3.2"
   }
 }
