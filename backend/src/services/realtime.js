@@ -78,13 +78,15 @@ const ablyToken = async (channels) => {
   const capability = JSON.stringify(Object.fromEntries(channels.map((c) => [c, ['subscribe']])));
   const timestamp = Date.now();
   const nonce = crypto.randomBytes(12).toString('hex');
-  const clientId = '';
+  // Ably refuses some subscriptions from anonymous tokens (error 40161), so
+  // each token carries a random viewer name. It identifies nothing.
+  const clientId = `viewer-${crypto.randomBytes(6).toString('hex')}`;
   const text = `${keyName}\n${ttl}\n${capability}\n${clientId}\n${timestamp}\n${nonce}\n`;
   const mac = crypto.createHmac('sha256', keySecret).update(text).digest('base64');
   const res = await fetch(`${ABLY}/keys/${encodeURIComponent(keyName)}/requestToken`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ keyName, ttl, capability, timestamp, nonce, mac })
+    body: JSON.stringify({ keyName, ttl, capability, clientId, timestamp, nonce, mac })
   });
   if (!res.ok) throw new Error(`Ably token request failed (${res.status})`);
   return (await res.json()).token;
