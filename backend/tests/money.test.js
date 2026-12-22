@@ -40,8 +40,12 @@ describe('payroll', () => {
     expect((await (await as('employee')).get('/api/payroll')).status).toBe(403);
 
     const owner = await as('owner');
-    const month = currentMonth();
-    const days = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+    // Last month: payroll is paid for months that are over (and locked).
+    const now = currentMonth();
+    const [y, mo] = now.split('-').map(Number);
+    const month = mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
+    // Pro rata over the month's working days (weekly offs and holidays excluded).
+    const days = (await owner.get('/api/attendance').query({ month })).body.workingDays;
     expect((await owner.put(`/api/payroll/salaries/${USERS.employee}`).send({ monthlySalary: 31000 })).status).toBe(200);
     await owner.put(`/api/attendance/${USERS.employee}/${month}-01`).send({ status: 'absent' });
 
@@ -54,9 +58,13 @@ describe('payroll', () => {
 
     const withBonus = await owner.patch(`/api/payroll/${row.id}`).send({ bonus: 500 });
     expect(withBonus.body.item.netAmount).toBeCloseTo(31000 - 31000 / days + 500, 2);
+    // Paying needs the month locked.
+    expect((await owner.post(`/api/payroll/${row.id}/pay`)).status).toBe(409);
+    await owner.post('/api/leave/locks').send({ month });
     expect((await owner.post(`/api/payroll/${row.id}/pay`)).body.item.status).toBe('paid');
     expect((await owner.patch(`/api/payroll/${row.id}`).send({ bonus: 1 })).status).toBe(400);
     expect((await owner.post(`/api/payroll/${row.id}/unpay`)).body.item.status).toBe('pending');
+    expect((await owner.delete(`/api/leave/locks/${month}`)).status).toBe(200);
 
     await owner.delete(`/api/attendance/${USERS.employee}/${month}-01`);
     await owner.put(`/api/payroll/salaries/${USERS.employee}`).send({ monthlySalary: null });

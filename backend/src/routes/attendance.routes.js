@@ -5,6 +5,7 @@ const router = require('../utils/asyncRouter')();
 const { query } = require('../db/pool');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const { AGENCY_TZ, isDate, parseMonth, currentMonth, today, clean } = require('../services/money');
+const cal = require('../services/calendar');
 
 router.use(authenticateToken);
 
@@ -17,6 +18,8 @@ const toRecord = (r) => r && ({
   userId: r.user_id,
   day: typeof r.day === 'string' ? r.day : r.day_text,
   status: r.status,
+  leaveType: r.leave_type || null,
+  leaveRequestId: r.leave_request_id || null,
   checkIn: r.check_in,
   checkOut: r.check_out,
   note: r.note,
@@ -40,6 +43,7 @@ router.get('/today', async (req, res) => {
 // POST /api/attendance/check-in
 router.post('/check-in', async (req, res) => {
   const day = today();
+  if (await cal.isLocked(day)) return res.status(409).json({ success: false, message: cal.lockedMessage([day.slice(0, 7)]) });
   const existing = await getDay(req.user.id, day);
   if (existing?.checkIn) {
     return res.status(409).json({ success: false, message: 'You already checked in today.', record: existing });
@@ -57,6 +61,7 @@ router.post('/check-in', async (req, res) => {
 // POST /api/attendance/check-out
 router.post('/check-out', async (req, res) => {
   const day = today();
+  if (await cal.isLocked(day)) return res.status(409).json({ success: false, message: cal.lockedMessage([day.slice(0, 7)]) });
   const existing = await getDay(req.user.id, day);
   if (!existing?.checkIn) return res.status(400).json({ success: false, message: 'Check in first.' });
   if (existing.checkOut) {
@@ -93,16 +98,29 @@ router.get('/', async (req, res) => {
   // Per person: days by status and hours worked (from check-in/out).
   const summary = {};
   for (const r of records) {
-    const s = summary[r.userId] || (summary[r.userId] = { present: 0, half_day: 0, leave: 0, absent: 0, holiday: 0, hours: 0 });
+    const s = summary[r.userId] || (summary[r.userId] = { present: 0, half_day: 0, leave: 0, unpaid_leave: 0, absent: 0, holiday: 0, hours: 0 });
     s[r.status] += 1;
+    if (r.status === 'leave' && r.leaveType === 'unpaid') s.unpaid_leave += 1;
     if (r.checkIn && r.checkOut) s.hours += (new Date(r.checkOut) - new Date(r.checkIn)) / 3600000;
   }
   Object.values(summary).forEach((s) => { s.hours = Math.round(s.hours * 10) / 10; });
+
+  const lastDay = `${m.month}-${String(m.days).padStart(2, '0')}`;
+  const [weeklyOffs, holidays, locked, working] = await Promise.all([
+    cal.getWeeklyOffs(),
+    cal.holidaysBetween(m.first, lastDay),
+    cal.isLocked(m.first),
+    cal.workingDaysBetween(m.first, lastDay)
+  ]);
 
   return res.json({
     success: true,
     month: m.month,
     days: m.days,
+    workingDays: working.length,
+    weeklyOffs,
+    holidays: Object.fromEntries(holidays),
+    locked,
     today: today(),
     timeZone: AGENCY_TZ,
     canEdit: lead,
@@ -117,6 +135,7 @@ router.put('/:userId/:day', requireRole(['owner', 'manager']), async (req, res) 
   const { userId, day } = req.params;
   if (!isDate(day)) return res.status(400).json({ success: false, message: 'Day must look like 2026-12-21.' });
   if (day > today()) return res.status(400).json({ success: false, message: "You can't mark a day that hasn't happened yet." });
+  if (await cal.isLocked(day)) return res.status(409).json({ success: false, message: cal.lockedMessage([day.slice(0, 7)]) });
   const status = req.body?.status;
   if (!STATUSES.includes(status)) {
     return res.status(400).json({ success: false, message: `Status must be one of: ${STATUSES.join(', ')}.` });
@@ -127,7 +146,9 @@ router.put('/:userId/:day', requireRole(['owner', 'manager']), async (req, res) 
   const { rows } = await query(
     `INSERT INTO attendance (id, user_id, day, status, note, marked_by)
      VALUES ($1, $2, $3, $4, $5, $6)
-     ON CONFLICT (user_id, day) DO UPDATE SET status = $4, note = $5, marked_by = $6, updated_at = NOW()
+     ON CONFLICT (user_id, day) DO UPDATE SET status = $4, note = $5, marked_by = $6, updated_at = NOW(),
+       leave_type = CASE WHEN $4 = 'leave' THEN attendance.leave_type ELSE NULL END,
+       leave_request_id = CASE WHEN $4 = 'leave' THEN attendance.leave_request_id ELSE NULL END
      RETURNING *, to_char(day, 'YYYY-MM-DD') AS day_text`,
     [newId(), userId, day, status, clean(req.body?.note, 300), req.user.id]
   );
@@ -138,6 +159,7 @@ router.put('/:userId/:day', requireRole(['owner', 'manager']), async (req, res) 
 router.delete('/:userId/:day', requireRole(['owner', 'manager']), async (req, res) => {
   const { userId, day } = req.params;
   if (!isDate(day)) return res.status(400).json({ success: false, message: 'Day must look like 2026-12-21.' });
+  if (await cal.isLocked(day)) return res.status(409).json({ success: false, message: cal.lockedMessage([day.slice(0, 7)]) });
   await query('DELETE FROM attendance WHERE user_id = $1 AND day = $2', [userId, day]);
   return res.json({ success: true, message: 'Day cleared.' });
 });

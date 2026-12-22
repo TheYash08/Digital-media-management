@@ -18,6 +18,7 @@ import BrandMark from './BrandMark';
 import Avatar from './Avatar';
 import { formatRelativeTime } from '../../utils/formatters';
 import { roleLabel } from '../../utils/roles';
+import RunningTimer from './RunningTimer';
 
 export const Header = () => {
   const { user, logout, isOwner, isManager, isEmployee } = useAuth();
@@ -87,6 +88,7 @@ export const Header = () => {
     if (path.includes('/attendance')) return { section: 'Workspace', page: 'Attendance' };
     if (path.includes('/payroll')) return { section: 'Management', page: 'Payroll' };
     if (path.includes('/finance')) return { section: 'Management', page: 'Money' };
+    if (path.includes('/settings/integrations')) return { section: 'System', page: 'Integrations' };
     if (path.includes('/notifications')) return { section: 'System', page: 'Notifications' };
     if (path.includes('/profile')) return { section: 'System', page: 'User Profile' };
     return { section: 'Workspace', page: 'Dashboard' };
@@ -134,6 +136,8 @@ export const Header = () => {
         {/* Right Controls */}
         <div className="flex items-center gap-2">
           
+          <RunningTimer />
+
           {/* Notifications Bell */}
           <div className="relative" ref={notifRef}>
             <button

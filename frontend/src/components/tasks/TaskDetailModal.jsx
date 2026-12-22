@@ -28,6 +28,7 @@ import {
   Eye
 } from 'lucide-react';
 import RequestChangesModal from './RequestChangesModal';
+import TaskTime from './TaskTime';
 import taskService from '../../services/taskService';
 import reviewService from '../../services/reviewService';
 import { Link } from 'react-router-dom';
@@ -531,6 +532,7 @@ export const TaskDetailModal = ({
 
             {/* Right Column (1 Col): TASK INFORMATION */}
             <div className="p-5 bg-[#F7F6F3] space-y-4 text-xs">
+              <TaskTime task={task} />
               <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#6F6758]">
                 Task Information
               </h4>

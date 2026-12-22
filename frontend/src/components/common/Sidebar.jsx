@@ -14,7 +14,8 @@ import {
   Clapperboard,
   CalendarCheck,
   Wallet,
-  IndianRupee
+  IndianRupee,
+  Plug
 } from 'lucide-react';
 import BrandMark from './BrandMark';
 import Avatar from './Avatar';
@@ -41,6 +42,7 @@ export const Sidebar = ({ onOpenCreateTask }) => {
 
   const systemNav = [
     { label: 'Notifications', to: '/notifications', icon: Bell, badge: unreadCount },
+    ...(isOwner ? [{ label: 'Integrations', to: '/settings/integrations', icon: Plug }] : []),
     { label: 'Profile', to: '/profile', icon: User }
   ];
 

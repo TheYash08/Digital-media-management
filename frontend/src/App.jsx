@@ -34,6 +34,8 @@ const FilesPage = lazy(() => import('./pages/files/FilesPage'));
 const AttendancePage = lazy(() => import('./pages/attendance/AttendancePage'));
 const PayrollPage = lazy(() => import('./pages/payroll/PayrollPage'));
 const FinancePage = lazy(() => import('./pages/finance/FinancePage'));
+const PayslipPage = lazy(() => import('./pages/payroll/PayslipPage'));
+const IntegrationsPage = lazy(() => import('./pages/settings/IntegrationsPage'));
 const ProjectPage = lazy(() => import('./pages/review/ProjectPage'));
 const ItemPage = lazy(() => import('./pages/review/ItemPage'));
 const ReviewsPage = lazy(() => import('./pages/review/ReviewsPage'));
@@ -100,7 +102,7 @@ const AppLayout = ({ children }) => {
 };
 
 // Route Guard
-const ProtectedRoute = ({ children, allowedRoles }) => {
+const ProtectedRoute = ({ children, allowedRoles, bare = false }) => {
   const { user, isAuthenticated, isLoading } = useAuth();
 
   if (isLoading) {
@@ -120,7 +122,7 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
     return <Navigate to="/dashboard" replace />;
   }
 
-  return <AppLayout>{children}</AppLayout>;
+  return bare ? children : <AppLayout>{children}</AppLayout>;
 };
 
 // Dynamic Role-based Dashboard Switcher
@@ -245,6 +247,8 @@ function App() {
 
               <Route path="/attendance" element={<ProtectedRoute><AttendancePage /></ProtectedRoute>} />
               <Route path="/payroll" element={<ProtectedRoute allowedRoles={['owner']}><PayrollPage /></ProtectedRoute>} />
+              <Route path="/settings/integrations" element={<ProtectedRoute allowedRoles={['owner']}><IntegrationsPage /></ProtectedRoute>} />
+              <Route path="/payslips/:id" element={<ProtectedRoute bare><PayslipPage /></ProtectedRoute>} />
               <Route path="/finance" element={<ProtectedRoute allowedRoles={['owner']}><FinancePage /></ProtectedRoute>} />
 
               <Route

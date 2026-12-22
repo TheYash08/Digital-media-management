@@ -3,6 +3,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { LogOut, AlertCircle, Pencil, KeyRound } from 'lucide-react';
 import PasswordHint, { passwordIsOk } from '../../components/common/PasswordHint';
+import { Link } from 'react-router-dom';
+import { payrollService, formatMoney, monthLabel } from '../../services/peopleService';
 import { roleLabel } from '../../utils/roles';
 
 const inputClass =
@@ -146,6 +148,28 @@ export const ProfilePage = () => {
       </div>
 
       <ChangePassword />
+      <MyPayslips />
+    </div>
+  );
+};
+
+// Payslips the owner has paid you, newest first.
+const MyPayslips = () => {
+  const [slips, setSlips] = useState(null);
+  useEffect(() => { payrollService.mine().then((r) => setSlips(r.payslips || [])).catch(() => setSlips([])); }, []);
+  if (!slips || slips.length === 0) return null;
+  return (
+    <div className="bg-card rounded-xl border border-line p-5">
+      <h2 className="text-sm font-bold text-[#17140F]">Your payslips</h2>
+      <ul className="mt-3 divide-y divide-[#E3DCCD] text-xs">
+        {slips.map((p) => (
+          <li key={p.id} className="py-2 flex items-center justify-between gap-3">
+            <span className="text-[#17140F]">{monthLabel(p.month)}</span>
+            <span className="num font-semibold">{formatMoney(p.netAmount, p.currency)}</span>
+            <Link to={`/payslips/${p.id}`} className="text-brand-dark underline underline-offset-2">Open</Link>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 };

@@ -6,6 +6,9 @@ const router = require('../utils/asyncRouter')();
 const { query, withTransaction } = require('../db/pool');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const { CURRENCY, isDate, parseMonth, currentMonth, today, parseAmount, round2, clean } = require('../services/money');
+const expenses = require('../services/expenses');
+const { monthCosts } = require('../services/teamCost');
+const zoho = require('../services/zohoSync');
 
 router.use(authenticateToken, requireRole(['owner']));
 
@@ -119,19 +122,34 @@ router.get('/clients/:clientId', async (req, res) => {
     sums(client.id, m.first, m.next),
     sums(client.id, '1900-01-01', '9999-12-31')
   ]);
+  const team = (await monthCosts(m.month)).byClient.get(client.id) || { minutes: 0, timeCost: 0, pieceCost: 0, cost: 0 };
   const subscriptions = subs.rows.map(toSub);
+  const [zohoStatus, zohoInvoices, zohoLinks] = await Promise.all([
+    zoho.status(), zoho.invoicesFor(client.id), zoho.linksFor(client.id)
+  ]);
   const mrr = round2(subscriptions.filter((s) => s.status === 'active').reduce((n, s) => n + monthlyValue(s), 0));
   return res.json({
     success: true,
     currency: CURRENCY,
     subscriptions,
     payments: payments.rows.map(toPayment),
+    zoho: {
+      connected: zohoStatus.connected && !!zohoStatus.organizationId,
+      customerId: zohoLinks.customerId,
+      pushedSubscriptions: zohoLinks.subscriptions,
+      invoices: zohoInvoices
+    },
     costs: costs.rows.map(toCost),
     summary: {
       mrr,
       month: m.month,
       receivedThisMonth: month.received,
       costsThisMonth: month.costs,
+      // What the team's work on this client cost this month (hours × hourly
+      // cost for salaried members, piece pay for freelancers).
+      teamMinutesThisMonth: team.minutes,
+      teamCostThisMonth: team.cost,
+      trueProfitThisMonth: round2(month.received - month.costs - team.cost),
       receivedAllTime: allTime.received,
       costsAllTime: allTime.costs,
       profitAllTime: round2(allTime.received - allTime.costs)
@@ -287,18 +305,25 @@ router.get('/overview', async (req, res) => {
              AND s.next_billing_date < (CURRENT_DATE + 15) ORDER BY s.next_billing_date LIMIT 50`)
   ]);
 
+  const team = (await monthCosts(m.month)).byClient;
   const mrrByClient = new Map();
   subs.rows.map(toSub).forEach((s) => mrrByClient.set(s.clientId, round2((mrrByClient.get(s.clientId) || 0) + monthlyValue(s))));
 
   const clients = perClient.rows.map((r) => {
     const received = Number(r.received);
     const costs = Number(r.costs);
-    return { id: r.id, name: r.name, status: r.status, mrr: mrrByClient.get(r.id) || 0, received, costs, profit: round2(received - costs) };
-  }).filter((c) => c.status !== 'archived' || c.received || c.costs);
+    const t = team.get(r.id) || { minutes: 0, cost: 0 };
+    return {
+      id: r.id, name: r.name, status: r.status, mrr: mrrByClient.get(r.id) || 0, received, costs,
+      profit: round2(received - costs),
+      teamMinutes: t.minutes, teamCost: t.cost, trueProfit: round2(received - costs - t.cost)
+    };
+  }).filter((c) => c.status !== 'archived' || c.received || c.costs || c.teamCost);
 
   const received = round2(clients.reduce((n, c) => n + c.received, 0));
   const costs = round2(clients.reduce((n, c) => n + c.costs, 0));
   const payrollTotal = Number(payroll.rows[0].total);
+  const agencyExpenses = await expenses.monthTotal(m.month);
   const todayStr = today();
   return res.json({
     success: true,
@@ -310,11 +335,52 @@ router.get('/overview', async (req, res) => {
       clientCosts: costs,
       payroll: payrollTotal,
       payrollPaid: Number(payroll.rows[0].paid),
-      profit: round2(received - costs - payrollTotal)
+      agencyExpenses,
+      profit: round2(received - costs - payrollTotal - agencyExpenses)
     },
     clients: clients.sort((a, b) => b.received - a.received || b.mrr - a.mrr || a.name.localeCompare(b.name)),
     upcoming: due.rows.map(toSub).map((s) => ({ ...s, overdue: s.nextBillingDate < todayStr }))
   });
+});
+
+// GET /api/billing/pnl?end=YYYY-MM&months=6
+// Profit and loss for each month up to `end`: received − client costs −
+// payroll − agency expenses = profit. Oldest first.
+const shift = (month, by) => {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + by, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+};
+router.get('/pnl', async (req, res) => {
+  const end = req.query.end || currentMonth();
+  if (!parseMonth(end)) return fail(res, 400, 'Month must look like 2026-12.');
+  const count = Number(req.query.months || 6);
+  if (!Number.isInteger(count) || count < 1 || count > 24) return fail(res, 400, 'Show 1 to 24 months.');
+  const months = Array.from({ length: count }, (_, i) => shift(end, i - count + 1));
+  const rows = [];
+  for (const month of months) {
+    const m = parseMonth(month);
+    const [money, pay, agency] = await Promise.all([
+      sums(null, m.first, m.next),
+      query('SELECT COALESCE(SUM(net_amount), 0) AS n FROM payroll WHERE month = $1', [m.first]),
+      expenses.monthTotal(month)
+    ]);
+    const payroll = Number(pay.rows[0].n);
+    rows.push({
+      month,
+      received: money.received,
+      clientCosts: money.costs,
+      payroll,
+      agencyExpenses: agency,
+      profit: round2(money.received - money.costs - payroll - agency)
+    });
+  }
+  const total = rows.reduce((t, r) => ({
+    received: round2(t.received + r.received), clientCosts: round2(t.clientCosts + r.clientCosts),
+    payroll: round2(t.payroll + r.payroll), agencyExpenses: round2(t.agencyExpenses + r.agencyExpenses),
+    profit: round2(t.profit + r.profit)
+  }), { received: 0, clientCosts: 0, payroll: 0, agencyExpenses: 0, profit: 0 });
+  return res.json({ success: true, currency: CURRENCY, months: rows, total });
 });
 
 module.exports = router;

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { format } from 'date-fns';
 import { Plus, Trash2, Check, X, AlertCircle, Pencil } from 'lucide-react';
 import { billingService, formatMoney } from '../../services/peopleService';
+import { formatMinutes } from '../../services/timeService';
+import api from '../../services/api';
 
 // A client's money, on the client page (owner only): subscriptions (what they
 // pay you), payments received, and costs (what you spend on them).
@@ -13,6 +15,11 @@ export const COST_CATEGORIES = {
 };
 const SUB_STATUS = {
   active: 'bg-emerald-100 text-emerald-800', paused: 'bg-amber-100 text-amber-800', cancelled: 'bg-paper-2 text-mute'
+};
+
+const ZOHO_STATUS = {
+  paid: 'bg-emerald-100 text-emerald-800', sent: 'bg-sky-100 text-sky-800', overdue: 'bg-red-100 text-red-700',
+  partially_paid: 'bg-amber-100 text-amber-800', draft: 'bg-paper-2 text-mute', void: 'bg-paper-2 text-mute'
 };
 
 const inputClass = 'w-full text-[13px] px-2.5 py-1.5 rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-ink';
@@ -59,7 +66,7 @@ export const ClientBilling = ({ clientId, toast }) => {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="font-display text-[17px] font-semibold">Billing</h2>
-          <p className="text-[12px] text-mute">What this client pays you and what you spend on them. Only you can see this.</p>
+          <p className="text-[12px] text-mute">What this client pays you and what you spend on them. Team cost is hours logged on their tasks × each salaried member's hourly cost, plus freelance piece pay. Only you can see this.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button onClick={() => setForm('subscription')} className="btn-line"><Plus className="w-3.5 h-3.5" /> Subscription</button>
@@ -68,16 +75,18 @@ export const ClientBilling = ({ clientId, toast }) => {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-line rounded-xl overflow-hidden border border-line">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-px bg-line rounded-xl overflow-hidden border border-line">
         {[
           ['Monthly value', s.mrr],
           ['Received this month', s.receivedThisMonth],
           ['Spent this month', s.costsThisMonth],
+          [`Team cost · ${formatMinutes(s.teamMinutesThisMonth)}`, s.teamCostThisMonth],
+          ['True profit this month', s.trueProfitThisMonth],
           ['Profit (all time)', s.profitAllTime]
         ].map(([label, value]) => (
           <div key={label} className="bg-card px-3 py-2.5">
             <div className="eyebrow">{label}</div>
-            <div className={`font-display text-[19px] leading-none mt-1.5 font-semibold num ${label.startsWith('Profit') && value < 0 ? 'text-signal-600' : 'text-ink'}`}>{formatMoney(value, cur)}</div>
+            <div className={`font-display text-[19px] leading-none mt-1.5 font-semibold num ${(label.startsWith('Profit') || label.startsWith('True')) && value < 0 ? 'text-signal-600' : 'text-ink'}`}>{formatMoney(value, cur)}</div>
           </div>
         ))}
       </div>
@@ -123,6 +132,11 @@ export const ClientBilling = ({ clientId, toast }) => {
                     </div>
                   </div>
                   <div className="flex items-center gap-1">
+                    {data.zoho?.connected && sub.status === 'active' && sub.billingCycle !== 'one_time' && (
+                      data.zoho.pushedSubscriptions.includes(sub.id)
+                        ? <span className="text-[11px] text-emerald-700 font-semibold px-1.5">In Zoho</span>
+                        : <button onClick={() => run(() => api.post(`/integrations/zoho/subscriptions/${sub.id}/push`, {}))} className="text-[11.5px] px-2 py-1 rounded-md border border-line hover:border-ink/40">Send to Zoho</button>
+                    )}
                     {sub.status === 'active' && sub.nextBillingDate && (
                       <button onClick={() => run(() => billingService.recordPayment(sub.id))} className="inline-flex items-center gap-1 text-[11.5px] px-2 py-1 rounded-md bg-ink text-[#FFFDF8] hover:bg-black">
                         <Check className="w-3 h-3" /> Record payment
@@ -143,6 +157,23 @@ export const ClientBilling = ({ clientId, toast }) => {
           </ul>
         )}
       </div>
+
+      {data.zoho?.invoices?.length > 0 && (
+        <div>
+          <h3 className="eyebrow mb-2">Invoices in Zoho Books</h3>
+          <ul className="divide-y divide-line border border-line rounded-xl">
+            {data.zoho.invoices.map((i) => (
+              <li key={i.id} className="px-3 py-2 flex flex-wrap items-center gap-3 text-[12.5px]">
+                <span className="font-medium text-ink">{i.number}</span>
+                <span className="text-mute">{nice(i.date)}{i.dueDate ? ` · due ${nice(i.dueDate)}` : ''}</span>
+                <span className={`text-[10.5px] px-1.5 py-0.5 rounded font-semibold capitalize ${ZOHO_STATUS[i.status] || 'bg-paper-2 text-mute'}`}>{i.status}</span>
+                <span className="ml-auto num">{formatMoney(i.total, cur)}</span>
+                {i.balance > 0 && <span className="num text-signal-700">{formatMoney(i.balance, cur)} due</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
         <Ledger

@@ -10,9 +10,44 @@ export const attendanceService = {
   clearDay: (userId, day) => api.delete(`/attendance/${userId}/${day}`)
 };
 
+export const leaveService = {
+  settings: () => api.get('/leave/settings'),
+  saveSettings: (data) => api.put('/leave/settings', data),
+  balances: (year) => api.get('/leave/balances', { year }),
+  requests: (params = {}) => api.get('/leave/requests', params),
+  ask: (data) => api.post('/leave/requests', data),
+  approve: (id, note) => api.post(`/leave/requests/${id}/approve`, { note }),
+  reject: (id, note) => api.post(`/leave/requests/${id}/reject`, { note }),
+  cancel: (id) => api.post(`/leave/requests/${id}/cancel`, {}),
+  holidays: (year) => api.get('/leave/holidays', { year }),
+  addHoliday: (data) => api.post('/leave/holidays', data),
+  removeHoliday: (id) => api.delete(`/leave/holidays/${id}`),
+  locks: () => api.get('/leave/locks'),
+  lock: (month) => api.post('/leave/locks', { month }),
+  unlock: (month) => api.delete(`/leave/locks/${month}`)
+};
+
+export const expenseService = {
+  month: (month) => api.get('/expenses', { month }),
+  add: (data) => api.post('/expenses', data),
+  update: (id, data) => api.patch(`/expenses/${id}`, data),
+  remove: (id) => api.delete(`/expenses/${id}`),
+  addRecurring: (data) => api.post('/expenses/recurring', data),
+  updateRecurring: (id, data) => api.patch(`/expenses/recurring/${id}`, data),
+  removeRecurring: (id) => api.delete(`/expenses/recurring/${id}`)
+};
+
 export const payrollService = {
   salaries: () => api.get('/payroll/salaries'),
-  setSalary: (userId, monthlySalary) => api.put(`/payroll/salaries/${userId}`, { monthlySalary }),
+  // data: { payType: 'salaried', monthlySalary } or { payType: 'freelance', rates }
+  setSalary: (userId, data) => api.put(`/payroll/salaries/${userId}`, typeof data === 'object' && data !== null ? data : { monthlySalary: data }),
+  setTaskRate: (taskId, rate) => api.put(`/payroll/task-rate/${taskId}`, { rate }),
+  addLine: (id, data) => api.post(`/payroll/${id}/adjustments`, data),
+  removeLine: (adjId) => api.delete(`/payroll/adjustments/${adjId}`),
+  settings: () => api.get('/payroll/settings'),
+  saveSettings: (data) => api.put('/payroll/settings', data),
+  payslip: (id) => api.get(`/payroll/${id}/payslip`),
+  mine: () => api.get('/payroll/mine'),
   month: (month) => api.get('/payroll', { month }),
   generate: (month) => api.post('/payroll/generate', { month }),
   update: (id, changes) => api.patch(`/payroll/${id}`, changes),
@@ -30,7 +65,8 @@ export const billingService = {
   removePayment: (id) => api.delete(`/billing/payments/${id}`),
   addCost: (clientId, data) => api.post(`/billing/clients/${clientId}/costs`, data),
   removeCost: (id) => api.delete(`/billing/costs/${id}`),
-  overview: (month) => api.get('/billing/overview', { month })
+  overview: (month) => api.get('/billing/overview', { month }),
+  pnl: (end, months = 6) => api.get('/billing/pnl', { end, months })
 };
 
 // ₹1,23,456 for INR (Indian grouping), the usual grouping otherwise.
