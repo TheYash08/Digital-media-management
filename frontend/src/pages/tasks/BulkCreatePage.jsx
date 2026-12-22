@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ListOrdered, ClipboardPaste, FileText, Trash2, Upload, AlertCircle, Paperclip, Loader2, ChevronDown } from 'lucide-react';
+import { ListOrdered, ClipboardPaste, FileText, Trash2, Upload, AlertCircle, Loader2, ChevronDown } from 'lucide-react';
 import api from '../../services/api';
-import PageHeader from '../../components/common/PageHeader';
+import { Card, Field } from '../../components/common/kit';
+import SlideTabs from '../../components/ui/tabs';
 import Avatar from '../../components/common/Avatar';
 import { addDays, format } from 'date-fns';
 import taskService from '../../services/taskService';
@@ -11,11 +12,9 @@ import clientService from '../../services/clientService';
 import fileService, { MAX_UPLOAD_BYTES, formatFileSize } from '../../services/fileService';
 import { extractPdfLines, splitScripts, SPLIT_METHOD_LABELS } from '../../utils/pdfScripts';
 import { useNotifications } from '../../context/NotificationContext';
+import { useAuth } from '../../context/AuthContext';
 
 const MAX_ROWS = 50;
-const inputClass = 'w-full text-[12.5px] px-2.5 py-[7px] rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-ink';
-const labelClass = 'block eyebrow mb-1.5';
-
 let rowSeq = 0;
 const newRow = (title, description = '') => ({ key: ++rowSeq, title, description, assignedTo: '', deadline: '', touchedAssignee: false, touchedDeadline: false });
 
@@ -31,6 +30,7 @@ export const BulkCreatePage = () => {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const { showToast } = useNotifications();
+  const { user } = useAuth();
   const toastRef = useRef(showToast);
   toastRef.current = showToast;
 
@@ -75,11 +75,11 @@ export const BulkCreatePage = () => {
   const [isCreating, setIsCreating] = useState(false);
 
   useEffect(() => {
-    userService.getUsers({ role: 'employee' }).then((r) => setEmployees(r.users || [])).catch(() => {});
+    userService.getAssignable(user).then((r) => setEmployees(r.users || [])).catch(() => {});
     // Open-task counts, so work goes to whoever has room.
     api.get('/users/team').then((r) => {
       const m = {};
-      (r.employees || []).forEach((e) => { m[e.id] = { active: e.taskStats?.active || 0, overdue: e.taskStats?.overdue || 0 }; });
+      (r.all || []).forEach((e) => { m[e.id] = { active: e.taskStats?.active || 0, overdue: e.taskStats?.overdue || 0 }; });
       setLoad(m);
     }).catch(() => {});
     clientService.getClients().then((r) => {
@@ -151,7 +151,7 @@ export const BulkCreatePage = () => {
     const base = baseTitle.trim();
     const n = Math.min(Math.max(1, Number(count) || 0), MAX_ROWS);
     const start = Math.max(1, Number(startAt) || 1);
-    if (!base) { setError('Type a base title first, e.g. "Avanse Reel".'); return; }
+    if (!base) { setError('Give them a name first, like “Kesar reel”.'); return; }
     addRows(Array.from({ length: n }, (_, i) => newRow(`${base} #${start + i}`)));
     setStartAt(start + n);
   };
@@ -253,314 +253,124 @@ export const BulkCreatePage = () => {
   };
 
   const tabs = [
-    { id: 'numbered', label: 'Numbered titles', icon: ListOrdered },
+    { id: 'numbered', label: 'Numbered', icon: ListOrdered },
     { id: 'paste', label: 'Paste a list', icon: ClipboardPaste },
-    { id: 'pdf', label: 'Import script PDF', icon: FileText }
+    { id: 'pdf', label: 'Script PDF', icon: FileText }
   ];
-
-  const sortedEmployees = [...employees].sort((a, b) => (load[a.id]?.active || 0) - (load[b.id]?.active || 0));
-  const stepTitle = 'font-display text-[16px] font-semibold text-ink';
+  const sortedEmployees = [...employees].sort((a, b) => !!a.isSelf - !!b.isSelf || (load[a.id]?.active || 0) - (load[b.id]?.active || 0));
+  const howMany = Math.min(Math.max(1, Number(count) || 0), MAX_ROWS);
+  const from = Math.max(1, Number(startAt) || 1);
+  const spread = { 0: 'all due the same day', 1: 'one due every day', 2: 'one every 2 days', 3: 'one every 3 days', 7: 'one a week' }[spacingDays];
+  const kind = { video_editing: 'Video editing', graphic_design: 'Graphic design', motion_graphics: 'Motion graphics' }[type];
 
   return (
-    <div className="space-y-5 pb-28">
-      <Link to={clientId ? `/clients/${clientId}` : '/tasks'} className="inline-flex items-center gap-1 text-[12px] text-mute hover:text-ink">
-        <ArrowLeft className="w-3.5 h-3.5" /> Back
-      </Link>
-      <PageHeader
-        eyebrow="New tasks"
-        title="Several tasks at once"
-        note={`Type a name and a number, paste a list, or drop in the client's script PDF. Check the list, then create them all (up to ${MAX_ROWS}).`}
-      />
+    <div className="pb-32 max-w-4xl mx-auto space-y-4">
+      <header className="pb-2">
+        <Link to={clientId ? `/clients/${clientId}` : '/tasks'} className="inline-flex items-center min-h-8 text-body text-mute hover:text-ink">{clientId ? clients.find((c) => c.id === clientId)?.name || 'Client' : 'Tasks'}</Link>
+        <h1 className="page-title">Several tasks at once</h1>
+      </header>
 
-      {/* 1. What */}
-      <section className="panel overflow-hidden">
-        <div className="px-5 pt-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className={stepTitle}><span className="num text-faint mr-2">01</span>What are the tasks?</h2>
-          <div className="inline-flex p-0.5 rounded-lg bg-paper-2 border border-line" role="tablist">
-            {tabs.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                role="tab"
-                aria-selected={method === id}
-                onClick={() => setMethod(id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] rounded-md whitespace-nowrap transition-colors ${method === id ? 'bg-card text-ink shadow-xs font-medium' : 'text-mute hover:text-ink'}`}
-              >
-                <Icon className="w-3.5 h-3.5" /> {label}
-              </button>
-            ))}
+      <Card title="What are the tasks?">
+        <SlideTabs look="pill" label="How to add them" tabs={tabs} value={method} onChange={setMethod} className="mb-5 max-w-full" />
+        {method === 'numbered' && (
+          <form onSubmit={(e) => { e.preventDefault(); addNumbered(); }} className="grid grid-cols-2 sm:grid-cols-[1fr_104px_104px_auto] gap-3 sm:gap-4 items-end">
+            <Field id="bk-base" label="Name" className="col-span-2 sm:col-span-1"><input id="bk-base" value={baseTitle} onChange={(e) => setBaseTitle(e.target.value)} placeholder="Kesar reel" className="field" /></Field>
+            <Field id="bk-count" label="How many"><input id="bk-count" type="number" min={1} max={MAX_ROWS} value={count} onChange={(e) => setCount(e.target.value)} className="field num" /></Field>
+            <Field id="bk-start" label="Start at"><input id="bk-start" type="number" min={1} value={startAt} onChange={(e) => setStartAt(e.target.value)} className="field num" /></Field>
+            <button type="submit" className="btn-line col-span-2 sm:col-span-1">Add {howMany}</button>
+            {baseTitle.trim() && <p className="col-span-2 sm:col-span-4 text-body text-mute">Makes {baseTitle.trim()} #{from}{howMany > 1 && `, ${baseTitle.trim()} #${from + 1}`}{howMany > 2 && ' and so on'}.</p>}
+          </form>
+        )}
+        {method === 'paste' && (
+          <div>
+            <textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={6} placeholder={'One task per line, from Excel, Sheets or WhatsApp\nStudy abroad myths reel\nLoan approval explainer'} className="field" aria-label="Paste task names, one per line" />
+            <div className="mt-3 flex items-center justify-between"><span className="num text-body text-mute">{pasteText.split(/\r?\n/).filter((l) => l.trim()).length} lines</span><button type="button" onClick={addPasted} className="btn-line">Add them</button></div>
           </div>
-        </div>
-        <div className="p-5">
-          {method === 'numbered' && (
-            <div className="grid grid-cols-1 sm:grid-cols-[1fr_100px_100px_auto] gap-2 items-end">
-              <div>
-                <label className={labelClass}>Base title</label>
-                <input value={baseTitle} onChange={(e) => setBaseTitle(e.target.value)} placeholder="e.g. Avanse Reel" className={inputClass} aria-label="Base title" />
-              </div>
-              <div>
-                <label className={labelClass}>How many</label>
-                <input type="number" min={1} max={MAX_ROWS} value={count} onChange={(e) => setCount(e.target.value)} className={inputClass} aria-label="How many" />
-              </div>
-              <div>
-                <label className={labelClass}>Start at #</label>
-                <input type="number" min={1} value={startAt} onChange={(e) => setStartAt(e.target.value)} className={inputClass} aria-label="Start number" />
-              </div>
-              <button onClick={addNumbered} className="px-3 py-1.5 bg-ink hover:bg-ink-2 text-card text-[12.5px] font-medium rounded-lg h-[34px]">
-                Add {Math.min(Math.max(1, Number(count) || 0), MAX_ROWS)} tasks
-              </button>
-              {baseTitle.trim() && (
-                <p className="sm:col-span-4 text-[11px] text-[#6F6758]">
-                  Gives: {baseTitle.trim()} #{Math.max(1, Number(startAt) || 1)}, {baseTitle.trim()} #{Math.max(1, Number(startAt) || 1) + 1}, …
-                </p>
-              )}
-            </div>
-          )}
-
-          {method === 'paste' && (
-            <div className="space-y-2">
-              <textarea
-                value={pasteText}
-                onChange={(e) => setPasteText(e.target.value)}
-                rows={6}
-                placeholder={'One task per line, e.g. copied from Excel, Google Sheets or WhatsApp:\nStudy abroad myths reel\nLoan approval explainer\nStudent testimonial - Priya'}
-                className={inputClass}
-                aria-label="Paste task titles"
-              />
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-[#6F6758]">{pasteText.split(/\r?\n/).filter((l) => l.trim()).length} lines</span>
-                <button onClick={addPasted} className="px-3 py-1.5 bg-ink hover:bg-ink-2 text-card text-[12.5px] font-medium rounded-lg">Add as tasks</button>
-              </div>
-            </div>
-          )}
-
-          {method === 'pdf' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" onChange={onPickPdf} className="hidden" aria-label="Choose script PDF" />
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isReading}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-ink hover:bg-ink-2 text-card text-[12.5px] font-medium rounded-lg disabled:opacity-60"
-                >
-                  {isReading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                  {isReading ? 'Reading PDF…' : 'Choose script PDF'}
-                </button>
-                {pdf && <span className="text-xs text-[#3D372D]"><FileText className="inline w-3.5 h-3.5 mr-1 -mt-0.5" />{pdf.name} {pdf.size ? `(${formatFileSize(pdf.size)})` : ''}</span>}
-              </div>
-              <p className="text-[11px] text-[#6F6758]">
-                The PDF is read in your browser. Headings like "Reel 1" or "Script 2" (or numbered sections) start a new task; the text under each becomes its brief. Without headings, each page becomes a task.
-              </p>
-              {pdfNote && <div className="p-2.5 rounded bg-[#F8F4EC] border border-[#E3DCCD] text-[#17140F] text-xs">{pdfNote}</div>}
-              {pdf && (
-                <label className={`flex items-start gap-2 text-xs ${canAttach ? 'text-[#17140F]' : 'text-[#A29A89]'}`}>
-                  <input type="checkbox" checked={attachPdf && !!canAttach} disabled={!canAttach} onChange={(e) => setAttachPdf(e.target.checked)} className="mt-0.5" />
-                  <span>
-                    <Paperclip className="inline w-3.5 h-3.5 mr-0.5 -mt-0.5" />
-                    Attach the original PDF to every task{clientId ? ' and save it to the client’s files' : ''}
-                    {!uploadsEnabled && <span className="block text-[11px]">File storage isn't switched on for this server, so only the script text is saved.</span>}
-                    {uploadsEnabled && pdf.file && pdf.file.size > MAX_UPLOAD_BYTES && <span className="block text-[11px]">This PDF is over 4 MB, so only the script text is saved.</span>}
-                  </span>
-                </label>
-              )}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* 2. Who and when */}
-      <section className="panel p-5 space-y-4">
-        <h2 className={stepTitle}><span className="num text-faint mr-2">02</span>Who does them, and by when?</h2>
-        <div>
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-2">
-            <label className={`${labelClass} whitespace-nowrap`}>Assign to</label>
-            <span className="text-[11px] text-mute">Pick one person, or several to share the work evenly. Number = open tasks now.</span>
+        )}
+        {method === 'pdf' && (
+          <div className="space-y-3">
+            <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" onChange={onPickPdf} className="hidden" aria-label="Choose script PDF" />
+            <button type="button" onClick={() => fileInputRef.current?.click()} disabled={isReading} className="w-full rounded-2xl border-2 border-dashed border-line-strong hover:border-purple px-6 py-8 text-center transition-colors disabled:opacity-60">
+              {isReading ? <Loader2 className="w-6 h-6 mx-auto animate-spin text-purple-deep" /> : <Upload className="w-6 h-6 mx-auto text-purple-deep" aria-hidden="true" />}
+              <span className="mt-2 block text-read font-semibold">{isReading ? 'Reading the PDF…' : pdf ? `${pdf.name}${pdf.size ? `, ${formatFileSize(pdf.size)}` : ''}` : 'Choose their script PDF'}</span>
+              <span className="mt-0.5 block text-body text-mute max-w-[56ch] mx-auto">{pdf ? 'Choose another one' : 'Each heading like “Reel 1” or “Script 2” starts a task, with the text under it as the brief. With no headings, each page is a task.'}</span>
+            </button>
+            {pdfNote && <p role="status" className="rounded-xl bg-purple-soft px-4 py-3 text-body">{pdfNote}</p>}
+            {pdf && (
+              <label className={`flex items-start gap-3 text-body ${canAttach ? '' : 'text-mute'}`}>
+                <input type="checkbox" checked={attachPdf && !!canAttach} disabled={!canAttach} onChange={(e) => setAttachPdf(e.target.checked)} className="mt-0.5 w-[18px] h-[18px] accent-purple" />
+                <span>Attach the PDF to every task{clientId ? ' and keep it in the client’s files' : ''}
+                  {!uploadsEnabled && <span className="block text-small">File storage is off on this server, so only the text is saved.</span>}
+                  {uploadsEnabled && pdf.file && pdf.file.size > MAX_UPLOAD_BYTES && <span className="block text-small">This PDF is over 4 MB, so only the text is saved.</span>}
+                </span>
+              </label>
+            )}
           </div>
-          <div className="flex flex-wrap gap-1.5">
+        )}
+      </Card>
+
+      <Card title="Who and when?">
+        <fieldset>
+          <legend className="text-body text-mute mb-2.5">Pick one person, or several to share the work evenly.</legend>
+          <div className="flex flex-wrap gap-2">
             {sortedEmployees.map((emp) => {
               const on = assignees.includes(emp.id);
               const l = load[emp.id];
               return (
-                <button
-                  key={emp.id}
-                  type="button"
-                  onClick={() => toggleAssignee(emp.id)}
-                  aria-pressed={on}
-                  className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border text-[12px] transition ${on ? 'bg-ink text-card border-ink' : 'bg-card text-ink-3 border-line hover:border-ink/40'}`}
-                >
-                  <Avatar name={emp.name} src={emp.avatarUrl} size={20} />
-                  {emp.name}
-                  {l && (
-                    <span className={`num text-[10px] px-1 rounded ${on ? 'bg-card/15' : l.overdue ? 'bg-signal-100 text-signal-700' : 'bg-paper-2 text-mute'}`} title={`${l.active} open${l.overdue ? `, ${l.overdue} late` : ''}`}>
-                      {l.active}
-                    </span>
-                  )}
+                <button key={emp.id} type="button" onClick={() => toggleAssignee(emp.id)} aria-pressed={on}
+                  className={`inline-flex items-center gap-2 h-10 pointer-coarse:h-11 pl-1.5 pr-3.5 rounded-full border text-body transition-colors ${on ? 'bg-purple border-purple text-white' : 'border-line-strong hover:border-purple-bright'}`}>
+                  <Avatar name={emp.name} src={emp.avatarUrl} size={28} /><span className="font-semibold">{emp.name}</span>
+                  {l && <span className={`num text-small ${on ? 'text-white/80' : 'text-mute'}`}>{l.active ? `${l.active} open` : 'free'}</span>}
                 </button>
               );
             })}
           </div>
+        </fieldset>
+        <div className="mt-5 grid sm:grid-cols-2 gap-4">
+          <Field id="bk-client" label="Client"><select id="bk-client" value={clientId} onChange={(e) => setClientId(e.target.value)} className="field"><option value="">No client, internal work</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+          <Field id="bk-due" label="First one is due"><input id="bk-due" type="datetime-local" value={firstDeadline} onChange={(e) => setFirstDeadline(e.target.value)} className="field" /></Field>
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className={labelClass}>Client</label>
-            <select value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass} aria-label="Client">
-              <option value="">No client (internal work)</option>
-              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>First due date</label>
-            <input type="datetime-local" value={firstDeadline} onChange={(e) => setFirstDeadline(e.target.value)} className={inputClass} aria-label="First due date" />
-          </div>
-        </div>
-
-        <div>
-          <button
-            type="button"
-            onClick={() => setShowMore((v) => !v)}
-            aria-expanded={showMore}
-            className="inline-flex items-center gap-1 text-[12px] text-mute hover:text-ink"
-          >
-            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMore ? 'rotate-180' : ''}`} />
-            More options
-            <span className="text-faint">· {type.replace('_', ' ')}, {urgency === 'high' ? 'urgent' : 'normal priority'}, {spacingDays === 0 ? 'all due the same day' : spacingDays === 7 ? 'one a week' : `one every ${spacingDays} day${spacingDays === 1 ? '' : 's'}`}</span>
-          </button>
-          {showMore && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3 p-3 rounded-lg bg-paper-2/70 border border-dashed border-line-strong">
-              <div>
-                <label className={labelClass}>Task type</label>
-                <select value={type} onChange={(e) => setType(e.target.value)} className={inputClass} aria-label="Task type">
-                  <option value="video_editing">Video Editing</option>
-                  <option value="graphic_design">Graphic Design</option>
-                  <option value="motion_graphics">Motion Graphics</option>
-                </select>
-              </div>
-              <div>
-                <label className={labelClass}>Priority</label>
-                <select value={urgency} onChange={(e) => setUrgency(e.target.value)} className={inputClass} aria-label="Priority">
-                  <option value="medium">Normal</option>
-                  <option value="high">Urgent</option>
-                </select>
-              </div>
-              <div>
-                <label className={labelClass}>Spread due dates</label>
-                <select value={spacingDays} onChange={(e) => setSpacingDays(Number(e.target.value))} className={inputClass} aria-label="Days between due dates">
-                  <option value={0}>Same day for all</option>
-                  <option value={1}>One every day</option>
-                  <option value={2}>One every 2 days</option>
-                  <option value={3}>One every 3 days</option>
-                  <option value={7}>One a week</option>
-                </select>
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* 3. Review */}
-      <section className="panel overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-line">
-          <h2 className={stepTitle}><span className="num text-faint mr-2">03</span>Check the list <span className="num text-[12px] text-mute font-normal">({rows.length}/{MAX_ROWS})</span></h2>
-          {rows.length > 0 && (
-            <button onClick={() => { setRows([]); setError(''); }} className="text-[11px] text-red-600 hover:underline">Clear all</button>
-          )}
-        </div>
-        {rows.length === 0 ? (
-          <div className="p-10 text-center"><div className="font-display text-[16px] font-semibold">Nothing in the list yet.</div><p className="text-[12px] text-mute mt-1">Add tasks in step 01 and they'll appear here to check and edit.</p></div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-[#F7F6F3] text-[11px] font-semibold text-[#6F6758] uppercase tracking-wider text-left">
-                <tr>
-                  <th className="py-2 px-3 w-8">#</th>
-                  <th className="py-2 px-3 min-w-[240px]">Title &amp; brief</th>
-                  <th className="py-2 px-3 min-w-[160px]">Assignee</th>
-                  <th className="py-2 px-3 min-w-[190px]">Due</th>
-                  <th className="py-2 px-3 w-8"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EEE9DE]">
-                {rows.map((row, i) => (
-                  <tr key={row.key} className="align-top">
-                    <td className="py-2 px-3 text-[#A29A89]">{i + 1}</td>
-                    <td className="py-2 px-3">
-                      <input
-                        value={row.title}
-                        onChange={(e) => updateRow(row.key, { title: e.target.value })}
-                        aria-label={`Title for task ${i + 1}`}
-                        className={`${inputClass} ${!row.title.trim() ? 'border-red-300' : ''}`}
-                      />
-                      {expandedKey === row.key ? (
-                        <textarea
-                          value={row.description}
-                          onChange={(e) => updateRow(row.key, { description: e.target.value })}
-                          rows={4}
-                          autoFocus
-                          onBlur={() => setExpandedKey(null)}
-                          aria-label={`Brief for task ${i + 1}`}
-                          className={`${inputClass} mt-1`}
-                        />
-                      ) : (
-                        <button onClick={() => setExpandedKey(row.key)} className="mt-1 block w-full text-left text-[11px] text-[#6F6758] hover:text-brand-dark line-clamp-2">
-                          {row.description || '+ Add a brief'}
-                        </button>
-                      )}
-                    </td>
-                    <td className="py-2 px-3">
-                      <select
-                        value={row.assignedTo}
-                        onChange={(e) => updateRow(row.key, { assignedTo: e.target.value, touchedAssignee: true })}
-                        aria-label={`Assignee for task ${i + 1}`}
-                        className={`${inputClass} ${!row.assignedTo ? 'border-red-300' : ''}`}
-                      >
-                        <option value="">Choose…</option>
-                        {employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.name}</option>)}
-                      </select>
-                    </td>
-                    <td className="py-2 px-3">
-                      <input
-                        type="datetime-local"
-                        value={row.deadline}
-                        onChange={(e) => updateRow(row.key, { deadline: e.target.value, touchedDeadline: true })}
-                        aria-label={`Due date for task ${i + 1}`}
-                        className={inputClass}
-                      />
-                    </td>
-                    <td className="py-2 px-3">
-                      <button onClick={() => removeRow(row.key)} aria-label={`Remove task ${i + 1}`} className="p-1 text-[#A29A89] hover:text-red-600">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <button type="button" onClick={() => setShowMore((v) => !v)} aria-expanded={showMore} className="mt-3 -ml-2 px-2 min-h-10 rounded-lg inline-flex items-center gap-2 text-body text-left hover:bg-mist">
+          <ChevronDown className={`w-4 h-4 text-mute transition-transform ${showMore ? '' : '-rotate-90'}`} aria-hidden="true" /><span><span className="font-semibold">More options</span> <span className="text-mute">{kind}, {urgency === 'high' ? 'urgent' : 'normal priority'}, {spread}</span></span>
+        </button>
+        {showMore && (
+          <div className="mt-3 grid sm:grid-cols-3 gap-4">
+            <Field id="bk-type" label="Kind of work"><select id="bk-type" value={type} onChange={(e) => setType(e.target.value)} className="field"><option value="video_editing">Video editing</option><option value="graphic_design">Graphic design</option><option value="motion_graphics">Motion graphics</option></select></Field>
+            <Field id="bk-urgency" label="Priority"><select id="bk-urgency" value={urgency} onChange={(e) => setUrgency(e.target.value)} className="field"><option value="medium">Normal</option><option value="high">Urgent</option></select></Field>
+            <Field id="bk-spread" label="Due dates"><select id="bk-spread" value={spacingDays} onChange={(e) => setSpacingDays(Number(e.target.value))} className="field"><option value={0}>Same day for all</option><option value={1}>One every day</option><option value={2}>One every 2 days</option><option value={3}>One every 3 days</option><option value={7}>One a week</option></select></Field>
           </div>
         )}
-      </section>
+      </Card>
 
-      {/* Sticky footer */}
-      <div className="fixed bottom-14 lg:bottom-0 left-0 lg:left-[232px] right-0 bg-card/95 backdrop-blur border-t border-line px-4 lg:px-10 py-3 z-30">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 max-w-6xl mx-auto">
-          <div className="text-[11px] text-[#6F6758] min-w-0">
-            {error ? (
-              <span className="text-red-700 inline-flex items-center gap-1"><AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />{error}</span>
-            ) : rows.length ? (
-              <span>
-                <strong className="text-[#17140F]">{rows.length} task{rows.length === 1 ? '' : 's'}</strong>
-                {Object.keys(summary.per).length > 0 && <> · {Object.entries(summary.per).map(([id, n]) => `${employeeName(id)} ${n}`).join(', ')}</>}
-                {summary.first && <> · due {format(new Date(summary.first), 'dd MMM')}{summary.last !== summary.first ? ` → ${format(new Date(summary.last), 'dd MMM')}` : ''}</>}
-              </span>
-            ) : 'Add tasks to get started.'}
+      <Card title={rows.length ? `Check the ${rows.length === 1 ? 'task' : `${rows.length} tasks`}` : 'Check the list'} action={rows.length > 0 && <button type="button" onClick={() => { setRows([]); setError(''); }} className="btn-quiet btn-sm">Clear</button>}>
+        {!rows.length ? <p className="text-body text-mute">Tasks you add show up here, so you can fix names, briefs, people and dates before making them.</p> : (
+          <ol className="divide-y divide-line -my-4">
+            {rows.map((row, i) => (
+              <li key={row.key} className="py-4 flex gap-3">
+                <span className="num w-6 pt-2.5 text-body text-mute">{i + 1}</span>
+                <div className="flex-1 min-w-0 grid gap-2 md:grid-cols-[1fr_170px_200px]">
+                  <input value={row.title} onChange={(e) => updateRow(row.key, { title: e.target.value })} aria-label={`Name of task ${i + 1}`} aria-invalid={!row.title.trim()} className={`field font-semibold ${!row.title.trim() ? '!border-bad' : ''}`} />
+                  <select value={row.assignedTo} onChange={(e) => updateRow(row.key, { assignedTo: e.target.value, touchedAssignee: true })} aria-label={`Who does task ${i + 1}`} className="field"><option value="">Who?</option>{employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.name}</option>)}</select>
+                  <input type="datetime-local" value={row.deadline} onChange={(e) => updateRow(row.key, { deadline: e.target.value, touchedDeadline: true })} aria-label={`When task ${i + 1} is due`} className="field" />
+                  {expandedKey === row.key
+                    ? <textarea value={row.description} onChange={(e) => updateRow(row.key, { description: e.target.value })} rows={4} autoFocus onBlur={() => setExpandedKey(null)} aria-label={`Brief for task ${i + 1}`} className="field md:col-span-3" />
+                    : <button type="button" onClick={() => setExpandedKey(row.key)} className="md:col-span-3 text-left text-body text-mute hover:text-ink line-clamp-2 px-3 py-1">{row.description || 'Add a brief'}</button>}
+                </div>
+                <button type="button" onClick={() => removeRow(row.key)} aria-label={`Remove task ${i + 1}`} className="btn-icon"><Trash2 className="w-4 h-4" /></button>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Card>
+
+      <div className="fixed bottom-[calc(60px+env(safe-area-inset-bottom))] lg:bottom-0 left-0 lg:left-[216px] right-0 bg-ink-2/95 backdrop-blur-sm border-t border-line px-4 lg:px-10 py-3 z-30">
+        <div className="flex items-center justify-between gap-4 max-w-4xl mx-auto">
+          <div className="min-w-0 text-body text-mute" role={error ? 'alert' : undefined}>
+            {error ? <span className="text-bad inline-flex items-start gap-2"><AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />{error}</span>
+              : rows.length ? <span className="line-clamp-2"><strong className="text-ink">{rows.length} task{rows.length === 1 ? '' : 's'}</strong>{Object.keys(summary.per).length > 0 && `, ${Object.entries(summary.per).map(([id, n]) => `${n} for ${employeeName(id).split(' ')[0]}`).join(', ')}`}{summary.first && `, due ${format(new Date(summary.first), 'd MMM')}${summary.last !== summary.first ? ` to ${format(new Date(summary.last), 'd MMM')}` : ''}`}</span>
+                : `Up to ${MAX_ROWS} at a time.`}
           </div>
-          <button
-            onClick={handleCreate}
-            disabled={isCreating || rows.length === 0}
-            className="btn-ink !bg-signal-500 hover:!bg-signal-600 !px-5"
-          >
-            {isCreating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            {isCreating ? 'Creating…' : `Create ${rows.length || ''} task${rows.length === 1 ? '' : 's'}`}
-          </button>
+          <button type="button" onClick={handleCreate} disabled={isCreating || rows.length === 0} className="btn-ink shrink-0">{isCreating && <Loader2 className="w-4 h-4 animate-spin" />}{isCreating ? 'Making them…' : `Create ${rows.length || ''} task${rows.length === 1 ? '' : 's'}`}</button>
         </div>
       </div>
     </div>

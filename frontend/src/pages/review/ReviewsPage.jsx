@@ -1,16 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { formatDistanceToNowStrict } from 'date-fns';
-import { Plus, Search, Building2, X, FolderKanban } from 'lucide-react';
+import { Building2, Clapperboard, Plus, Search, Settings, Trash2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import PageHeader from '../../components/common/PageHeader';
-import EmptyState from '../../components/common/EmptyState';
+import { useNotifications } from '../../context/NotificationContext';
+import { Dialog, confirmDialog } from '../../components/ui/dialog';
+import { Field, Problem } from '../../components/common/kit';
+import { COVER_GRID, CoverCard, CoverSkeleton, MediaPage, NewCard, ToolMenu } from '../../components/media/cards';
+import { VideoThumb } from '../../components/review/workspaceUi';
 import reviewService from '../../services/reviewService';
 import clientService from '../../services/clientService';
-import { VideoThumb } from '../../components/review/workspaceUi';
-
-const inputClass =
-  'w-full text-[13px] px-2.5 py-2 rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-ink';
 
 // Create or edit a project: a name and, optionally, the client it's for
 // (which brings that client's free-revision terms with it).
@@ -19,13 +18,6 @@ export const ProjectFormModal = ({ project, clients, onClose, onSaved }) => {
   const [clientId, setClientId] = useState(project?.clientId || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const save = async (e) => {
     e.preventDefault();
     if (!name.trim()) { setError('Give the project a name.'); return; }
@@ -40,158 +32,119 @@ export const ProjectFormModal = ({ project, clients, onClose, onSaved }) => {
       setBusy(false);
     }
   };
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-[2px]">
-      <form onSubmit={save} className="bg-card rounded-2xl w-full max-w-md shadow-modal" role="dialog" aria-modal="true" aria-labelledby="pf-title">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-line">
-          <h3 id="pf-title" className="font-display text-[19px] font-semibold text-ink">{project ? 'Project settings' : 'New project'}</h3>
-          <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded text-mute hover:bg-paper-2"><X className="w-4 h-4" /></button>
-        </div>
-        <div className="px-5 py-4 space-y-3">
-          <div>
-            <label htmlFor="pf-name" className="block eyebrow mb-1.5">Project name</label>
-            <input id="pf-name" value={name} onChange={(e) => setName(e.target.value)} className={inputClass} autoFocus maxLength={120} placeholder="e.g. Nike – Autumn 2026" />
-          </div>
-          <div>
-            <label htmlFor="pf-client" className="block eyebrow mb-1.5">Client</label>
-            <select id="pf-client" value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass}>
-              <option value="">No client (internal)</option>
-              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-            <p className="mt-1 text-[11px] text-mute">The client’s free revisions (set on the Clients page) apply to every video in this project.</p>
-          </div>
-          {error && <p className="text-[12px] text-signal-600">{error}</p>}
-        </div>
-        <div className="px-5 py-3 border-t border-line flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="btn-line">Cancel</button>
-          <button type="submit" disabled={busy} className="btn-ink">{busy ? 'Saving…' : project ? 'Save' : 'Create project'}</button>
-        </div>
+    <Dialog title={project ? 'Project settings' : 'New project'} onClose={onClose}>
+      <form onSubmit={save} className="space-y-4">
+        <Field id="pf-name" label="Name"><input id="pf-name" data-autofocus value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder="Diwali campaign" className="field" /></Field>
+        <Field id="pf-client" label="Client" optional hint="The client’s free revisions apply to every video in the project.">
+          <select id="pf-client" value={clientId} onChange={(e) => setClientId(e.target.value)} className="field">
+            <option value="">No client</option>
+            {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </Field>
+        {error && <p role="alert" className="text-body text-bad">{error}</p>}
+        <div className="pt-2 flex justify-end gap-2"><button type="button" onClick={onClose} className="btn-line">Cancel</button><button type="submit" disabled={busy} className="btn-ink">{busy ? 'Saving…' : project ? 'Save' : 'Create project'}</button></div>
       </form>
-    </div>
+    </Dialog>
   );
 };
 
-// Reviews home: every project, newest activity first, like Frame.io's
-// project list. Open one to see its folders and videos.
+const SORTS = { recent: 'Last change', name: 'Name' };
+
+// Reviews home: every project, newest activity first.
 export const ReviewsPage = () => {
   const navigate = useNavigate();
   const { isOwner, isManager } = useAuth();
+  const { showToast } = useNotifications();
+  const lead = isOwner || isManager;
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [clients, setClients] = useState([]);
-  const [clientFilter, setClientFilter] = useState('');
+  const [client, setClient] = useState('');
+  const [sort, setSort] = useState('recent');
   const [search, setSearch] = useState('');
-  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState(null); // 'new' | a project
   const alive = useRef(true);
 
+  const load = () => reviewService.projects()
+    .then((res) => { if (alive.current) { setData(res); setError(''); } })
+    .catch((err) => { if (alive.current) setError(err.message || 'Reviews did not load.'); });
   useEffect(() => {
     alive.current = true;
-    const load = () => reviewService.projects()
-      .then((res) => { if (alive.current) { setData(res); setError(''); } })
-      .catch((err) => { if (alive.current) setError(err.message || 'Could not load reviews.'); });
     load();
     const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 20000);
     return () => { alive.current = false; clearInterval(timer); };
   }, []);
-
   useEffect(() => {
-    if (!isOwner && !isManager) return;
-    clientService.getClients().then((res) => setClients(res.clients || [])).catch(() => setClients([]));
-  }, [isOwner, isManager]);
+    if (lead) clientService.getClients().then((res) => setClients(res.clients || [])).catch(() => setClients([]));
+  }, [lead]);
 
-  const projects = useMemo(() => (data?.projects || []).filter((p) => {
-    if (clientFilter === 'none' ? p.clientId : clientFilter && p.clientId !== clientFilter) return false;
+  const projects = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return !q || `${p.name} ${p.clientName || ''}`.toLowerCase().includes(q);
-  }), [data, clientFilter, search]);
+    return (data?.projects || [])
+      .filter((p) => (client === 'none' ? !p.clientId : !client || p.clientId === client) && (!q || `${p.name} ${p.clientName || ''}`.toLowerCase().includes(q)))
+      .sort(sort === 'name' ? (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) : (a, b) => new Date(b.lastActivity || 0) - new Date(a.lastActivity || 0));
+  }, [data, client, search, sort]);
 
-  const usedClients = useMemo(() => {
-    const seen = new Map();
-    (data?.projects || []).forEach((p) => { if (p.clientId) seen.set(p.clientId, p.clientName); });
-    return [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const filter = useMemo(() => {
+    const seen = Object.fromEntries((data?.projects || []).filter((p) => p.clientId).map((p) => [p.clientId, p.clientName]).sort((a, b) => a[1].localeCompare(b[1])));
+    return { '': 'All clients', ...seen, none: 'No client' };
   }, [data]);
 
+  const remove = async (p) => {
+    if (!(await confirmDialog({ title: `Delete ${p.name}?`, body: `Every folder and all ${p.itemCount} video${p.itemCount === 1 ? '' : 's'} in it are deleted for good, with their comments.`, action: 'Delete project', danger: true }))) return;
+    try { await reviewService.deleteProject(p.id); showToast(`${p.name} deleted`, 'success'); load(); } catch (err) { showToast(err.message, 'error'); }
+  };
+
+  const canCreate = data?.can?.create;
+  const any = data?.projects.length > 0;
   return (
-    <div className="space-y-4">
-      <PageHeader
-        eyebrow="Client review"
-        title="Reviews"
-        note="Projects hold folders and videos. Upload cuts, share a video, a folder or a whole project with the client, and collect frame-accurate feedback."
-        actions={data?.can?.create ? (
-          <button onClick={() => setCreating(true)} className="btn-ink">
-            <Plus className="w-4 h-4" /> New project
-          </button>
-        ) : null}
-      />
-
-      <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
-        <div className="relative sm:w-72">
-          <Search className="w-3.5 h-3.5 text-faint absolute left-2.5 top-1/2 -translate-y-1/2" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search projects…" className={`${inputClass} !pl-8 !py-1.5`} />
+    <MediaPage
+      title="Reviews"
+      actions={canCreate && any && <button type="button" onClick={() => setForm('new')} className="btn-ink"><Plus className="w-4 h-4" /> New project</button>}
+      tools={any && (
+        <>
+          {Object.keys(filter).length > 2 && <ToolMenu icon={Building2} lead="Client" options={filter} value={client} onChange={setClient} />}
+          <ToolMenu lead="Sorted by" options={SORTS} value={sort} onChange={setSort} />
+          <label className="ml-auto relative w-full max-w-60">
+            <span className="sr-only">Search projects</span>
+            <Search className="w-4 h-4 text-mute absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search projects" className="field !pl-9 !h-9 !rounded-full" />
+          </label>
+        </>
+      )}
+    >
+      {data?.uploads === false && <p className="mb-4 rounded-xl border border-line-strong px-4 py-3 text-body text-mute">Uploads are off, because video storage isn’t set up on this server yet.</p>}
+      {error && !data && <Problem message={error} onRetry={load} />}
+      {!data && !error && <ul className={COVER_GRID} aria-label="Loading"><CoverSkeleton /></ul>}
+      {data && !any && (
+        <div className="py-20 text-center max-w-md mx-auto">
+          <Clapperboard className="w-9 h-9 mx-auto text-purple-deep" strokeWidth={1.5} aria-hidden="true" />
+          <p className="mt-4 text-section font-semibold">No projects yet</p>
+          <p className="mt-1 text-body text-mute">{canCreate ? 'A project holds the cuts for one client or campaign. Upload a video, share one link, and get comments on the exact frame.' : 'When your Project Leader makes a project, its videos show up here.'}</p>
+          {canCreate && <button type="button" onClick={() => setForm('new')} className="btn-ink mt-5"><Plus className="w-4 h-4" /> New project</button>}
         </div>
-        {usedClients.length > 0 && (
-          <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className={`${inputClass} sm:w-56 !py-1.5`} aria-label="Filter by client">
-            <option value="">Every client</option>
-            {usedClients.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            <option value="none">No client</option>
-          </select>
-        )}
-        {data?.uploads === false && (
-          <span className="sm:ml-auto text-[11.5px] text-[#8A5A08]">Uploads are off: video storage isn’t set up on this server.</span>
-        )}
-      </div>
-
-      {error && !data ? (
-        <div className="panel p-6 text-center text-[13px] text-signal-700">{error}</div>
-      ) : !data ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-          {[0, 1, 2].map((i) => <div key={i} className="panel h-60 animate-pulse" />)}
-        </div>
-      ) : projects.length === 0 ? (
-        <div className="panel p-8">
-          <EmptyState
-            icon={FolderKanban}
-            title={data.projects.length ? 'No project matches' : 'No projects yet'}
-            description={data.projects.length
-              ? 'Try another search or client.'
-              : data.can.create
-                ? 'Create a project for a client or a campaign, then add folders and upload videos for review.'
-                : 'Your owner or Project Leader hasn’t created a review project yet.'}
-            actionLabel={!data.projects.length && data.can.create ? 'New project' : undefined}
-            onAction={!data.projects.length && data.can.create ? () => setCreating(true) : undefined}
-          />
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+      )}
+      {any && !projects.length && <p className="py-20 text-center text-body text-mute">No project matches. <button type="button" onClick={() => { setSearch(''); setClient(''); }} className="font-semibold text-purple-deep hover:underline">Show all</button></p>}
+      {projects.length > 0 && (
+        <ul className={COVER_GRID} aria-label="Projects">
           {projects.map((p) => (
-            <Link key={p.id} to={`/reviews/${p.id}`} className="group panel overflow-hidden hover:border-line-strong hover:shadow-sm transition">
-              {p.cover ? <VideoThumb asset={p.cover} /> : (
-                <div className="aspect-video bg-paper-2 flex items-center justify-center text-faint"><FolderKanban className="w-9 h-9" /></div>
-              )}
-              <div className="p-3.5">
-                <div className="text-[14px] font-medium text-ink truncate group-hover:underline underline-offset-2 decoration-line-strong">{p.name}</div>
-                <div className="mt-1 flex items-center gap-3 text-[11.5px] text-mute">
-                  <span className="inline-flex items-center gap-1 truncate"><Building2 className="w-3 h-3 shrink-0" />{p.clientName || 'No client'}</span>
-                  <span className="ml-auto shrink-0 text-faint">
-                    {p.itemCount} video{p.itemCount === 1 ? '' : 's'}
-                    {p.lastActivity ? ` · ${formatDistanceToNowStrict(new Date(p.lastActivity), { addSuffix: true })}` : ''}
-                  </span>
-                </div>
-              </div>
-            </Link>
+            <CoverCard key={p.id} to={`/reviews/${p.id}`} name={p.name} sub={p.clientName || undefined}
+              foot={`${p.itemCount} video${p.itemCount === 1 ? '' : 's'}${p.lastActivity ? `, ${formatDistanceToNowStrict(new Date(p.lastActivity), { addSuffix: true })}` : ''}`}
+              image={p.cover && <VideoThumb asset={p.cover} bare className="!absolute inset-0" />}
+              menu={lead ? [
+                { label: 'Project settings', icon: Settings, onClick: () => setForm(p) },
+                isOwner && { label: 'Delete project', icon: Trash2, danger: true, onClick: () => remove(p) }
+              ] : null} />
           ))}
-        </div>
+          {canCreate && !search && !client && <NewCard label="New project" onClick={() => setForm('new')} />}
+        </ul>
       )}
-
-      {creating && (
-        <ProjectFormModal
-          clients={clients}
-          onClose={() => setCreating(false)}
-          onSaved={(project) => navigate(`/reviews/${project.id}`)}
-        />
+      {form && (
+        <ProjectFormModal project={form === 'new' ? undefined : form} clients={clients} onClose={() => setForm(null)}
+          onSaved={(project) => { if (form === 'new') navigate(`/reviews/${project.id}`); else { setForm(null); showToast('Project saved', 'success'); load(); } }} />
       )}
-    </div>
+    </MediaPage>
   );
 };
 

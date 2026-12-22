@@ -1,48 +1,36 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, RotateCcw, Lock, AlertCircle, X, ArrowLeft, MessageSquare, Columns2 } from 'lucide-react';
+import { Columns2, Lock, MessageSquare } from 'lucide-react';
 import { guestService, guestSession } from '../../services/reviewService';
 import ReviewPlayer from '../../components/review/ReviewPlayer';
 import CompareView from '../../components/review/CompareView';
 import usePolling from '../../components/review/usePolling';
 import useLive from '../../components/review/useLive';
 import BrandMark from '../../components/common/BrandMark';
-import { LabelPill, VideoThumb } from '../../components/review/workspaceUi';
+import { VideoThumb } from '../../components/review/workspaceUi';
+import useReviewSync from '../../components/review/useReviewSync';
+import { keepSame, mergeComments, putComment, remember, remembered, withReaction } from '../../components/review/reviewUtils';
+import ApprovedMoment from '../../components/review/ApprovedMoment';
+import { PanelToggle, Room, RoomBar, RoomLoading, RoomMessage, Stepper, VersionSwitch, usePanel } from '../../components/review/ReviewRoom';
+import { Dialog } from '../../components/ui/dialog';
 
 const NAME_KEY = 'velnox_review_name';
 const readName = () => { try { return localStorage.getItem(NAME_KEY) || ''; } catch { return ''; } };
-const inputClass =
-  'w-full text-[14px] px-3 py-2.5 rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-ink';
-
-// Page frame for the client's review (kept outside the page component so the
-// player isn't rebuilt on every update).
-const Shell = ({ reviewer, children }) => (
-  <div className="min-h-screen bg-paper flex flex-col">
-    <header className="h-14 px-4 sm:px-6 flex items-center gap-2.5 border-b border-line bg-card">
-      <BrandMark size={24} />
-      <span className="font-display font-semibold text-[15px] tracking-tight text-ink">Velnox</span>
-      <span className="eyebrow ml-2 hidden sm:inline">Client review</span>
-      {reviewer && <span className="ml-auto text-[12px] text-mute truncate">Reviewing as <strong className="text-ink">{reviewer}</strong></span>}
-    </header>
-    <main className="flex-1 w-full max-w-[1400px] mx-auto px-3 sm:px-6 py-5">{children}</main>
-  </div>
-);
-
 // What asking for changes means under the client's plan, shown before they do it.
 const revisionNotice = (rev) => {
   if (!rev || rev.free === null) return null;
   const { round, billable, lastFree } = rev.next;
   if (billable) {
-    return { tone: 'bill', text: `This would be revision ${round}. Your plan includes ${rev.free} free revision${rev.free === 1 ? '' : 's'} per video, so this one is billed${rev.fee ? ` at ${rev.fee}` : ''}. Tip: put all your notes in this round.` };
+    return { tone: 'bill', text: `This would be revision ${round}. Your plan includes ${rev.free} free revision${rev.free === 1 ? '' : 's'} per video, so this one is billed${rev.fee ? ` at ${rev.fee}` : ''}. Put all your notes in this round.` };
   }
   if (lastFree) {
     return { tone: 'last', text: `This is your last free revision (${round} of ${rev.free}). After this, changes are billed${rev.fee ? ` at ${rev.fee} each` : ''}, so include every note now.` };
   }
   return { tone: 'ok', text: `Revision ${round} of ${rev.free} included in your plan.` };
 };
-const NOTICE_CLS = { bill: 'bg-signal-50 text-signal-800 border-signal-200', last: 'bg-[#FCEFD9] text-[#6B4504] border-[#F1D9A8]', ok: 'bg-paper-2 text-mute border-line' };
+const STATE = { approved: 'Approved', in_progress: 'Changes on the way', needs_review: 'Ready for you' };
 
-// Grid of the videos in a shared folder or project.
+// The videos in a shared folder or project.
 const Contents = ({ contents, onOpen }) => {
   const groups = new Map();
   contents.items.forEach((it) => {
@@ -51,34 +39,29 @@ const Contents = ({ contents, onOpen }) => {
     groups.get(k).push(it);
   });
   return (
-    <div className="space-y-6">
-      <div>
-        <div className="eyebrow mb-1.5">Shared with you</div>
-        <h1 className="page-title !text-[22px] sm:!text-[28px]">{contents.title}</h1>
-        <p className="mt-1 text-[13px] text-mute">Open a video to watch it, leave notes on the timeline and approve it or ask for changes.</p>
-      </div>
+    <main className="w-full max-w-[1240px] mx-auto px-4 sm:px-8 py-8 sm:py-12">
+      <h1 className="text-title tracking-[-0.03em]">{contents.title}</h1>
+      <p className="mt-1.5 text-read text-mute-dark max-w-lg">Open a video to watch it, comment on any frame, and approve it or ask for changes.</p>
       {contents.items.length === 0 ? (
-        <div className="panel p-10 text-center text-[13px] text-mute">No videos have been added here yet. Check back soon.</div>
+        <p className="mt-10 text-read text-mute-dark">No videos have been added here yet.</p>
       ) : [...groups.entries()].map(([folder, list]) => (
-        <section key={folder || 'root'}>
-          {folder && <div className="eyebrow mb-2">{folder}</div>}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <section key={folder || 'root'} className="mt-9">
+          {folder && <h2 className="mb-3 text-section">{folder}</h2>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-7">
             {list.map((it) => (
-              <button key={it.id} onClick={() => onOpen(it.id)} className="group text-left panel overflow-hidden hover:border-line-strong hover:shadow-sm transition">
-                <VideoThumb asset={it.latest} />
-                <div className="p-3 space-y-1.5">
-                  <div className="text-[13px] font-medium text-ink truncate group-hover:underline underline-offset-2">{it.name}</div>
-                  <div className="flex items-center gap-2 text-[11px] text-mute">
-                    <LabelPill label={it.label} />
-                    {it.openComments > 0 && <span className="inline-flex items-center gap-1"><MessageSquare className="w-3 h-3" />{it.openComments}</span>}
-                  </div>
-                </div>
+              <button key={it.id} type="button" onClick={() => onOpen(it.id)} className="group text-left rounded-xl">
+                <VideoThumb asset={it.latest} className="rounded-xl ring-1 ring-line-dark group-hover:ring-purple-bright" />
+                <span className="block mt-3 text-read font-semibold truncate">{it.name}</span>
+                <span className="mt-0.5 flex items-center gap-3 text-small text-mute-dark">
+                  {STATE[it.label]}
+                  {it.openComments > 0 && <span className="inline-flex items-center gap-1"><MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />{it.openComments}<span className="sr-only"> open comments</span></span>}
+                </span>
               </button>
             ))}
           </div>
         </section>
       ))}
-    </div>
+    </main>
   );
 };
 
@@ -100,9 +83,22 @@ export const ClientReviewPage = () => {
   const [deciding, setDeciding] = useState(null); // 'approved' | 'changes_requested'
   const [note, setNote] = useState('');
   const [decisionError, setDecisionError] = useState('');
-  const [banner, setBanner] = useState('');
+  const [sending, setSending] = useState(false);
+  const [moment, setMoment] = useState(null);
   const [comparing, setComparing] = useState(false);
   const latestRef = useRef(null);
+  const wantedRef = useRef(openItem);
+  wantedRef.current = openItem;
+  const timeRef = useRef(0);
+  const [panel, setPanel] = usePanel();
+  // Clients have no account, so what they have read is remembered in their browser.
+  const [seenAt, setSeenAt] = useState(null);
+  const loadRef = useRef(null);
+  const { loaded, sync } = useReviewSync({
+    load: () => loadRef.current(),
+    fetchChanges: (since) => guestService.changes(token, openItem, since),
+    apply: (res) => setData((d) => { if (!d) return d; const comments = mergeComments(d.comments, res.comments, res.removed); return comments === d.comments ? d : { ...d, comments }; })
+  });
 
   useEffect(() => {
     guestService.info(token)
@@ -121,11 +117,12 @@ export const ClientReviewPage = () => {
         return;
       }
       const res = await guestService.review(token, info.kind === 'item' ? null : openItem);
-      setData(res);
+      if (openItem !== wantedRef.current) return; // they went to another video meanwhile
+      setData((d) => ({ ...res, comments: keepSame(d?.comments, res.comments) }));
+      if (!latestRef.current) setSeenAt(remembered(`velnox_seen:${res.item.id}`, null));
+      loaded(res);
       const newest = res.assets[res.assets.length - 1]?.id || null;
       const prevLatest = latestRef.current;
-      // A new version arrived: the last decision message no longer applies.
-      if (prevLatest && newest !== prevLatest) setBanner('');
       // Follow a new version if they were watching the latest one.
       setActiveId((cur) => (res.assets.some((a) => a.id === cur) && cur !== prevLatest ? cur : newest));
       latestRef.current = newest;
@@ -134,14 +131,33 @@ export const ClientReviewPage = () => {
       if (err.status === 404 && openItem) { setParams({}); return; }
       if (err.status === 404 || err.status === 410) setFatal(err.message);
     }
-  }, [token, info, openItem, setParams]);
+  }, [token, info, openItem, setParams, loaded]);
+  loadRef.current = load;
 
   useEffect(() => { if (entered) { setData(null); latestRef.current = null; load(); } }, [entered, load]);
-  const live = useLive(() => guestService.live(token), load, entered && !!info && !comparing, `${token}:${openItem || ''}`);
-  usePolling(load, live ? 30000 : isList && !openItem ? 15000 : 5000, entered && (!!data || !!contents) && !comparing);
+  const live = useLive(() => guestService.live(token), isList && !openItem ? load : sync, entered && !!info && !comparing, `${token}:${openItem || ''}`);
+  usePolling(isList && !openItem ? load : sync, live ? 30000 : isList && !openItem ? 15000 : 5000, entered && (!!data || !!contents) && !comparing);
+
+  // The other videos they were sent, for going to the next one.
+  const wantList = !!(entered && openItem && data && !contents);
+  useEffect(() => { if (wantList) guestService.contents(token).then(setContents).catch(() => {}); }, [wantList, token]);
+  const place = useMemo(() => {
+    const ids = (openItem && contents?.items.map((i) => i.id)) || [];
+    const i = ids.indexOf(openItem);
+    return i < 0 ? null : { position: i + 1, total: ids.length, prev: ids[i - 1], next: ids[i + 1] };
+  }, [contents, openItem]);
+
+  const total = data?.comments.length;
+  const itemId = data?.item.id;
+  useEffect(() => {
+    if (total === undefined || !itemId) return undefined;
+    const t = setTimeout(() => remember(`velnox_seen:${itemId}`, new Date().toISOString()), 1500);
+    return () => clearTimeout(t);
+  }, [total, itemId]);
+  const viewer = useMemo(() => ({ kind: 'guest', name: entered ? readName() : '', canResolve: false, allowInternal: false }), [entered]);
 
   useEffect(() => {
-    document.title = data?.item ? `Review · ${data.item.name}` : info ? `Review · ${info.title}` : 'Review · Velnox';
+    document.title = data?.item ? `Review: ${data.item.name}` : info ? `Review: ${info.title}` : 'Review | Velnox';
   }, [info, data]);
 
   const join = async (e) => {
@@ -164,177 +180,149 @@ export const ClientReviewPage = () => {
   const decide = async () => {
     const latest = data.assets[data.assets.length - 1];
     setDecisionError('');
+    setSending(true);
     try {
-      const res = await guestService.decide(token, { assetId: latest.id, decision: deciding, note: note.trim() || undefined });
+      await guestService.decide(token, { assetId: latest.id, decision: deciding, note: note.trim() || undefined });
       setDeciding(null);
       setNote('');
-      setBanner(res.message);
+      if (deciding === 'approved') setMoment({ title: `v${latest.version} approved`, note: 'Thank you. The team has been told.' });
       load();
     } catch (err) {
       setDecisionError(err.message);
+    } finally {
+      setSending(false);
     }
   };
 
-  if (fatal) {
-    return (
-      <Shell>
-        <div className="panel max-w-md mx-auto mt-16 p-8 text-center">
-          <AlertCircle className="w-6 h-6 mx-auto text-signal-500" />
-          <p className="mt-3 text-[14px] text-ink">{fatal}</p>
-        </div>
-      </Shell>
-    );
-  }
+  const mark = <span className="pl-2 flex items-center" title="Velnox"><BrandMark size={24} tone="light" /></span>;
 
-  if (!info) return <Shell><div className="eyebrow p-10 text-center">Opening review</div></Shell>;
+  if (fatal) return <Room><RoomBar mark={mark} title="Velnox" /><RoomMessage title="This link doesn’t open">{fatal}</RoomMessage></Room>;
+  if (!info) return <Room><RoomLoading label="Opening the review" /></Room>;
 
   if (!entered) {
     return (
-      <Shell>
-        <form onSubmit={join} className="panel max-w-sm mx-auto mt-12 sm:mt-20 p-6 space-y-4">
-          <div>
-            <div className="eyebrow mb-2">{info.clientName ? `For ${info.clientName}` : 'Review'}</div>
-            <h1 className="font-display text-[22px] font-semibold leading-tight text-ink">{info.title}</h1>
-            <p className="mt-2 text-[13px] text-mute">Watch the draft, pause wherever something should change and leave a note right at that moment. Then approve it or send it back.</p>
-          </div>
-          <div>
-            <label htmlFor="cr-name" className="block eyebrow mb-1.5">Your name</label>
-            <input id="cr-name" value={name} onChange={(e) => setName(e.target.value)} className={inputClass} autoFocus={!name} maxLength={60} autoComplete="name" placeholder="e.g. Priya, Avanse marketing" />
-          </div>
-          {info.needsPassword && (
-            <div>
-              <label htmlFor="cr-pass" className="block eyebrow mb-1.5"><Lock className="inline w-3 h-3 -mt-0.5" /> Password</label>
-              <input id="cr-pass" type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputClass} autoFocus={!!name} autoComplete="off" />
-            </div>
-          )}
-          {gateError && <p className="text-[12.5px] text-signal-600">{gateError}</p>}
-          <button type="submit" disabled={joining} className="btn-ink w-full !py-2.5 !text-[13.5px]">{joining ? 'Opening…' : 'Start reviewing'}</button>
-        </form>
-      </Shell>
+      <Room>
+        <RoomBar mark={mark} title="Velnox" />
+        <main className="flex-1 flex items-center justify-center px-5 py-10">
+          <form onSubmit={join} className="w-full max-w-sm">
+            <h1 className="text-[34px] leading-[36px] tracking-[-0.04em] text-balance break-words">{info.title} <span className="dim">is ready for you to watch.</span></h1>
+            <p className="mt-4 text-read text-mute-dark">Pause where something should change and leave a comment on that frame. Then approve it or ask for changes. No account needed.</p>
+            <label htmlFor="cr-name" className="block mt-7 mb-1.5 text-body font-semibold">Your name</label>
+            <input id="cr-name" value={name} onChange={(e) => setName(e.target.value)} className="field !h-12" autoFocus={!name} maxLength={60} autoComplete="name" aria-describedby={gateError ? 'cr-error' : undefined} />
+            {info.needsPassword && (
+              <>
+                <label htmlFor="cr-pass" className="flex items-center gap-1.5 mt-4 mb-1.5 text-body font-semibold"><Lock className="w-3.5 h-3.5" /> Password for this link</label>
+                <input id="cr-pass" type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="field !h-12" autoFocus={!!name} autoComplete="off" />
+              </>
+            )}
+            {gateError && <p id="cr-error" className="mt-3 text-body" role="alert">{gateError}</p>}
+            <button type="submit" disabled={joining} className="btn-ink w-full !h-12 mt-5">{joining ? 'Opening…' : 'Watch the video'}</button>
+          </form>
+        </main>
+      </Room>
     );
   }
 
   if (isList && !openItem) {
-    if (!contents) return <Shell reviewer={readName()}><div className="eyebrow p-10 text-center">Loading</div></Shell>;
+    if (!contents) return <Room><RoomLoading label="Loading the videos" /></Room>;
     return (
-      <Shell reviewer={readName()}>
+      <Room>
+        <RoomBar mark={mark} title={contents.clientName || info.clientName || 'Velnox'} />
         <Contents contents={contents} onOpen={(id) => setParams({ v: id })} />
-      </Shell>
+      </Room>
     );
   }
 
-  if (!data) return <Shell reviewer={readName()}><div className="eyebrow p-10 text-center">Loading the video</div></Shell>;
+  if (!data) return <Room><RoomLoading label="Loading the video" /></Room>;
 
   const latest = data.assets[data.assets.length - 1];
   const notice = revisionNotice(data.revision);
-
-  const decisionBar = latest && (
-    <div className="border-b border-line p-3 space-y-2">
-      {latest.decision ? (
-        <div className={`flex items-start gap-2 rounded-lg px-3 py-2 text-[12.5px] ${latest.decision === 'approved' ? 'bg-[#E3F2E8] text-[#1E5E36]' : 'bg-signal-50 text-signal-800'}`}>
-          {latest.decision === 'approved' ? <CheckCircle2 className="w-4 h-4 shrink-0 mt-px" /> : <RotateCcw className="w-4 h-4 shrink-0 mt-px" />}
-          <span>
-            {latest.decision === 'approved' ? `v${latest.version} approved` : `Changes requested on v${latest.version}`} by {latest.decisionBy}.
-            {latest.decision === 'changes_requested' && ' The team is working on the next version.'}
-          </span>
-        </div>
-      ) : (
-        <>
-          <p className="text-[12px] text-mute">Done reviewing <strong className="text-ink">v{latest.version}</strong>?</p>
-          {notice && <p className={`text-[11.5px] rounded-md border px-2.5 py-1.5 ${NOTICE_CLS[notice.tone]}`}>{notice.text}</p>}
-          <div className="grid grid-cols-2 gap-2">
-            <button onClick={() => { setDeciding('changes_requested'); setDecisionError(''); }} className="btn-line !py-2">
-              <RotateCcw className="w-3.5 h-3.5" /> Request changes
-            </button>
-            <button onClick={() => { setDeciding('approved'); setDecisionError(''); }} className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1E7A44] hover:bg-[#186638] text-white text-[12.5px] font-medium">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Approve
-            </button>
-          </div>
-        </>
-      )}
-      {banner && <p className="text-[12px] text-[#1E5E36]">{banner}</p>}
+  const mine = latest ? data.comments.filter((c) => c.assetId === latest.id && !c.parentId && !c.resolved).length : 0;
+  const ask = (what) => { setDecisionError(''); setDeciding(what); };
+  const decideButtons = (cls) => (
+    <>
+      <button type="button" onClick={() => ask('changes_requested')} className={`btn-glass ${cls}`}>Ask for changes</button>
+      <button type="button" onClick={() => ask('approved')} className={`btn-ink ${cls}`}>Approve v{latest.version}</button>
+    </>
+  );
+  const merge = (c) => setData((d) => ({ ...d, comments: putComment(d.comments, c) }));
+  const asideTop = latest && (latest.decision || (notice && notice.tone !== 'ok')) && (
+    <div className="mx-4 mb-2 pb-3 border-b border-line-dark text-body">
+      {latest.decision
+        ? <p><strong>{latest.decisionBy?.replace(' (client)', '')}</strong> {latest.decision === 'approved' ? `approved v${latest.version}.` : `asked for changes to v${latest.version}. The next version will appear here.`}</p>
+        : <p className="text-mute-dark">{notice.text}</p>}
     </div>
   );
 
   return (
-    <Shell reviewer={readName()}>
-      <div className="mb-4">
-        {isList && (
-          <button onClick={() => setParams({})} className="inline-flex items-center gap-1 text-[12px] text-mute hover:text-ink mb-2">
-            <ArrowLeft className="w-3.5 h-3.5" /> All videos in {info.title}
-          </button>
+    <>
+      <Room>
+        <RoomBar {...(isList ? { onBack: () => setParams({}), backLabel: `All videos in ${info.title}` } : { mark })} title={data.item.name} sub={data.clientName ? `For ${data.clientName}` : null}>
+          <Stepper at={place} onGo={(id) => setParams({ v: id })} />
+          <VersionSwitch assets={data.assets} value={activeId} onChange={(id) => { setComparing(false); setActiveId(id); }} />
+          <div className="ml-auto flex items-center gap-2 shrink-0">
+            {data.assets.length > 1 && !comparing && <button type="button" onClick={() => setComparing(true)} aria-label="Compare versions" title="Compare versions" className="btn-icon"><Columns2 className="w-[18px] h-[18px]" /></button>}
+            {latest && !latest.decision && <div className="max-sm:hidden flex gap-2">{decideButtons('btn-sm')}</div>}
+            {data.assets.length > 0 && !comparing && <PanelToggle open={panel} onChange={setPanel} />}
+          </div>
+        </RoomBar>
+
+        {data.assets.length === 0 ? (
+          <RoomMessage title="Nothing to watch yet">The team hasn’t added a video here. Check back soon.</RoomMessage>
+        ) : comparing && data.assets.length > 1 ? (
+          <CompareView assets={data.assets} startMs={timeRef.current} onClose={() => setComparing(false)} />
+        ) : (
+          <ReviewPlayer
+            assets={data.assets}
+            activeAssetId={activeId}
+            onSelectAsset={setActiveId}
+            comments={data.comments}
+            viewer={viewer}
+            title={data.item.name}
+            seenAt={seenAt}
+            onSeen={() => { const now = new Date().toISOString(); setSeenAt(now); remember(`velnox_seen:${data.item.id}`, now); }}
+            attach={data.canAttach ? (...a) => guestService.attach(token, ...a) : undefined}
+            loadCaptions={(id) => guestService.captions(token, id)}
+            onReact={async (c, emoji, on) => {
+              merge(withReaction(c, emoji, on, viewer.name));
+              try { merge((await guestService.react(token, c.id, emoji, on)).comment); } catch { merge(c); }
+            }}
+            panelOpen={panel}
+            onPanel={setPanel}
+            onPost={async (payload) => {
+              const res = await guestService.addComment(token, payload);
+              merge(res.comment);
+              return res.comment;
+            }}
+            onResolve={() => {}}
+            onDelete={() => {}}
+            timeRef={timeRef}
+            asideTop={asideTop}
+            footer={latest && !latest.decision && <div className="sm:hidden shrink-0 px-3 pt-1 pb-[calc(12px+env(safe-area-inset-bottom))] grid grid-cols-2 gap-2">{decideButtons('')}</div>}
+            overlay={moment && <ApprovedMoment {...moment} hold={2600} onDone={() => setMoment(null)} />}
+          />
         )}
-        <div className="eyebrow mb-1.5">{data.clientName ? `For ${data.clientName}` : 'Review'}</div>
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <h1 className="page-title !text-[22px] sm:!text-[28px]">{data.item.name}</h1>
-          {data.assets.length > 1 && (
-            <button onClick={() => setComparing((c) => !c)} className="btn-line" aria-pressed={comparing}>
-              <Columns2 className="w-3.5 h-3.5" /> {comparing ? 'Back to review' : 'Compare versions'}
-            </button>
-          )}
-        </div>
-      </div>
-      {data.assets.length === 0 ? (
-        <div className="panel p-10 text-center text-[13px] text-mute">No video has been shared here yet. Check back soon.</div>
-      ) : comparing && data.assets.length > 1 ? (
-        <CompareView assets={data.assets} onClose={() => setComparing(false)} />
-      ) : (
-        <ReviewPlayer
-          assets={data.assets}
-          activeAssetId={activeId}
-          onSelectAsset={setActiveId}
-          comments={data.comments}
-          viewer={{ kind: 'guest', name: readName(), canResolve: false, allowInternal: false, canDelete: () => false }}
-          onPost={async (payload) => {
-            const res = await guestService.addComment(token, payload);
-            setData((d) => ({ ...d, comments: [...d.comments, res.comment] }));
-            return res.comment;
-          }}
-          onResolve={() => {}}
-          onDelete={() => {}}
-          sidebarTop={decisionBar}
-        />
-      )}
+      </Room>
 
       {deciding && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-[2px]">
-          <div className="bg-card rounded-2xl w-full max-w-md shadow-modal" role="dialog" aria-modal="true" aria-labelledby="cr-decide">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-line">
-              <h3 id="cr-decide" className="font-display text-[19px] font-semibold text-ink">
-                {deciding === 'approved' ? `Approve v${latest.version}?` : `Send v${latest.version} back?`}
-              </h3>
-              <button onClick={() => setDeciding(null)} aria-label="Close" className="p-1.5 rounded text-mute hover:bg-paper-2"><X className="w-4 h-4" /></button>
-            </div>
-            <div className="px-5 py-4 space-y-3">
-              {deciding === 'changes_requested' && notice && (
-                <p className={`text-[12px] rounded-lg border px-3 py-2 ${NOTICE_CLS[notice.tone]}`}>{notice.text}</p>
-              )}
-              <p className="text-[12.5px] text-mute">
-                {deciding === 'approved'
-                  ? 'The team will be told it’s good to go.'
-                  : `Your ${data.comments.filter((c) => c.assetId === latest.id && !c.parentId && !c.resolved).length} comments on the video go with it. Add anything else here.`}
-              </p>
-              <textarea
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                rows={3}
-                maxLength={1000}
-                autoFocus
-                placeholder={deciding === 'approved' ? 'A note for the team (optional)' : 'What should change overall? (optional if you left comments)'}
-                className="w-full text-[13px] px-3 py-2 rounded-lg border border-line focus:outline-none focus:border-ink/50 resize-none"
-              />
-              {decisionError && <p className="text-[12px] text-signal-600">{decisionError}</p>}
-            </div>
-            <div className="px-5 py-3 border-t border-line flex justify-end gap-2">
-              <button onClick={() => setDeciding(null)} className="btn-line">Cancel</button>
-              <button onClick={decide} className={deciding === 'approved' ? 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1E7A44] hover:bg-[#186638] text-white text-[12.5px] font-medium' : 'btn-ink'}>
-                {deciding === 'approved' ? 'Approve' : 'Send back'}
-              </button>
-            </div>
-          </div>
-        </div>
+        <Dialog title={deciding === 'approved' ? `Approve v${latest.version}?` : `Ask for changes to v${latest.version}?`} onClose={() => setDeciding(null)} footer={(
+          <>
+            <button type="button" onClick={() => setDeciding(null)} className="btn-line">Cancel</button>
+            <button type="button" onClick={decide} disabled={sending} className="btn-ink">{sending ? 'Sending…' : deciding === 'approved' ? 'Approve' : 'Ask for changes'}</button>
+          </>
+        )}>
+          <p className="text-body text-mute">
+            {deciding === 'approved'
+              ? 'The team is told it’s good to go.'
+              : mine ? `The ${mine === 1 ? 'open comment goes' : `${mine} open comments go`} with it.` : 'Tell the team what should change.'}
+          </p>
+          {deciding === 'changes_requested' && notice && <p className="mt-3 rounded-lg bg-mist px-3 py-2.5 text-body">{notice.text}</p>}
+          <label htmlFor="cr-note" className="block mt-4 mb-1.5 text-body font-semibold">{deciding === 'approved' ? 'Message for the team (optional)' : mine ? 'Anything else? (optional)' : 'What should change?'}</label>
+          <textarea id="cr-note" data-autofocus value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={1000} className="field resize-none" />
+          {decisionError && <p className="mt-2 text-body text-bad" role="alert">{decisionError}</p>}
+        </Dialog>
       )}
-    </Shell>
+    </>
   );
 };
 

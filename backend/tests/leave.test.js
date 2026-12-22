@@ -110,7 +110,7 @@ describe('leave requests', () => {
     const owner = await as('owner');
     const day = monday('2026-03', 2);
     await pool.query(
-      `INSERT INTO attendance (id, user_id, day, status, check_in) VALUES ('att_test_worked', $1, $2, 'present', NOW())`,
+      `INSERT INTO attendance (id, user_id, day, status, check_in, workspace_id) VALUES ('att_test_worked', $1, $2, 'present', NOW(), 'ws_main')`,
       [USERS.employee, day]
     );
     const ask = await (await as('employee')).post('/api/leave/requests').send({ leaveType: 'sick', startDate: day });

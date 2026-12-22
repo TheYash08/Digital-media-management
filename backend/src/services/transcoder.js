@@ -12,6 +12,7 @@ const { spawn, spawnSync } = require('child_process');
 const reviewDb = require('./reviewDb');
 const storage = require('./videoStorage');
 const realtime = require('./realtime');
+const { asSystem } = require('../db/pool');
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const JOB_TIMEOUT_MS = 2 * 3600 * 1000;
@@ -75,7 +76,8 @@ const kindsFor = (asset) => {
 
 // Catch up on versions uploaded before copies existed. Only queues the ones
 // whose file this worker can actually reach (its own R2 bucket or disk).
-const backfill = async ({ log = console.log } = {}) => {
+const backfill = (opts) => asSystem(() => backfillAll(opts));
+const backfillAll = async ({ log = console.log } = {}) => {
   const assets = await reviewDb.assetsWithoutRenditions(50);
   let queued = 0;
   for (const a of assets) {
@@ -93,7 +95,9 @@ const backfill = async ({ log = console.log } = {}) => {
 };
 
 // Process one version's waiting copies. Returns false when there was nothing to do.
-const runOnce = async ({ log = console.log } = {}) => {
+// The worker serves every workspace.
+const runOnce = (opts) => asSystem(() => runNext(opts));
+const runNext = async ({ log = console.log } = {}) => {
   const job = await reviewDb.claimRenditionJob(storage.mode());
   if (!job) return false;
   const { asset, renditions } = job;

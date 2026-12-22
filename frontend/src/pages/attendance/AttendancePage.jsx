@@ -1,72 +1,71 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { format } from 'date-fns';
-import { useSearchParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, LogIn, LogOut, X, AlertCircle, Lock } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ChevronRight, Lock, LogIn, LogOut } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { useNotifications } from '../../context/NotificationContext';
 import { useAuth } from '../../context/AuthContext';
 import LeavePanel from './LeavePanel';
 import CalendarPanel from './CalendarPanel';
-import PageHeader from '../../components/common/PageHeader';
 import Avatar from '../../components/common/Avatar';
-import { attendanceService, monthKey, shiftMonth, monthLabel } from '../../services/peopleService';
+import { Dialog } from '../../components/ui/dialog';
+import { Card, Field, MonthNav, Problem, Tag, Waiting } from '../../components/common/kit';
+import { attendanceService, monthKey, monthLabel } from '../../services/peopleService';
 import { roleLabel } from '../../utils/roles';
 
 // Everyone checks in and out here. The owner and Project Leaders also see the
 // whole team's month and can set or correct any day.
 
+// A normal day is a quiet dot; only the days that differ carry a letter.
 export const STATUS = {
-  present: { label: 'Present', short: 'P', cell: 'bg-emerald-100 text-emerald-800', dot: 'bg-emerald-500' },
-  half_day: { label: 'Half day', short: '½', cell: 'bg-amber-100 text-amber-800', dot: 'bg-amber-500' },
-  leave: { label: 'Leave', short: 'L', cell: 'bg-sky-100 text-sky-800', dot: 'bg-sky-500' },
-  absent: { label: 'Absent', short: 'A', cell: 'bg-red-100 text-red-700', dot: 'bg-red-500' },
-  holiday: { label: 'Holiday', short: 'H', cell: 'bg-violet-100 text-violet-800', dot: 'bg-violet-500' }
+  present: { label: 'Present', short: '', cell: 'bg-ok-soft text-ok', dot: 'bg-ok' },
+  half_day: { label: 'Half day', short: '½', cell: 'bg-warn-soft text-warn', dot: 'bg-warn' },
+  leave: { label: 'Leave', short: 'L', cell: 'bg-purple text-white', dot: 'bg-purple' },
+  absent: { label: 'Absent', short: 'A', cell: 'bg-bad-soft text-bad', dot: 'bg-bad' },
+  holiday: { label: 'Holiday', short: 'H', cell: 'bg-purple-soft text-purple-deep', dot: 'bg-purple-bright' }
 };
 
+const at = (day) => new Date(`${day}T00:00:00`);
 const time = (iso) => (iso ? format(new Date(iso), 'h:mm a') : '');
-
-const TABS = [
-  { id: 'attendance', label: 'Attendance' },
-  { id: 'leave', label: 'Leave' },
-  { id: 'calendar', label: 'Holidays & settings' }
-];
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export const AttendancePage = () => {
   const { showToast } = useNotifications();
-  const [params, setParams] = useSearchParams();
-  const tab = TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'attendance';
-
-  return (
-    <div className="space-y-5">
-      <PageHeader
-        eyebrow="Attendance"
-        title="Attendance & leave"
-        note="Check in when you start and out when you finish. Ask for leave here too."
-      />
-      <div className="flex gap-1 border-b border-line overflow-x-auto" role="tablist">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            aria-selected={tab === t.id}
-            onClick={() => setParams(t.id === 'attendance' ? {} : { tab: t.id }, { replace: true })}
-            className={`px-3 py-2 text-[13px] font-medium border-b-2 -mb-px whitespace-nowrap ${tab === t.id ? 'border-ink text-ink' : 'border-transparent text-mute hover:text-ink'}`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-      {tab === 'attendance' && <AttendanceGrid showToast={showToast} />}
-      {tab === 'leave' && <LeavePanel toast={showToast} />}
-      {tab === 'calendar' && <CalendarPanel toast={showToast} />}
-    </div>
-  );
+  const [params] = useSearchParams();
+  const tab = params.get('tab');
+  if (tab === 'leave') return <LeavePanel toast={showToast} />;
+  if (tab === 'calendar') return <CalendarPanel toast={showToast} />;
+  return <Attendance showToast={showToast} />;
 };
 
-const AttendanceGrid = ({ showToast }) => {
-  const { isOwner } = useAuth();
+// What one person's day looks like, in one place for the grid, the phone
+// strip and the month view.
+const readDay = (data, byKey, memberId, day) => {
+  const record = byKey.get(`${memberId}|${day}`);
+  const holiday = data.holidays?.[day];
+  const off = !record && !holiday && data.weeklyOffs.includes(at(day).getDay());
+  const future = day > data.today;
+  const st = record ? STATUS[record.status] : holiday ? STATUS.holiday : null;
+  const unpaid = record?.status === 'leave' && record.leaveType === 'unpaid';
+  const label = record?.status === 'leave' && record.leaveType ? `${record.leaveType[0].toUpperCase()}${record.leaveType.slice(1)} leave` : st?.label;
+  const text = record
+    ? [label, record.checkIn && `in ${time(record.checkIn)}`, record.checkOut && `out ${time(record.checkOut)}`, record.note].filter(Boolean).join(', ')
+    : holiday ? `Holiday, ${holiday}` : off ? 'Weekly off' : future ? 'Still to come' : 'Not marked';
+  return { record, st, off, future, text, letter: unpaid ? 'U' : st?.short, missing: !st && !off && !future };
+};
+
+const DayMark = ({ d, today, className }) => (
+  <span className={cn('flex items-center justify-center rounded-md text-tiny font-semibold', d.st ? d.st.cell : d.off ? 'bg-ink/[0.05]' : '', today && 'ring-2 ring-purple-bright', className)}>
+    {d.letter || (d.st ? <span className={cn('w-1.5 h-1.5 rounded-full', d.st.dot)} /> : d.missing ? <span className="w-2 h-2 rounded-full border border-line-strong" /> : null)}
+  </span>
+);
+
+const Attendance = ({ showToast }) => {
+  const { user, isOwner } = useAuth();
   const [month, setMonth] = useState(monthKey());
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [person, setPerson] = useState(null);   // whose month is open
   const [editing, setEditing] = useState(null); // { member, day, record }
 
   const load = useCallback(async () => {
@@ -74,141 +73,233 @@ const AttendanceGrid = ({ showToast }) => {
     try {
       setData(await attendanceService.month(month));
     } catch (err) {
-      setError(err.message || 'Could not load attendance.');
+      setError(err.message || 'Attendance did not load.');
     }
   }, [month]);
-
   useEffect(() => { load(); }, [load]);
 
-  const byKey = useMemo(() => {
-    const map = new Map();
-    (data?.records || []).forEach((r) => map.set(`${r.userId}|${r.day}`, r));
-    return map;
-  }, [data]);
-
-  const days = data ? Array.from({ length: data.days }, (_, i) => `${data.month}-${String(i + 1).padStart(2, '0')}`) : [];
-
-  const isOff = (day) => data && data.weeklyOffs.includes(new Date(`${day}T00:00:00`).getDay());
-  const holidayName = (day) => data?.holidays?.[day];
+  const byKey = useMemo(() => new Map((data?.records || []).map((r) => [`${r.userId}|${r.day}`, r])), [data]);
+  const shown = data?.month === month ? data : null;
+  const days = shown ? Array.from({ length: shown.days }, (_, i) => `${shown.month}-${String(i + 1).padStart(2, '0')}`) : [];
+  const read = (id, day) => readDay(shown, byKey, id, day);
+  const canSet = (d) => shown.canEdit && !shown.locked && !d.future;
+  const edit = (member, day) => setEditing({ member, day, record: byKey.get(`${member.id}|${day}`) });
+  const team = shown?.canEdit;
+  const me = shown?.members.find((m) => m.id === user?.id) || shown?.members[0];
 
   return (
-    <div className="space-y-5">
-      <TodayCard onChange={load} toast={showToast} />
-
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-1">
-          <button onClick={() => setMonth(shiftMonth(month, -1))} className="p-1.5 rounded-md hover:bg-paper-2" aria-label="Previous month"><ChevronLeft className="w-4 h-4" /></button>
-          <h2 className="font-display text-[18px] font-semibold text-ink min-w-[150px] text-center">{monthLabel(month)}</h2>
-          <button onClick={() => setMonth(shiftMonth(month, 1))} disabled={month >= monthKey()} className="p-1.5 rounded-md hover:bg-paper-2 disabled:opacity-30" aria-label="Next month"><ChevronRight className="w-4 h-4" /></button>
-        </div>
-        <ul className="flex flex-wrap gap-3 text-[11.5px] text-mute">
-          {Object.entries(STATUS).map(([key, s]) => (
-            <li key={key} className="inline-flex items-center gap-1.5"><span className={`w-2.5 h-2.5 rounded-full ${s.dot}`} />{s.label}</li>
-          ))}
-          <li className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-gray-300" />Weekly off</li>
-        </ul>
+    <div className="space-y-6">
+      <div className={cn('grid gap-4', team && month === monthKey() && 'lg:grid-cols-[minmax(360px,1fr)_1fr] xl:grid-cols-[1fr_1.4fr]')}>
+        <TodayCard onChange={load} toast={showToast} />
+        {team && month === monthKey() && <TeamToday members={shown.members} read={(id) => read(id, shown.today)} />}
       </div>
 
-      {data && (
-        <div className={`flex flex-wrap items-center gap-2 text-[12px] px-3 py-2 rounded-lg border ${data.locked ? 'bg-paper-2 border-line text-ink' : 'border-dashed border-line text-mute'}`}>
-          {data.locked && <Lock className="w-3.5 h-3.5" aria-hidden="true" />}
-          <span>
-            {data.workingDays} working days in {monthLabel(month)}.{' '}
-            {data.locked ? 'This month is locked: nothing in it can change.' : isOwner ? 'When it looks right, lock it under Holidays & settings so payroll can be paid.' : ''}
-          </span>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <MonthNav month={month} onChange={setMonth} />
+        {shown && (
+          <p className="text-body text-mute flex items-center gap-2">
+            {plural(shown.workingDays, 'working day')}
+            {shown.locked ? <Tag icon={Lock}>Locked</Tag>
+              : isOwner && month < monthKey() && <Link to="/attendance?tab=calendar" className="font-semibold text-purple-deep hover:underline underline-offset-4">Lock this month</Link>}
+          </p>
+        )}
+      </div>
+
+      {error && <Problem message={error} onRetry={load} />}
+      {!shown && !error && <Waiting rows={2} />}
+
+      {shown && !team && me && (
+        <Card><MonthView member={me} data={shown} days={days} read={read} summary={shown.summary[me.id]} /></Card>
       )}
 
-      {error && <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex gap-2"><AlertCircle className="w-3.5 h-3.5" />{error}</div>}
-      {!data && !error && <div className="eyebrow p-6 text-center">Loading</div>}
-
-      {data && (
-        <div className="panel overflow-x-auto">
-          <table className="text-[11px] border-collapse w-full">
-            <thead>
-              <tr className="bg-paper-2/70">
-                <th scope="col" className="sticky left-0 bg-paper-2 z-10 text-left px-3 py-2 font-semibold text-ink min-w-[180px]">Member</th>
-                {days.map((d) => (
-                  <th key={d} scope="col" title={holidayName(d) || (isOff(d) ? 'Weekly off' : undefined)} className={`px-0 py-2 font-medium w-7 min-w-[28px] text-center ${d === data.today ? 'text-signal-600' : holidayName(d) ? 'text-violet-700' : isOff(d) ? 'text-faint' : 'text-mute'}`}>
-                    <div>{Number(d.slice(8))}</div>
-                    <div className="text-[9px] uppercase">{format(new Date(`${d}T00:00:00`), 'EEEEE')}</div>
-                  </th>
-                ))}
-                <th scope="col" className="px-3 py-2 text-right font-semibold text-ink whitespace-nowrap">Present</th>
-                <th scope="col" className="px-3 py-2 text-right font-semibold text-ink whitespace-nowrap">Absent</th>
-                <th scope="col" className="px-3 py-2 text-right font-semibold text-ink whitespace-nowrap">Hours</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {data.members.map((m) => {
-                const s = data.summary[m.id] || {};
-                return (
-                  <tr key={m.id}>
-                    <th scope="row" className="sticky left-0 bg-card z-10 text-left px-3 py-1.5 font-normal">
-                      <div className="flex items-center gap-2">
-                        <Avatar name={m.name} src={m.avatarUrl} size={24} />
-                        <div className="min-w-0">
-                          <div className="text-[12px] font-medium text-ink truncate">{m.name}</div>
-                          <div className="text-[10.5px] text-mute truncate">{m.title || roleLabel(m.role)}</div>
-                        </div>
-                      </div>
-                    </th>
-                    {days.map((d) => {
-                      const r = byKey.get(`${m.id}|${d}`);
-                      const hol = holidayName(d);
-                      // A holiday or weekly off with nothing recorded shows as such.
-                      const st = r ? STATUS[r.status] : hol ? STATUS.holiday : null;
-                      const off = !r && !hol && isOff(d);
-                      const future = d > data.today;
-                      const label = r?.status === 'leave' && r.leaveType ? `${r.leaveType[0].toUpperCase()}${r.leaveType.slice(1)} leave` : st?.label;
-                      const tip = r ? `${label}${r.checkIn ? ` · in ${time(r.checkIn)}` : ''}${r.checkOut ? ` · out ${time(r.checkOut)}` : ''}${r.note ? ` · ${r.note}` : ''}`
-                        : hol ? `Holiday · ${hol}` : off ? 'Weekly off' : future ? '' : 'Not marked';
-                      const cell = (
-                        <span className={`mx-auto flex items-center justify-center w-6 h-6 rounded text-[10.5px] font-semibold ${st ? st.cell : off ? 'bg-gray-200 text-gray-500' : ''}`}>
-                          {r?.status === 'leave' && r.leaveType === 'unpaid' ? 'U' : st ? st.short : off ? 'W' : ''}
-                        </span>
-                      );
-                      return (
-                        <td key={d} className={`p-0.5 text-center ${d === data.today ? 'bg-signal-50/50' : ''}`} title={tip}>
-                          {data.canEdit && !future && !data.locked ? (
-                            <button
-                              onClick={() => setEditing({ member: m, day: d, record: r })}
-                              aria-label={`${m.name}, ${format(new Date(`${d}T00:00:00`), 'd MMMM')}: ${tip}. Change`}
-                              className="block w-full rounded hover:ring-1 hover:ring-ink/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/40"
-                            >
-                              {cell}
-                            </button>
-                          ) : cell}
-                        </td>
-                      );
-                    })}
-                    <td className="px-3 text-right num text-ink">{(s.present || 0) + (s.half_day || 0) * 0.5}</td>
-                    <td className="px-3 text-right num text-ink" title="Absent days plus unpaid leave">{(s.absent || 0) + (s.unpaid_leave || 0)}</td>
-                    <td className="px-3 text-right num text-ink">{s.hours || 0}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+      {shown && team && (
+        <>
+          <TeamGrid data={shown} days={days} read={read} canSet={canSet} onDay={edit} onPerson={setPerson} />
+          <ul className="lg:hidden grid gap-3 md:grid-cols-2">
+            {shown.members.map((m) => (
+              <li key={m.id}>
+                <button type="button" onClick={() => setPerson(m)} className="w-full text-left rounded-2xl bg-ink-2 border border-line p-4">
+                  <span className="flex items-center gap-3">
+                    <Avatar name={m.name} src={m.avatarUrl} size={36} />
+                    <span className="min-w-0 flex-1"><span className="block truncate text-read font-semibold">{m.name}</span><Totals s={shown.summary[m.id]} /></span>
+                    <ChevronRight className="w-5 h-5 text-mute shrink-0" aria-hidden="true" />
+                  </span>
+                  <span className="mt-3 flex gap-[2px]" aria-hidden="true">
+                    {days.map((day) => { const d = read(m.id, day); return <span key={day} className={cn('flex-1 h-5 rounded-[3px]', d.st ? d.st.dot : d.missing ? 'bg-ink-4' : 'bg-ink/[0.05]', d.record?.status === 'present' && 'opacity-60')} />; })}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <Key />
+        </>
       )}
 
+      {person && !editing && shown && (
+        <Dialog title={person.name} onClose={() => setPerson(null)} width="max-w-lg">
+          <p className="text-body text-mute -mt-1 mb-4">{monthLabel(month)}</p>
+          <MonthView member={person} data={shown} days={days} read={read} summary={shown.summary[person.id]} onDay={(day) => edit(person, day)} canSet={canSet} />
+        </Dialog>
+      )}
       {editing && (
-        <DayModal
-          {...editing}
-          onClose={() => setEditing(null)}
-          onSaved={(msg) => { showToast(msg, 'success'); setEditing(null); load(); }}
-        />
+        <DayEditor {...editing} onClose={() => setEditing(null)}
+          onSaved={(msg) => { showToast(msg, 'success'); setEditing(null); load(); }} />
       )}
     </div>
   );
 };
 
-// Check in / check out for today.
+const Totals = ({ s = {} }) => (
+  <span className="num block truncate text-small text-mute">
+    {[`${(s.present || 0) + (s.half_day || 0) * 0.5} present`, (s.absent || 0) + (s.unpaid_leave || 0) > 0 && `${(s.absent || 0) + (s.unpaid_leave || 0)} absent`, `${s.hours || 0} hours`].filter(Boolean).join(', ')}
+  </span>
+);
+
+const Key = () => (
+  <ul className="flex flex-wrap gap-x-5 gap-y-2 text-small text-mute" aria-label="What the marks mean">
+    {Object.entries(STATUS).map(([k, s]) => (
+      <li key={k} className="inline-flex items-center gap-2"><DayMark d={{ st: s, letter: s.short }} className="w-5 h-5" />{s.label}</li>
+    ))}
+    <li className="inline-flex items-center gap-2"><DayMark d={{ st: STATUS.absent, letter: 'U' }} className="w-5 h-5 !bg-purple !text-white" />Unpaid leave</li>
+    <li className="inline-flex items-center gap-2"><DayMark d={{ missing: true }} className="w-5 h-5" />Not marked</li>
+    <li className="inline-flex items-center gap-2"><DayMark d={{ off: true }} className="w-5 h-5" />Weekly off</li>
+  </ul>
+);
+
+// Who is in today, at a glance.
+const TeamToday = ({ members, read }) => {
+  const groups = { in: [], away: [], waiting: [] };
+  members.forEach((m) => {
+    const d = read(m.id);
+    if (d.record && ['present', 'half_day'].includes(d.record.status)) groups.in.push(m);
+    else if (d.record || d.st || d.off) groups.away.push(m);
+    else groups.waiting.push(m);
+  });
+  const rows = [['In', groups.in], ['Not checked in yet', groups.waiting], ['Off today', groups.away]].filter(([, list]) => list.length);
+  return (
+    <Card className="flex flex-col justify-center">
+      <h2 className="sr-only">Team today</h2>
+      <dl className="flex flex-wrap gap-x-10 gap-y-5">
+        {rows.map(([label, list]) => (
+          <div key={label}>
+            <dt className="text-body text-mute"><span className="num text-ink font-semibold">{list.length}</span> {label}</dt>
+            <dd className="mt-2 flex flex-wrap gap-1.5">{list.map((m) => <span key={m.id} title={m.name}><Avatar name={m.name} src={m.avatarUrl} size={32} /><span className="sr-only">{m.name}</span></span>)}</dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
+  );
+};
+
+// The team's month on computers. One Tab stop; arrow keys move between days.
+const TeamGrid = ({ data, days, read, canSet, onDay, onPerson }) => {
+  const table = useRef(null);
+  const [cursor, setCursor] = useState([0, Math.max(0, days.indexOf(data.today))]);
+  const onKeyDown = (e) => {
+    const step = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key];
+    if (!step || !e.target.dataset.cell) return;
+    e.preventDefault();
+    const [r, c] = e.target.dataset.cell.split(',').map(Number);
+    const to = table.current.querySelector(`[data-cell="${r + step[0]},${c + step[1]}"]`);
+    if (to) { setCursor([r + step[0], c + step[1]]); to.focus(); }
+  };
+  return (
+    <div className="hidden lg:block relative rounded-2xl bg-ink-2 border border-line overflow-x-auto">
+      <table ref={table} onKeyDown={onKeyDown} className="w-full border-separate border-spacing-0 text-small">
+        <thead>
+          <tr>
+            <th scope="col" className="sticky left-0 z-10 bg-ink-2 text-left pl-5 pr-2 h-14 font-semibold min-w-[176px]">Team</th>
+            {days.map((d) => {
+              const now = d === data.today;
+              return (
+                <th key={d} scope="col" title={data.holidays?.[d]} className="font-normal text-center min-w-[25px] px-0">
+                  <span className="block text-tiny text-mute">{format(at(d), 'EEEEE')}</span>
+                  <span className={cn('num mx-auto flex items-center justify-center w-6 h-6 rounded-full text-small', now ? 'bg-purple text-white font-semibold' : data.weeklyOffs.includes(at(d).getDay()) || data.holidays?.[d] ? 'text-mute' : 'text-ink')}>{Number(d.slice(8))}</span>
+                </th>
+              );
+            })}
+            {['Present', 'Absent', 'Hours'].map((h, i) => <th key={h} scope="col" className={cn('text-right font-semibold pl-3', i === 2 && 'pr-5')}>{h}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {data.members.map((m, r) => {
+            const s = data.summary[m.id] || {};
+            const gone = (s.absent || 0) + (s.unpaid_leave || 0);
+            return (
+              <tr key={m.id} className="group/row">
+                <th scope="row" className="sticky left-0 z-10 bg-ink-2 group-hover/row:bg-ink-3 border-t border-line text-left font-normal p-0">
+                  <button type="button" onClick={() => onPerson(m)} className="w-full flex items-center gap-3 pl-5 pr-2 h-[52px] text-left">
+                    <Avatar name={m.name} src={m.avatarUrl} size={30} />
+                    <span className="min-w-0"><span className="block text-body font-semibold truncate">{m.name}</span><span className="block text-tiny text-mute truncate max-w-[112px]">{m.title || roleLabel(m.role)}</span></span>
+                  </button>
+                </th>
+                {days.map((day, c) => {
+                  const d = read(m.id, day);
+                  return (
+                    <td key={day} title={d.future && !d.st ? undefined : d.text} className="border-t border-line p-0 text-center group-hover/row:bg-ink-3">
+                      {canSet(d) ? (
+                        <button type="button" data-cell={`${r},${c}`} tabIndex={cursor[0] === r && cursor[1] === c ? 0 : -1} onFocus={() => setCursor([r, c])} onClick={() => onDay(m, day)}
+                          aria-label={`${m.name}, ${format(at(day), 'd MMMM')}: ${d.text}. Change`} className="group/day w-full h-[52px] flex items-center justify-center rounded-md">
+                          <DayMark d={d} className="w-6 h-6 transition-transform group-hover/day:scale-110 group-hover/day:ring-2 group-hover/day:ring-purple-bright" />
+                        </button>
+                      ) : <span className="flex items-center justify-center h-[52px]"><DayMark d={d} className="w-6 h-6" /><span className="sr-only">{d.text}</span></span>}
+                    </td>
+                  );
+                })}
+                <td className="num border-t border-line text-right pl-3 text-body group-hover/row:bg-ink-3">{(s.present || 0) + (s.half_day || 0) * 0.5}</td>
+                <td title="Absent days and unpaid leave" className={cn('num border-t border-line text-right pl-3 text-body group-hover/row:bg-ink-3', gone ? 'text-ink font-semibold' : 'text-mute')}>{gone}</td>
+                <td className="num border-t border-line text-right pl-3 pr-5 text-body group-hover/row:bg-ink-3">{s.hours || 0}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
+// One person's month as a calendar.
+const MonthView = ({ member, data, days, read, summary = {}, onDay, canSet }) => {
+  const lead = at(days[0]).getDay();
+  const facts = [
+    ['Present', (summary.present || 0) + (summary.half_day || 0) * 0.5],
+    ['On leave', (summary.leave || 0) + (summary.unpaid_leave || 0)],
+    ['Absent', summary.absent || 0],
+    ['Hours', summary.hours || 0]
+  ];
+  return (
+    <div>
+      <dl className="grid grid-cols-4 gap-2 max-w-md">
+        {facts.map(([k, v]) => <div key={k}><dd className="num text-title font-semibold leading-8">{v}</dd><dt className="text-small text-mute">{k}</dt></div>)}
+      </dl>
+      <div className="mt-5 grid grid-cols-7 gap-1 sm:gap-1.5 max-w-xl">
+        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => <span key={d} className="text-center text-small text-mute pb-1">{d}</span>)}
+        {[...Array(lead)].map((_, i) => <span key={`b${i}`} />)}
+        {days.map((day) => {
+          const d = read(member.id, day);
+          const inside = (
+            <>
+              <span className="num text-body">{Number(day.slice(8))}</span>
+              <span className="h-4 flex items-center text-tiny font-semibold">{d.letter || (d.st ? <span className={cn('w-1.5 h-1.5 rounded-full', d.st.dot)} /> : d.missing && <span className="w-2 h-2 rounded-full border border-line-strong" />)}</span>
+            </>
+          );
+          const look = cn('w-full h-12 rounded-lg flex flex-col items-center justify-center', d.st ? d.st.cell : d.off ? 'bg-ink/[0.05] text-mute' : d.missing ? '' : 'text-mute', day === data.today && 'ring-2 ring-purple-bright');
+          return onDay && canSet?.(d)
+            ? <button key={day} type="button" title={d.text} aria-label={`${format(at(day), 'd MMMM')}: ${d.text}. Change`} onClick={() => onDay(day)} className={cn(look, 'hover:ring-2 hover:ring-purple-bright')}>{inside}</button>
+            : <span key={day} title={d.text} className={look}>{inside}<span className="sr-only">{d.text}</span></span>;
+        })}
+      </div>
+      {!onDay && <div className="mt-5"><Key /></div>}
+    </div>
+  );
+};
+
+// Check in and out. The biggest thing on a phone, because it's used daily.
 const TodayCard = ({ onChange, toast }) => {
   const [state, setState] = useState(null);
   const [busy, setBusy] = useState(false);
-
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 15000); return () => clearInterval(t); }, []);
   const load = useCallback(() => attendanceService.today().then(setState).catch(() => setState({ record: null })), []);
   useEffect(() => { load(); }, [load]);
 
@@ -227,108 +318,66 @@ const TodayCard = ({ onChange, toast }) => {
   };
 
   const r = state?.record;
-  const checkedIn = !!r?.checkIn;
-  const checkedOut = !!r?.checkOut;
+  const inAt = r?.checkIn;
+  const outAt = r?.checkOut;
   const marked = r && !r.checkIn && r.status !== 'present' ? STATUS[r.status]?.label : null;
-
   return (
-    <div className="panel p-4 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+    <Card className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
       <div>
-        <div className="eyebrow">Today{state?.day ? ` · ${format(new Date(`${state.day}T00:00:00`), 'EEEE d MMMM')}` : ''}</div>
-        <p className="mt-1 text-[14px] text-ink">
-          {!state ? 'Loading…'
-            : marked ? <>You're marked <strong>{marked}</strong> today.</>
-            : !checkedIn ? "You haven't checked in yet."
-            : !checkedOut ? <>Checked in at <strong>{time(r.checkIn)}</strong>.</>
-            : <>Checked in at <strong>{time(r.checkIn)}</strong>, out at <strong>{time(r.checkOut)}</strong>. Day done.</>}
+        <h2 className="text-body font-normal tracking-normal text-mute">{format(now, 'EEEE, d MMMM')}</h2>
+        <p className="num mt-1 text-[40px] leading-[44px] whitespace-nowrap font-semibold tracking-[-0.035em]">{format(now, 'h:mm')}<span className="text-section text-mute tracking-normal"> {format(now, 'a')}</span></p>
+        <p className="mt-1.5 text-body text-mute" aria-live="polite">
+          {!state ? '\u00a0' : marked ? `You’re marked ${marked.toLowerCase()} today.` : !inAt ? 'You haven’t checked in yet.'
+            : !outAt ? `Checked in at ${time(inAt)}.` : `In at ${time(inAt)}, out at ${time(outAt)}. Done for today.`}
         </p>
       </div>
-      <div className="flex gap-2">
-        {!checkedIn && (
-          <button onClick={() => act(attendanceService.checkIn)} disabled={busy || !state} className="btn-ink">
-            <LogIn className="w-3.5 h-3.5" /> {busy ? 'Saving…' : 'Check in'}
-          </button>
-        )}
-        {checkedIn && !checkedOut && (
-          <button onClick={() => act(attendanceService.checkOut)} disabled={busy} className="btn-line">
-            <LogOut className="w-3.5 h-3.5" /> {busy ? 'Saving…' : 'Check out'}
-          </button>
-        )}
-      </div>
-    </div>
+      {!inAt && <button type="button" onClick={() => act(attendanceService.checkIn)} disabled={busy || !state} className="btn-ink !h-14 !px-7 !text-read"><LogIn className="w-5 h-5" /> {busy ? 'Saving…' : 'Check in'}</button>}
+      {inAt && !outAt && <button type="button" onClick={() => act(attendanceService.checkOut)} disabled={busy} className="btn-line !h-14 !px-7 !text-read"><LogOut className="w-5 h-5" /> {busy ? 'Saving…' : 'Check out'}</button>}
+    </Card>
   );
 };
 
-const DayModal = ({ member, day, record, onClose, onSaved }) => {
+const DayEditor = ({ member, day, record, onClose, onSaved }) => {
   const [status, setStatus] = useState(record?.status || 'present');
   const [note, setNote] = useState(record?.note || '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const run = async (fn) => {
     setBusy(true);
     setError('');
     try {
-      const res = await fn();
-      onSaved(res.message);
+      onSaved((await fn()).message);
     } catch (err) {
       setError(err.message);
       setBusy(false);
     }
   };
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-[2px]">
-      <div className="bg-card rounded-2xl w-full max-w-sm shadow-modal" role="dialog" aria-modal="true" aria-label="Set attendance">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-line">
-          <div>
-            <h3 className="font-display text-[17px] font-semibold text-ink">{member.name}</h3>
-            <p className="text-[11.5px] text-mute">{format(new Date(`${day}T00:00:00`), 'EEEE d MMMM yyyy')}</p>
+    <Dialog title={member.name} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); run(() => attendanceService.setDay(member.id, day, { status, note })); }}>
+        <p className="text-body text-mute -mt-1">{format(at(day), 'EEEE, d MMMM yyyy')}{record?.checkIn ? `. In at ${time(record.checkIn)}${record.checkOut ? `, out at ${time(record.checkOut)}` : ''}.` : ''}</p>
+        <fieldset className="mt-5">
+          <legend className="text-body font-semibold mb-1.5">Status</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {Object.entries(STATUS).map(([key, s]) => (
+              <label key={key} className={cn('flex items-center gap-3 px-3 h-12 rounded-xl border cursor-pointer transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-purple-bright', status === key ? 'border-purple-bright bg-purple-soft' : 'border-line-strong hover:bg-mist')}>
+                <input type="radio" name="att-status" value={key} checked={status === key} onChange={() => setStatus(key)} className="sr-only" />
+                <DayMark d={{ st: s, letter: s.short }} className="w-6 h-6" /><span className="text-body font-semibold">{s.label}</span>
+              </label>
+            ))}
           </div>
-          <button onClick={onClose} aria-label="Close" className="p-1.5 rounded text-mute hover:bg-paper-2"><X className="w-4 h-4" /></button>
+        </fieldset>
+        <Field id="att-note" label="Note" optional className="mt-5">
+          <input id="att-note" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="Shoot day, left early" className="field" />
+        </Field>
+        {error && <p role="alert" className="mt-3 text-body text-bad">{error}</p>}
+        <div className="mt-6 flex items-center gap-2">
+          {record && <button type="button" onClick={() => run(() => attendanceService.clearDay(member.id, day))} disabled={busy} className="btn-quiet !px-3 -ml-3 mr-auto">Clear this day</button>}
+          <button type="button" onClick={onClose} className="btn-line ml-auto">Cancel</button>
+          <button type="submit" disabled={busy} className="btn-ink">{busy ? 'Saving…' : 'Save'}</button>
         </div>
-        <div className="px-5 py-4 space-y-3 text-xs">
-          {error && <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded">{error}</div>}
-          {record?.checkIn && (
-            <p className="text-mute">Checked in {time(record.checkIn)}{record.checkOut ? `, out ${time(record.checkOut)}` : ''}.</p>
-          )}
-          <fieldset>
-            <legend className="eyebrow mb-1.5">Status</legend>
-            <div className="grid grid-cols-2 gap-1.5">
-              {Object.entries(STATUS).map(([key, s]) => (
-                <label key={key} className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border cursor-pointer ${status === key ? 'border-ink bg-paper-2' : 'border-line hover:border-ink/40'}`}>
-                  <input type="radio" name="att-status" value={key} checked={status === key} onChange={() => setStatus(key)} className="sr-only" />
-                  <span className={`w-2.5 h-2.5 rounded-full ${s.dot}`} />
-                  <span className="text-[12.5px] text-ink">{s.label}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <div>
-            <label htmlFor="att-note" className="eyebrow block mb-1.5">Note (optional)</label>
-            <input id="att-note" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Sick leave"
-              className="w-full text-[13px] px-3 py-2 rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-ink" />
-          </div>
-          <div className="flex justify-between gap-2 pt-1">
-            {record ? (
-              <button onClick={() => run(() => attendanceService.clearDay(member.id, day))} disabled={busy} className="text-[12px] text-mute hover:text-signal-600">Clear day</button>
-            ) : <span />}
-            <div className="flex gap-2">
-              <button onClick={onClose} className="btn-line">Cancel</button>
-              <button onClick={() => run(() => attendanceService.setDay(member.id, day, { status, note }))} disabled={busy} className="btn-ink">
-                {busy ? 'Saving…' : 'Save'}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+      </form>
+    </Dialog>
   );
 };
 

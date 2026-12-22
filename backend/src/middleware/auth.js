@@ -1,5 +1,6 @@
 const { verifyToken } = require('../config/jwt');
 const db = require('../services/db');
+const { asSystem, inWorkspace } = require('../db/pool');
 
 const authenticateToken = async (req, res, next) => {
   const authHeader = req.headers['authorization'];
@@ -16,7 +17,7 @@ const authenticateToken = async (req, res, next) => {
 
   let user;
   try {
-    user = await db.getUserById(decoded.id);
+    user = await asSystem(() => db.getUserById(decoded.id));
   } catch (err) {
     return next(err);
   }
@@ -29,7 +30,8 @@ const authenticateToken = async (req, res, next) => {
   }
 
   req.user = user;
-  next();
+  // From here on every query is limited to this person's workspace.
+  return inWorkspace(user.workspaceId, next);
 };
 
 const requireRole = (allowedRoles = []) => {

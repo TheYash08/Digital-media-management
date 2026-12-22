@@ -2,7 +2,7 @@
 // encrypted), and syncs customers, recurring invoices and invoice status.
 // The Zoho adapter can be swapped (tests use a fake): setAdapter().
 const crypto = require('crypto');
-const { query } = require('../db/pool');
+const { query, asSystem } = require('../db/pool');
 const { createZohoBooks } = require('../integrations/zohoBooks');
 
 const PROVIDER = 'zoho_books';
@@ -51,22 +51,25 @@ const status = async () => {
 // A one-time state for the OAuth redirect, tied to the owner.
 const newState = async (userId) => {
   const state = crypto.randomBytes(32).toString('base64url');
-  await query("DELETE FROM oauth_states WHERE created_at < NOW() - INTERVAL '10 minutes'");
-  await query('INSERT INTO oauth_states (state, provider, user_id) VALUES ($1, $2, $3)', [state, PROVIDER, userId]);
+  await asSystem(async () => {
+    await query("DELETE FROM oauth_states WHERE created_at < NOW() - INTERVAL '10 minutes'");
+    await query('INSERT INTO oauth_states (state, provider, user_id) VALUES ($1, $2, $3)', [state, PROVIDER, userId]);
+  });
   return state;
 };
 
-// Uses up a state. Returns the owner's id, or null if unknown, used or expired.
-const takeState = async (state) => {
+// Uses up a state. Returns the owner ({ id, workspaceId }), or null if unknown,
+// used or expired. Zoho's redirect carries no sign-in, so this runs as the system.
+const takeState = (state) => asSystem(async () => {
   if (typeof state !== 'string' || !/^[A-Za-z0-9_-]{40,64}$/.test(state)) return null;
   const { rows } = await query(
     `DELETE FROM oauth_states WHERE state = $1 AND provider = $2 AND created_at > NOW() - INTERVAL '10 minutes' RETURNING user_id`,
     [state, PROVIDER]
   );
   if (!rows[0]) return null;
-  const owner = (await query("SELECT id FROM users WHERE id = $1 AND role = 'owner' AND is_active", [rows[0].user_id])).rows[0];
-  return owner ? owner.id : null;
-};
+  const owner = (await query("SELECT id, workspace_id FROM users WHERE id = $1 AND role = 'owner' AND is_active", [rows[0].user_id])).rows[0];
+  return owner ? { id: owner.id, workspaceId: owner.workspace_id } : null;
+});
 
 // Finishes connecting with the code Zoho sent back.
 const connect = async (code, userId) => {
@@ -77,7 +80,7 @@ const connect = async (code, userId) => {
     `INSERT INTO integration_accounts (provider, organization_id, organization_name, organizations, refresh_token_enc,
                                        access_token_enc, access_expires_at, connected_by, connected_at, last_error)
      VALUES ($1, $2, $3, $4::jsonb, $5, $6, NOW() + make_interval(secs => $7), $8, NOW(), NULL)
-     ON CONFLICT (provider) DO UPDATE SET organization_id = $2, organization_name = $3, organizations = $4::jsonb,
+     ON CONFLICT (workspace_id, provider) DO UPDATE SET organization_id = $2, organization_name = $3, organizations = $4::jsonb,
        refresh_token_enc = $5, access_token_enc = $6, access_expires_at = NOW() + make_interval(secs => $7),
        connected_by = $8, connected_at = NOW(), last_error = NULL`,
     [PROVIDER, org?.id || null, org?.name || null, JSON.stringify(orgs), encrypt(t.refreshToken), encrypt(t.accessToken),
@@ -130,7 +133,7 @@ const linkOf = async (kind, localId) =>
   (await query('SELECT external_id FROM external_links WHERE provider = $1 AND kind = $2 AND local_id = $3', [PROVIDER, kind, localId])).rows[0]?.external_id || null;
 const setLink = (kind, localId, externalId) => query(
   `INSERT INTO external_links (provider, kind, local_id, external_id) VALUES ($1, $2, $3, $4)
-   ON CONFLICT (provider, kind, local_id) DO UPDATE SET external_id = $4, synced_at = NOW()`, [PROVIDER, kind, localId, externalId]
+   ON CONFLICT (workspace_id, provider, kind, local_id) DO UPDATE SET external_id = $4, synced_at = NOW()`, [PROVIDER, kind, localId, externalId]
 );
 
 const loadClient = async (id) => {
@@ -193,7 +196,7 @@ const pullInvoices = async () => {
         await query(
           `INSERT INTO external_invoices (provider, external_id, client_id, invoice_number, invoice_date, due_date, total, balance, status, currency, synced_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
-           ON CONFLICT (provider, external_id) DO UPDATE SET client_id = $3, invoice_number = $4, invoice_date = $5,
+           ON CONFLICT (workspace_id, provider, external_id) DO UPDATE SET client_id = $3, invoice_number = $4, invoice_date = $5,
              due_date = $6, total = $7, balance = $8, status = $9, currency = $10, synced_at = NOW()`,
           [PROVIDER, i.id, link.local_id, i.number, i.date, i.dueDate, i.total, i.balance, i.status, i.currency]
         );

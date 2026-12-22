@@ -6,6 +6,7 @@
 // by a one-time state made when they pressed Connect.
 const router = require('../utils/asyncRouter')();
 const { authenticateToken, requireRole } = require('../middleware/auth');
+const { inWorkspace } = require('../db/pool');
 const zoho = require('../services/zohoSync');
 
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
@@ -17,11 +18,11 @@ const errorStatus = (err) => (err.fromZoho ? 502 : err.status || 500);
 // GET /api/integrations/zoho/callback?code=&state=   (no sign-in header: see above)
 router.get('/zoho/callback', async (req, res) => {
   const { code, state, error } = req.query;
-  const ownerId = await zoho.takeState(state);
-  if (!ownerId) return backTo(res, 'expired');
+  const owner = await zoho.takeState(state);
+  if (!owner) return backTo(res, 'expired');
   if (error || typeof code !== 'string' || !code) return backTo(res, 'cancelled');
   try {
-    const result = await zoho.connect(code, ownerId);
+    const result = await inWorkspace(owner.workspaceId, () => zoho.connect(code, owner.id));
     return backTo(res, result.chosen ? 'connected' : 'choose');
   } catch (err) {
     console.warn('Zoho Books connect failed:', err.status || '', err.zohoCode || '');

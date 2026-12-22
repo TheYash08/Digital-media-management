@@ -3,7 +3,10 @@
 // would barely limit anything). Fixed windows: a key's counter resets once
 // its window has passed. Keys are hashed before they are stored.
 const crypto = require('crypto');
-const { query } = require('../db/pool');
+const db = require('../db/pool');
+
+// Counters are shared by everyone, signed in or not.
+const query = (text, params) => db.asSystem(() => db.query(text, params));
 
 const hashKey = (key) => crypto.createHash('sha256').update(String(key)).digest('hex');
 

@@ -58,25 +58,25 @@ export const TaskTime = ({ task }) => {
   const finished = task.status === 'finished';
 
   return (
-    <div className="rounded-lg border border-[#E3DCCD] bg-card p-3 space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6F6758] inline-flex items-center gap-1"><Clock className="w-3 h-3" /> Time</span>
-        <span className="num text-[13px] font-semibold text-ink">{formatMinutes((data?.totalMinutes || 0) + elapsed)}</span>
+    <div>
+      <div className="flex items-center gap-2 min-h-9">
+        <Clock className="w-4 h-4 text-mute shrink-0" aria-hidden="true" />
+        <span className="text-body text-mute">Time</span>
+        <span className="num text-body font-semibold text-ink">{formatMinutes((data?.totalMinutes || 0) + elapsed)}</span>
+        <div className="ml-auto flex items-center gap-1">
+          <button type="button" onClick={() => setLogging((v) => !v)} aria-expanded={logging} className="btn-quiet btn-sm">Log time</button>
+          {here ? (
+            <button type="button" disabled={busy} onClick={() => act(() => timeService.stop())} className="btn-line btn-sm">
+              <Square className="w-3 h-3 fill-purple text-purple" /> Stop <span className="num">{formatMinutes(elapsed)}</span>
+            </button>
+          ) : !finished && (
+            <button type="button" disabled={busy} onClick={() => act(() => timeService.start(task.id))} className="btn-line btn-sm">
+              <Play className="w-3 h-3 fill-current" /> Start timer
+            </button>
+          )}
+        </div>
       </div>
-
-      <div className="flex flex-wrap gap-1.5">
-        {here ? (
-          <button disabled={busy} onClick={() => act(() => timeService.stop())} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-signal-600 text-white text-[12px] font-medium hover:bg-signal-700">
-            <Square className="w-3 h-3" /> Stop · {formatMinutes(elapsed)}
-          </button>
-        ) : !finished && (
-          <button disabled={busy} onClick={() => act(() => timeService.start(task.id))} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-ink text-[#FFFDF8] text-[12px] font-medium hover:bg-black">
-            <Play className="w-3 h-3" /> Start timer
-          </button>
-        )}
-        <button onClick={() => setLogging((v) => !v)} className="px-2.5 py-1.5 rounded-md border border-[#E3DCCD] text-[12px] text-ink hover:bg-gray-50">Log time</button>
-      </div>
-      {running && !here && <p className="text-[11px] text-mute">Your timer is running on “{running.taskTitle}”. Starting here stops it.</p>}
+      {running && !here && <p className="text-small text-mute">Your timer is running on “{running.taskTitle}”. Starting here stops it.</p>}
 
       {logging && (
         <form
@@ -85,35 +85,35 @@ export const TaskTime = ({ task }) => {
             const total = (Number(hours) || 0) * 60 + (Number(mins) || 0);
             if (await act(() => timeService.log(task.id, { minutes: total }))) { setHours(''); setMins(''); setLogging(false); }
           }}
-          className="flex items-end gap-1.5"
+          className="mt-2 flex items-end gap-2 animate-fade-in"
         >
-          <div>
-            <label htmlFor={`lh-${task.id}`} className="block text-[10.5px] text-mute">Hours</label>
-            <input id={`lh-${task.id}`} type="number" min={0} max={12} value={hours} onChange={(e) => setHours(e.target.value)} className="w-14 text-[12px] px-2 py-1 rounded border border-[#E3DCCD] bg-card num" />
-          </div>
-          <div>
-            <label htmlFor={`lm-${task.id}`} className="block text-[10.5px] text-mute">Minutes</label>
-            <input id={`lm-${task.id}`} type="number" min={0} max={59} value={mins} onChange={(e) => setMins(e.target.value)} className="w-14 text-[12px] px-2 py-1 rounded border border-[#E3DCCD] bg-card num" />
-          </div>
-          <button type="submit" disabled={busy} className="px-2.5 py-1 rounded-md bg-ink text-[#FFFDF8] text-[12px]">Add</button>
+          {[['lh', 'Hours', 12, hours, setHours], ['lm', 'Minutes', 59, mins, setMins]].map(([id, label, max, value, set]) => (
+            <label key={id} className="text-small text-mute">{label}
+              <input type="number" min={0} max={max} value={value} onChange={(e) => set(e.target.value)} className="field num mt-1 !w-20" />
+            </label>
+          ))}
+          <button type="submit" disabled={busy} className="btn-line">Add time</button>
         </form>
       )}
 
-      {data?.entries?.length > 0 && (
-        <ul className="space-y-1 max-h-36 overflow-y-auto">
-          {data.entries.filter((e) => !e.running).slice(0, 20).map((e) => (
-            <li key={e.id} className="group flex items-center gap-2 text-[11.5px]">
-              <span className="text-mute w-12 shrink-0">{format(new Date(`${e.day}T00:00:00`), 'd MMM')}</span>
-              <span className="truncate flex-1 text-ink">{e.userName}{e.note ? ` · ${e.note}` : ''}</span>
-              <span className="num text-ink">{formatMinutes(e.minutes)}</span>
-              {(e.userId === user?.id || isOwner || isManager) && (
-                <button onClick={() => act(() => timeService.remove(e.id))} aria-label={`Remove ${formatMinutes(e.minutes)} by ${e.userName}`} className="p-0.5 rounded text-red-600 hover:bg-red-50 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100">
-                  <Trash2 className="w-3 h-3" />
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
+      {data?.entries?.some((e) => !e.running) && (
+        <details className="mt-1 text-small">
+          <summary className="cursor-pointer text-mute hover:text-ink w-fit rounded">Who spent it</summary>
+          <ul className="mt-1.5 space-y-1 max-h-40 overflow-y-auto">
+            {data.entries.filter((e) => !e.running).slice(0, 20).map((e) => (
+              <li key={e.id} className="flex items-center gap-2">
+                <span className="num text-mute w-14 shrink-0">{format(new Date(`${e.day}T00:00:00`), 'd MMM')}</span>
+                <span className="truncate flex-1 text-ink">{e.userName}{e.note ? `, ${e.note}` : ''}</span>
+                <span className="num text-ink">{formatMinutes(e.minutes)}</span>
+                {(e.userId === user?.id || isOwner || isManager) && (
+                  <button type="button" onClick={() => act(() => timeService.remove(e.id))} aria-label={`Remove ${formatMinutes(e.minutes)} by ${e.userName}`} className="btn-icon !w-7 !h-7 hover:!text-bad pointer-coarse:!w-11 pointer-coarse:!h-11">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   );

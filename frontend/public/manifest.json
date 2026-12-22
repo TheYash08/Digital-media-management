@@ -1,11 +1,11 @@
 {
-  "name": "Velnox — Agency Management & Task Management PWA",
+  "name": "Velnox",
   "short_name": "Velnox",
-  "description": "Creative agency operating system for video editors, graphic designers, and motion designers",
+  "description": "Tasks, video review and client work for creative agencies",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F7F7F8",
-  "theme_color": "#FFFFFF",
+  "background_color": "#0B0A10",
+  "theme_color": "#0B0A10",
   "orientation": "portrait-primary",
   "icons": [
     {

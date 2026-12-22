@@ -19,7 +19,7 @@ An internal task-management Progressive Web App (PWA) for a creative agency. Own
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | React 18, Vite 5, React Router 6, Tailwind CSS 3, Recharts, lucide-react, date-fns |
+| Frontend | React 19, Vite 5, React Router 6, Tailwind CSS 4, Aceternity UI, Motion, Recharts, lucide-react, date-fns |
 | Backend | Node.js, Express 4, jsonwebtoken (JWT), bcryptjs |
 | Database | PostgreSQL on [Neon](https://neon.tech) (serverless Postgres), accessed with `pg` |
 | Tooling | `concurrently` runs the backend and frontend together |

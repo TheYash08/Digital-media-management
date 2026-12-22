@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Menu, X } from 'lucide-react';
 import BrandMark from '../components/common/BrandMark';
 import { useAuth } from '../context/AuthContext';
@@ -54,14 +54,14 @@ const Nav = () => {
           : !scrolled
             ? 'bg-transparent border-b border-transparent'
             : dark
-              ? 'bg-suite/75 backdrop-blur-md border-b border-white/10'
+              ? 'bg-ink/75 backdrop-blur-md border-b border-white/10'
               : 'bg-white/85 backdrop-blur-md border-b border-line'
       }`}
     >
       <div className="mx-auto max-w-[1240px] px-5 sm:px-8 h-[64px] flex items-center justify-between">
         <Link to="/" className="flex items-center gap-2.5" aria-label="Velnox home">
           <BrandMark size={28} tone={dark ? 'light' : 'dark'} />
-          <span className={`font-display text-[20px] font-semibold tracking-[-0.03em] ${dark ? 'text-white' : 'text-ink'}`}>
+          <span className={` text-[20px] font-semibold tracking-[-0.03em] ${dark ? 'text-white' : 'text-ink'}`}>
             Velnox
           </span>
         </Link>
@@ -72,10 +72,10 @@ const Nav = () => {
               key={l.to}
               to={l.to}
               className={({ isActive }) =>
-                `px-3 py-2 rounded-full text-[14.5px] transition-colors ${
+                `px-3 py-2 rounded-full text-body transition-colors ${
                   dark
                     ? isActive ? 'text-white' : 'text-white/70 hover:text-white'
-                    : isActive ? 'text-ink bg-paper-2' : 'text-ink/70 hover:text-ink'
+                    : isActive ? 'text-ink bg-mist' : 'text-ink/70 hover:text-ink'
                 }`
               }
             >
@@ -89,7 +89,7 @@ const Nav = () => {
             <Link to="/dashboard" className="mk-btn mk-btn-ink">Open the app</Link>
           ) : (
             <>
-              <Link to="/login" className={`px-3 py-2 text-[14.5px] ${dark ? 'text-white/80 hover:text-white' : 'text-ink/75 hover:text-ink'}`}>
+              <Link to="/login" className={`px-3 py-2 text-body ${dark ? 'text-white/80 hover:text-white' : 'text-ink/75 hover:text-ink'}`}>
                 Sign in
               </Link>
               <Link to="/signup" className={`mk-btn ${dark ? 'mk-btn-light' : 'mk-btn-ink'}`}>Start free</Link>
@@ -119,7 +119,7 @@ const Nav = () => {
           >
             <div className="px-5 py-4 flex flex-col">
               {LINKS.map((l) => (
-                <NavLink key={l.to} to={l.to} className="py-3 font-display text-[24px] font-semibold tracking-[-0.02em] text-ink border-b border-line/70">
+                <NavLink key={l.to} to={l.to} className="py-3 text-[24px] font-semibold tracking-[-0.02em] text-ink border-b border-line/70">
                   {l.label}
                 </NavLink>
               ))}
@@ -142,19 +142,19 @@ const Nav = () => {
 };
 
 const Footer = () => (
-  <footer data-nav-dark className="bg-suite text-white/70">
+  <footer data-nav-dark className="bg-ink text-white/70">
     <div className="mx-auto max-w-[1240px] px-5 sm:px-8 pt-16 pb-10">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-10">
         <div className="max-w-[420px]">
           <div className="flex items-center gap-2.5">
             <BrandMark size={30} tone="light" />
-            <span className="font-display text-[22px] font-semibold tracking-[-0.03em] text-white">Velnox</span>
+            <span className="text-[22px] font-semibold tracking-[-0.03em] text-white">Velnox</span>
           </div>
-          <p className="mt-4 text-[15px] leading-relaxed">
+          <p className="mt-4 text-read leading-relaxed">
             Tasks, reviews and client revisions for video and design studios.
           </p>
         </div>
-        <nav className="grid grid-cols-2 sm:grid-cols-3 gap-x-12 gap-y-3 text-[14.5px]" aria-label="Footer">
+        <nav className="grid grid-cols-2 sm:grid-cols-3 gap-x-12 gap-y-3 text-body" aria-label="Footer">
           <Link className="hover:text-white" to="/problem">The problem</Link>
           <Link className="hover:text-white" to="/solution">How it works</Link>
           <Link className="hover:text-white" to="/product">Get Velnox</Link>
@@ -163,7 +163,7 @@ const Footer = () => (
           <Link className="hover:text-white" to="/signup">Create an account</Link>
         </nav>
       </div>
-      <div className="mt-14 pt-6 border-t border-white/10 text-[13px] text-white/40 flex flex-col sm:flex-row justify-between gap-2">
+      <div className="mt-14 pt-6 border-t border-white/10 text-small text-white/40 flex flex-col sm:flex-row justify-between gap-2">
         <span>© {new Date().getFullYear()} Velnox</span>
         <span>Made for studios that ship every week.</span>
       </div>

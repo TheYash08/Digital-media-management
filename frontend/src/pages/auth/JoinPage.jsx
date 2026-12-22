@@ -37,10 +37,10 @@ export const JoinPage = () => {
     return (
       <AuthShell aside="Your team is waiting.">
         <h1 className="mk-display text-[clamp(36px,4.5vw,52px)]">You're signed in</h1>
-        <p className="text-mute text-[16px] mt-3">
+        <p className="text-mute text-base mt-3">
           You're signed in as {user?.name}. To accept this invite as someone else, sign out first.
         </p>
-        <Link to="/dashboard" className="mk-btn mk-btn-ink mt-8 !h-12 !text-[16px] inline-flex">Open the app</Link>
+        <Link to="/dashboard" className="mk-btn mk-btn-ink mt-8 !h-12 !text-base inline-flex">Open the app</Link>
       </AuthShell>
     );
   }
@@ -75,9 +75,9 @@ export const JoinPage = () => {
     return (
       <AuthShell aside="Links keep your team private.">
         <h1 className="mk-display text-[clamp(36px,4.5vw,52px)]">This link doesn't work</h1>
-        <p className="text-mute text-[16px] mt-3">{loadError}</p>
-        <p className="text-mute text-[15px] mt-6">
-          Already joined? <Link to="/login" className="text-ink underline underline-offset-4 decoration-signal-500 decoration-2">Sign in</Link>
+        <p className="text-mute text-base mt-3">{loadError}</p>
+        <p className="text-mute text-read mt-6">
+          Already joined? <Link to="/login" className="text-ink underline underline-offset-4 decoration-purple decoration-2">Sign in</Link>
         </p>
       </AuthShell>
     );
@@ -87,8 +87,8 @@ export const JoinPage = () => {
     return (
       <AuthShell aside="Your team is waiting.">
         <div className="space-y-3" aria-busy="true" aria-label="Loading your invite">
-          <div className="h-12 w-3/4 rounded-lg bg-paper-2 animate-pulse" />
-          <div className="h-5 w-1/2 rounded bg-paper-2 animate-pulse" />
+          <div className="h-12 w-3/4 rounded-lg bg-mist animate-pulse" />
+          <div className="h-5 w-1/2 rounded bg-mist animate-pulse" />
         </div>
       </AuthShell>
     );
@@ -97,7 +97,7 @@ export const JoinPage = () => {
   return (
     <AuthShell aside="Your team is waiting.">
       <h1 className="mk-display text-[clamp(36px,4.5vw,52px)]">Join the team</h1>
-      <p className="text-mute text-[16px] mt-3">
+      <p className="text-mute text-base mt-3">
         {invite.invitedByName || 'Your team'} invited you to join as {ROLE_LABEL[invite.role] || 'a team member'}.
         Check your details, then pick a password.
       </p>
@@ -130,10 +130,10 @@ export const JoinPage = () => {
           </div>
           {form.password && <PasswordHint password={form.password} name={form.name} email={form.email} />}
 
-          <button type="submit" disabled={isSaving} className="mk-btn mk-btn-ink w-full !h-12 !text-[16px] disabled:opacity-60">
+          <button type="submit" disabled={isSaving} className="mk-btn mk-btn-ink w-full !h-12 !text-base disabled:opacity-60">
             {isSaving ? 'Joining…' : 'Join the team'}
           </button>
-          <p className="text-[13.5px] text-mute">You can change these details later from your Profile.</p>
+          <p className="text-small text-mute">You can change these details later from your Profile.</p>
         </form>
       </div>
     </AuthShell>

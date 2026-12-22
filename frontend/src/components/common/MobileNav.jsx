@@ -1,120 +1,52 @@
-import React from 'react';
-import { NavLink } from 'react-router-dom';
+import React, { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { Bell, Ellipsis, Plug, User } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { 
-  LayoutDashboard, 
-  CheckSquare, 
-  FileCheck, 
-  Users, 
-  Bell, 
-  Plus,
-  Building2,
-  FolderOpen,
-  CalendarCheck
-} from 'lucide-react';
+import { navFor, isHere } from './navigation';
+import { Dialog } from '../ui/dialog';
 
-export const MobileNav = ({ onOpenCreateTask }) => {
-  const { isOwner, isManager } = useAuth();
-
+const Item = ({ icon: Icon, label, on, ...props }) => {
+  const Tag = props.to ? Link : 'button';
   return (
-    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-card border-t border-[#E3DCCD] px-2 py-1.5 flex items-center justify-around">
-      {(isOwner || isManager) && (
-        <NavLink
-          to="/dashboard"
-          className={({ isActive }) =>
-            `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-              isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
-            }`
-          }
-        >
-          <LayoutDashboard className="w-4 h-4" />
-          <span>Home</span>
-        </NavLink>
+    <Tag {...props} {...(props.to ? {} : { type: 'button' })} aria-current={on ? 'page' : undefined}
+      className={`flex-1 min-w-0 h-[60px] flex flex-col items-center justify-center gap-1 text-tiny font-semibold ${on ? 'text-purple' : 'text-mute'}`}>
+      <Icon className="w-[21px] h-[21px]" strokeWidth={on ? 2.2 : 1.8} aria-hidden="true" />
+      <span className="truncate">{label}</span>
+    </Tag>
+  );
+};
+
+// Phones: four places by the thumb, the rest under More.
+export const MobileNav = () => {
+  const auth = useAuth();
+  const { pathname } = useLocation();
+  const [more, setMore] = useState(false);
+  const all = navFor(auth);
+  const wanted = ['/dashboard', '/tasks', '/reviews', '/files', ...(auth.isOwner || auth.isManager ? [] : ['/attendance'])];
+  const main = all.filter((i) => wanted.includes(i.to));
+  const rest = [
+    ...all.filter((i) => !main.includes(i)),
+    { label: 'Notifications', to: '/notifications', icon: Bell, match: ['/notifications'] },
+    ...(auth.isOwner ? [{ label: 'Integrations', to: '/settings/integrations', icon: Plug, match: ['/settings'] }] : []),
+    { label: 'Profile', to: '/profile', icon: User, match: ['/profile'] }
+  ];
+  const showMore = auth.isOwner || auth.isManager;
+  return (
+    <>
+      <nav aria-label="Main" className={`lg:hidden fixed bottom-0 inset-x-0 z-40 bg-page border-t border-line flex pb-[env(safe-area-inset-bottom)]`}>
+        {main.map((i) => <Item key={i.to} to={i.to} icon={i.icon} label={i.label} on={isHere(i, pathname)} />)}
+        {showMore && <Item icon={Ellipsis} label="More" on={rest.some((i) => isHere(i, pathname))} onClick={() => setMore(true)} />}
+      </nav>
+      {more && (
+        <Dialog title="More" onClose={() => setMore(false)}>
+          <div className="-mx-2">
+            {rest.map((i) => (
+              <Link key={i.to} to={i.to} onClick={() => setMore(false)} className="menu-item min-h-12 text-read"><i.icon aria-hidden="true" />{i.label}</Link>
+            ))}
+          </div>
+        </Dialog>
       )}
-
-      <NavLink
-        to="/tasks"
-        className={({ isActive }) =>
-          `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-            isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
-          }`
-        }
-      >
-        <CheckSquare className="w-4 h-4" />
-        <span>{isOwner || isManager ? 'Tasks' : 'My tasks'}</span>
-      </NavLink>
-
-      {(isOwner || isManager) && (
-        <button
-          onClick={onOpenCreateTask}
-          className="flex flex-col items-center justify-center -mt-4 w-9 h-9 bg-brand-dark text-white rounded-full shadow-sm hover:bg-brand-darker transition"
-        >
-          <Plus className="w-4 h-4" />
-        </button>
-      )}
-
-      {isOwner ? (
-        <NavLink
-          to="/clients"
-          className={({ isActive }) =>
-            `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-              isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
-            }`
-          }
-        >
-          <Building2 className="w-4 h-4" />
-          <span>Clients</span>
-        </NavLink>
-      ) : (
-        <NavLink
-          to="/tasks?status=shared_for_approval"
-          className={({ isActive }) =>
-            `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-              isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
-            }`
-          }
-        >
-          <FileCheck className="w-4 h-4" />
-          <span>Review</span>
-        </NavLink>
-      )}
-
-      <NavLink
-        to="/files"
-        className={({ isActive }) =>
-          `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-            isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
-          }`
-        }
-      >
-        <FolderOpen className="w-4 h-4" />
-        <span>Files</span>
-      </NavLink>
-
-      <NavLink
-        to="/attendance"
-        className={({ isActive }) =>
-          `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-            isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
-          }`
-        }
-      >
-        <CalendarCheck className="w-4 h-4" />
-        <span>Attendance</span>
-      </NavLink>
-
-      <NavLink
-        to="/notifications"
-        className={({ isActive }) =>
-          `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
-            isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
-          }`
-        }
-      >
-        <Bell className="w-4 h-4" />
-        <span>Alerts</span>
-      </NavLink>
-    </div>
+    </>
   );
 };
 

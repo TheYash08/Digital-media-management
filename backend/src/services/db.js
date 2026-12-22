@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { pool, query, withTransaction } = require('../db/pool');
+const { query, withTransaction, asSystem } = require('../db/pool');
 const { seedUsers, seedTasks, seedNotifications } = require('../models/seedData');
 
 // Data access layer backed by PostgreSQL (Neon).
@@ -12,6 +12,7 @@ const newId = (prefix) => `${prefix}_${Date.now()}_${crypto.randomBytes(3).toStr
 
 const toUser = (r) => r && ({
   id: r.id,
+  workspaceId: r.workspace_id,
   name: r.name,
   email: r.email,
   passwordHash: r.password_hash,
@@ -48,6 +49,9 @@ const emailTaken = () => {
   err.code = 'EMAIL_TAKEN';
   return err;
 };
+
+// Emails are unique across every workspace, including ones this query can't see.
+const emailConflict = (err) => (err.code === '23505' && /email/.test(err.constraint || '') ? emailTaken() : err);
 
 const toTask = (r) => r && ({
   id: r.id,
@@ -373,22 +377,39 @@ const db = {
     if (!identifier) return null;
     const clean = identifier.trim().toLowerCase();
     const { rows } = await query(
-      'SELECT * FROM users WHERE LOWER(id) = $1 OR LOWER(email) = $1 LIMIT 1',
+      // An email can also belong to removed accounts; the active one wins.
+      'SELECT * FROM users WHERE LOWER(id) = $1 OR LOWER(email) = $1 ORDER BY is_active DESC, created_at DESC LIMIT 1',
       [clean]
     );
     return toUser(rows[0]) || null;
   },
 
-  // Creates a manager or employee. If the email belongs to a removed (inactive)
-  // member, that account is brought back with the new details instead.
-  // Throws an error with code 'EMAIL_TAKEN' if an active member already uses it.
-  async createUser({ name, email, passwordHash, role, department, managerId, title, avatarUrl, accountType }) {
+  // Public sign-up: a new workspace with this person as its owner.
+  async createWorkspaceOwner({ name, email, passwordHash, title, avatarUrl, accountType }) {
+    return asSystem(() => withTransaction(async (client) => {
+      const workspaceId = `ws_${crypto.randomBytes(12).toString('hex')}`;
+      await client.query('INSERT INTO workspaces (id, name, account_type) VALUES ($1, $2, $3)', [workspaceId, name, accountType]);
+      const { rows } = await client.query(
+        `INSERT INTO users (id, workspace_id, name, email, password_hash, role, title, avatar_url, account_type)
+         VALUES ($1, $2, $3, $4, $5, 'owner', $6, $7, $8) RETURNING *`,
+        [newId('user_owner'), workspaceId, name, email, passwordHash, title || null, avatarUrl || null, accountType]
+      );
+      return toUser(rows[0]);
+    })).catch((err) => { throw emailConflict(err); });
+  },
+
+  // Creates a manager or employee in the current workspace. If the email belongs
+  // to someone removed from this workspace, `restore` brings that account back
+  // with the new details; otherwise they get a new account.
+  // Throws an error with code 'EMAIL_TAKEN' if an active account already uses it.
+  async createUser({ name, email, passwordHash, role, department, managerId, title, avatarUrl, accountType, restore = true }) {
     return withTransaction(async (client) => {
-      const { rows: existing } = await client.query(
-        'SELECT id, is_active FROM users WHERE LOWER(email) = LOWER($1) FOR UPDATE',
+      const { rows: found } = await client.query(
+        'SELECT id, is_active FROM users WHERE LOWER(email) = LOWER($1) ORDER BY is_active DESC, created_at DESC FOR UPDATE',
         [email]
       );
-      if (existing[0]?.is_active) throw emailTaken();
+      if (found[0]?.is_active) throw emailTaken();
+      const existing = restore ? found : [];
 
       const values = [name, email, passwordHash, role, department || null, managerId || null, title || null,
         avatarUrl || null, accountType || null];
@@ -396,9 +417,10 @@ const db = {
       const { rows } = existing[0]
         ? await client.query(
             `UPDATE users SET name = $1, email = $2, password_hash = $3, role = $4, department = $5,
-                    manager_id = $6, title = $7, avatar_url = $8, account_type = $9, is_active = TRUE
+                    manager_id = $6, title = $7, avatar_url = $8, account_type = $9, is_active = TRUE,
+                    password_changed_at = $11
              WHERE id = $10 RETURNING *`,
-            [...values, existing[0].id]
+            [...values, existing[0].id, new Date()]
           )
         : await client.query(
             `INSERT INTO users (id, name, email, password_hash, role, department, manager_id, title, avatar_url, account_type)
@@ -406,7 +428,7 @@ const db = {
             [...values, newId(prefix)]
           );
       return toUser(rows[0]);
-    });
+    }).catch((err) => { throw emailConflict(err); });
   },
 
   // A person edits their own profile. Only the fields given are changed.
@@ -424,7 +446,7 @@ const db = {
         [id, name ?? null, email ?? null, title ?? null]
       );
       return toUser(rows[0]) || null;
-    });
+    }).catch((err) => { throw emailConflict(err); });
   },
 
   // Sets a new password; sign-ins made before now stop working.
@@ -472,14 +494,15 @@ const db = {
     return toInvite(rows[0]) || null;
   },
 
-  // The invite behind a link, only while it can still be used.
+  // The invite behind a link, only while it can still be used. The person
+  // opening it has no account yet, so the link decides the workspace.
   async getUsableInviteByTokenHash(tokenHash) {
-    const { rows } = await query(
+    const { rows } = await asSystem(() => query(
       `SELECT i.*, u.name AS invited_by_name FROM invites i LEFT JOIN users u ON u.id = i.invited_by
        WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > NOW()`,
       [tokenHash]
-    );
-    return toInvite(rows[0]) || null;
+    ));
+    return rows[0] ? { ...toInvite(rows[0]), workspaceId: rows[0].workspace_id } : null;
   },
 
   async revokeInvite(id) {
@@ -645,7 +668,7 @@ const db = {
   },
 
   async getTaskById(id) {
-    return fetchTask(pool, id);
+    return fetchTask({ query }, id);
   },
 
   async createTask(taskData, creatorUser) {
@@ -672,7 +695,7 @@ const db = {
       const assigneeName = rows[0]?.name || 'employee';
       await insertActivity(client, id, creatorUser, 'TASK_CREATED', `Task created and assigned to ${assigneeName}.`);
 
-      if (taskData.assignedTo) {
+      if (taskData.assignedTo && taskData.assignedTo !== creatorUser.id) {
         await insertNotification(client, {
           recipientId: taskData.assignedTo,
           type: 'TASK_ASSIGNED',
@@ -780,7 +803,7 @@ const db = {
   },
 
   async createNotification(data) {
-    return insertNotification(pool, data);
+    return insertNotification({ query }, data);
   },
 
   async markNotificationRead(id, userId) {
@@ -828,6 +851,7 @@ const db = {
       }
 
       for (const [recipientId, list] of byAssignee) {
+        if (recipientId === creatorUser.id) continue; // you know about your own
         const forClient = clientName ? ` for ${clientName}` : '';
         await insertNotification(client, list.length === 1
           ? { recipientId, type: 'TASK_ASSIGNED', title: 'New Task Assigned',
@@ -1132,7 +1156,9 @@ const db = {
   async seed(dataset = { users: seedUsers, tasks: seedTasks, notifications: seedNotifications }) {
     const { users = [], tasks = [], notifications = [] } = dataset;
 
-    await withTransaction(async (client) => {
+    await asSystem(() => withTransaction(async (client) => {
+      // The demo data lives in its own workspace.
+      await client.query("SET LOCAL app.workspace_id = 'ws_main'");
       await client.query(
         // CASCADE also clears the review workspace and anything else that
         // points at these rows: the seed replaces the whole database.
@@ -1194,7 +1220,7 @@ const db = {
            n.taskId && taskIds.has(n.taskId) ? n.taskId : null, !!n.read, n.createdAt || null]
         );
       }
-    });
+    }));
 
     return { users: users.length, tasks: tasks.length, notifications: notifications.length };
   }

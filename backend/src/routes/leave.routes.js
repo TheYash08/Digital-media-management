@@ -95,14 +95,14 @@ router.put('/settings', requireRole(['owner']), async (req, res) => {
     if (body.weeklyOffs !== undefined) {
       await client.query(
         `INSERT INTO agency_settings (key, value, updated_by) VALUES ('weekly_offs', $1::jsonb, $2)
-         ON CONFLICT (key) DO UPDATE SET value = $1::jsonb, updated_by = $2, updated_at = NOW()`,
+         ON CONFLICT (workspace_id, key) DO UPDATE SET value = $1::jsonb, updated_by = $2, updated_at = NOW()`,
         [JSON.stringify([...body.weeklyOffs].sort()), req.user.id]
       );
     }
     for (const [k, v] of Object.entries(body.allowances || {})) {
       await client.query(
         `INSERT INTO leave_allowances (leave_type, days_per_year) VALUES ($1, $2)
-         ON CONFLICT (leave_type) DO UPDATE SET days_per_year = $2`, [k, v]
+         ON CONFLICT (workspace_id, leave_type) DO UPDATE SET days_per_year = $2`, [k, v]
       );
     }
   });
@@ -359,7 +359,7 @@ router.post('/locks', requireRole(['owner']), async (req, res) => {
     return fail(res, 409, `${pending} leave request${pending === 1 ? ' is' : 's are'} still waiting for this month. Approve or reject ${pending === 1 ? 'it' : 'them'} first.`, { pending });
   }
   const { rowCount } = await query(
-    'INSERT INTO month_locks (month, locked_by) VALUES ($1, $2) ON CONFLICT (month) DO NOTHING', [first, req.user.id]
+    'INSERT INTO month_locks (month, locked_by) VALUES ($1, $2) ON CONFLICT (workspace_id, month) DO NOTHING', [first, req.user.id]
   );
   if (!rowCount) return fail(res, 409, `${month} is already locked.`);
   return res.status(201).json({ success: true, message: `${month} locked. Attendance and leave for it can't change now.` });

@@ -5,16 +5,16 @@ import { shortTime } from './reviewUtils';
 // Status labels on a video (like Frame.io's). The upload, approve and
 // request-changes actions set them automatically; the team can also set one.
 export const LABELS = {
-  none: { label: 'No status', cls: 'bg-paper-2 text-mute', dot: 'bg-faint' },
-  needs_review: { label: 'Needs review', cls: 'bg-[#EAF0FB] text-[#2C5FD3]', dot: 'bg-[#2C5FD3]' },
-  in_progress: { label: 'In progress', cls: 'bg-[#FCEFD9] text-[#8A5A08]', dot: 'bg-[#D99A1E]' },
-  approved: { label: 'Approved', cls: 'bg-[#E3F2E8] text-[#1E7A44]', dot: 'bg-[#1E7A44]' }
+  none: { label: 'No status', cls: 'bg-mist text-mute', dot: 'bg-faint' },
+  needs_review: { label: 'Needs review', cls: 'bg-purple-soft text-purple-deep', dot: 'bg-purple-deep' },
+  in_progress: { label: 'In progress', cls: 'bg-mist text-ink', dot: 'bg-current' },
+  approved: { label: 'Approved', cls: 'bg-ok-soft text-ok', dot: 'bg-ok' }
 };
 
 export const LabelPill = ({ label, className = '' }) => {
   const l = LABELS[label] || LABELS.none;
   return (
-    <span className={`inline-flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.08em] px-1.5 py-0.5 rounded ${l.cls} ${className}`}>
+    <span className={`inline-flex items-center gap-1 text-tiny px-1.5 py-0.5 rounded ${l.cls} ${className}`}>
       <span className={`w-1.5 h-1.5 rounded-full ${l.dot}`} />{l.label}
     </span>
   );
@@ -34,9 +34,9 @@ export const RevisionBadge = ({ rounds, free, compact = false }) => {
   if (!text || (compact && !rounds)) return null;
   const billable = free !== null && free !== undefined && rounds > free;
   const last = free !== null && free !== undefined && rounds === free && free > 0;
-  const cls = billable ? 'bg-signal-500 text-white' : last ? 'bg-[#FCEFD9] text-[#8A5A08]' : 'bg-paper-2 text-mute';
+  const cls = billable ? 'bg-purple text-white' : last ? 'bg-warn-soft text-warn' : 'bg-mist text-mute';
   return (
-    <span className={`inline-flex items-center font-mono text-[9.5px] uppercase tracking-[0.06em] px-1.5 py-0.5 rounded ${cls}`} title={text}>
+    <span className={`inline-flex items-center text-tiny px-1.5 py-0.5 rounded ${cls}`} title={text}>
       {compact ? (billable ? `${rounds - free} billable` : free != null ? `Rev ${rounds}/${free}` : `Rev ${rounds}`) : text}
     </span>
   );
@@ -46,13 +46,13 @@ export const RevisionBadge = ({ rounds, free, compact = false }) => {
 // transcode worker) when there is one, and scrubs through the video as the
 // mouse moves across it, like Frame.io. The video is only loaded on hover
 // when a poster exists, so big folders stay light.
-export const VideoThumb = ({ asset, className = '', badge = null }) => {
+export const VideoThumb = ({ asset, className = '', badge = null, bare = false }) => {
   const ref = useRef(null);
   const [failed, setFailed] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [pos, setPos] = useState(null);
   const portrait = asset && asset.height > asset.width;
-  const fit = portrait ? 'object-contain' : 'object-cover';
+  const fit = portrait && !bare ? 'object-contain' : 'object-cover';
   const showVideo = asset?.playbackUrl && !failed && (!asset.posterUrl || hovered);
 
   const onMove = (e) => {
@@ -69,7 +69,7 @@ export const VideoThumb = ({ asset, className = '', badge = null }) => {
   };
 
   return (
-    <div className={`relative aspect-video bg-ink overflow-hidden ${className}`}
+    <div className={`relative ${bare ? '' : 'aspect-video'} bg-black overflow-hidden ${className}`}
       onMouseEnter={() => setHovered(true)} onMouseMove={onMove} onMouseLeave={onLeave}>
       {asset?.posterUrl && <img src={asset.posterUrl} alt="" loading="lazy" className={`absolute inset-0 w-full h-full ${fit}`} />}
       {showVideo ? (
@@ -86,14 +86,14 @@ export const VideoThumb = ({ asset, className = '', badge = null }) => {
       ) : !asset?.posterUrl ? (
         <div className="absolute inset-0 flex items-center justify-center text-white/30"><Film className="w-8 h-8" /></div>
       ) : null}
-      {asset && <span className="absolute top-2 left-2 font-mono text-[10px] px-1.5 py-0.5 rounded bg-black/70 text-white">v{asset.version}</span>}
+      {asset && !bare && <span className="absolute top-2 left-2 text-tiny px-1.5 py-0.5 rounded bg-black/70 text-white">v{asset.version}</span>}
       {badge && <span className="absolute top-2 right-2">{badge}</span>}
-      {asset?.durationMs ? (
-        <span className="absolute bottom-2 right-2 font-mono text-[10px] px-1.5 py-0.5 rounded bg-black/70 text-white">
+      {asset?.durationMs && !bare ? (
+        <span className="absolute bottom-2 right-2 text-tiny px-1.5 py-0.5 rounded bg-black/70 text-white">
           {pos !== null ? shortTime(pos * asset.durationMs) : shortTime(asset.durationMs)}
         </span>
       ) : null}
-      {pos !== null && <span className="absolute bottom-0 left-0 h-0.5 bg-signal-500" style={{ width: `${pos * 100}%` }} />}
+      {pos !== null && <span className="absolute bottom-0 left-0 h-0.5 bg-purple" style={{ width: `${pos * 100}%` }} />}
     </div>
   );
 };

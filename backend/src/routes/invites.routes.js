@@ -5,6 +5,7 @@
 // expires after 7 days; the owner can make a new one or cancel it.
 const crypto = require('crypto');
 const router = require('../utils/asyncRouter')();
+const { inWorkspace } = require('../db/pool');
 const db = require('../services/db');
 const { generateToken } = require('../config/jwt');
 const { authenticateToken, requireRole } = require('../middleware/auth');
@@ -61,6 +62,10 @@ router.post('/accept/:token', signupRateLimit, async (req, res) => {
   const weak = checkPassword(password, profile);
   if (weak) return res.status(400).json({ success: false, message: weak });
 
+  return inWorkspace(invite.workspaceId, () => accept(res, invite, profile, password));
+});
+
+const accept = async (res, invite, profile, password) => {
   // Use the invite up first, so two tabs can't both create an account from it.
   if (!await db.claimInvite(invite.id)) return res.status(404).json({ success: false, message: NOT_USABLE });
 
@@ -70,7 +75,10 @@ router.post('/accept/:token', signupRateLimit, async (req, res) => {
     password,
     role: invite.role,
     department: invite.department,
-    managerId: invite.managerId || invite.invitedBy || ''
+    managerId: invite.managerId || invite.invitedBy || '',
+    // Someone removed earlier gets their old account back only on the email the
+    // owner invited, never by typing somebody else's.
+    restore: profile.email.toLowerCase() === invite.email.toLowerCase()
   }).catch((err) => ({ thrown: err }));
   if (!result.user) {
     await db.unclaimInvite(invite.id);
@@ -82,7 +90,7 @@ router.post('/accept/:token', signupRateLimit, async (req, res) => {
   const { passwordHash, ...safeUserData } = result.user;
   const token = generateToken({ id: safeUserData.id, email: safeUserData.email, role: safeUserData.role, name: safeUserData.name });
   return res.status(201).json({ success: true, message: 'Welcome to the team.', token, user: safeUserData });
-});
+};
 
 // ---------- Owner: making and managing invites ----------
 

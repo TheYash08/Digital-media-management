@@ -1,383 +1,303 @@
-import React, { useState, useEffect } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { CircleCheckBig, Columns3, List, SearchX } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import taskService from '../../services/taskService';
 import userService from '../../services/userService';
-import TaskCard from '../../components/tasks/TaskCard';
-import TaskFilters from '../../components/tasks/TaskFilters';
 import clientService from '../../services/clientService';
-import { Building2 } from 'lucide-react';
-import PageHeader from '../../components/common/PageHeader';
+import TaskCard from '../../components/tasks/TaskCard';
+import { FilterButton, FilterChips, EMPTY_FILTERS } from '../../components/tasks/TaskFilters';
+import { dueOf, groupTasks, nextTask } from '../../components/tasks/taskGroups';
 import NewTaskMenu from '../../components/tasks/NewTaskMenu';
-import Avatar from '../../components/common/Avatar';
-import { isValidDay, isValidDateField, formatDay } from '../../utils/taskDateFilter';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
+import Avatar from '../../components/common/Avatar';
 import EmptyState from '../../components/common/EmptyState';
-import { TaskCardSkeleton } from '../../components/common/Skeleton';
-import { formatStatusBadge } from '../../utils/formatters';
-import { 
-  Plus, 
-  CheckSquare, 
-  SlidersHorizontal,
-  Download
-} from 'lucide-react';
-import { format, isPast, isToday } from 'date-fns';
+import SlideTabs from '../../components/ui/tabs';
+import { isValidDay, isValidDateField } from '../../utils/taskDateFilter';
+import { StatusMark, getStatusConfig, formatUrgencyDot } from '../../utils/formatters';
 
 const PAGE_SIZE = 50;
 const TAB_STATUS = { changes: 'changes_requested', approval: 'shared_for_approval', completed: 'finished' };
+const BOARD = [
+  ['Not started', ['not_started']],
+  ['In progress', ['changes_requested', 'in_progress']],
+  ['Needs approval', ['shared_for_approval']],
+  ['Approved', ['finished']]
+];
+const VIEW_KEY = 'velnox_tasks_view';
+
+const readFilters = (params) => ({
+  search: params.get('search') || '',
+  status: params.get('status') || '',
+  urgency: params.get('urgency') || '',
+  type: params.get('type') || '',
+  // ?clientId=<id>, or "none" for internal work
+  clientId: params.get('clientId') || '',
+  date: isValidDay(params.get('date')) ? params.get('date') : '',
+  dateBy: isValidDateField(params.get('dateBy')) ? params.get('dateBy') : 'due'
+});
+
+// One line in the list. It drops details as the column gets narrower, never
+// the title, the status or the date.
+const Row = ({ task, assignee, showAssignee, selected, onOpen }) => {
+  const due = dueOf(task);
+  const status = getStatusConfig(task.status);
+  return (
+    <li>
+      <button type="button" data-task={task.id} onClick={() => onOpen(task)} aria-current={selected || undefined}
+        className={`relative w-full text-left flex items-center gap-3 px-3 min-h-[60px] py-2 rounded-lg transition-colors ${selected ? 'bg-purple-soft' : 'hover:bg-mist'}`}>
+        <StatusMark status={task.status} size={20} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2">
+            <span className="truncate text-read font-semibold text-ink">{task.title}</span>
+            {formatUrgencyDot(task.urgency)}
+          </span>
+          <span className="block truncate text-small text-mute">
+            <span className={`@2xl:hidden ${status.badgeClass}`}>{status.label}</span><span className="@2xl:hidden">, </span>{task.clientName || 'No client'}
+          </span>
+        </span>
+        <span className={`hidden @2xl:block w-32 shrink-0 text-body ${status.badgeClass}`}>{status.label}</span>
+        {showAssignee && (
+          <span className="shrink-0 flex items-center gap-2 @3xl:w-40" title={assignee?.name || 'Nobody yet'}>
+            <Avatar name={assignee?.name || '?'} src={assignee?.avatarUrl} size={26} />
+            <span className="hidden @3xl:block truncate text-body text-ink">{assignee?.name || 'Nobody yet'}</span>
+            <span className="@3xl:hidden sr-only">{assignee?.name || 'Nobody yet'}</span>
+          </span>
+        )}
+        <span className={`num shrink-0 min-w-[64px] text-right text-body ${due.late ? 'text-bad font-semibold' : due.today ? 'text-ink font-semibold' : 'text-mute'}`}>{due.text}</span>
+      </button>
+    </li>
+  );
+};
 
 export const TasksPage = () => {
-  const { user, isOwner, isManager } = useAuth();
-  // Employees only ever see their own tasks, so an Assignee column would just repeat their name.
-  const showAssignee = isOwner || isManager;
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { isOwner, isManager } = useAuth();
+  const lead = isOwner || isManager;
+  const [params, setParams] = useSearchParams();
 
   const [tasks, setTasks] = useState([]);
   const [total, setTotal] = useState(0);
   const [counts, setCounts] = useState({});
   const [loadingMore, setLoadingMore] = useState(false);
   const [users, setUsers] = useState([]);
-  const [selectedTask, setSelectedTask] = useState(null);
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [viewMode, setViewMode] = useState('table'); // 'table' default for enterprise density
-  const [quickTab, setQuickTab] = useState('all'); // 'all' | 'changes' | 'approval' | 'completed'
-
-  // Filter state initialized from URL search params if present
-  const [search, setSearch] = useState(searchParams.get('search') || '');
-  const [debouncedSearch, setDebouncedSearch] = useState(search);
-  const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || '');
-  const [urgencyFilter, setUrgencyFilter] = useState(searchParams.get('urgency') || '');
-  const [typeFilter, setTypeFilter] = useState(searchParams.get('type') || '');
-  // Client filter (owner/manager): ?clientId=<id>, or "none" for internal work
-  const [clientFilter, setClientFilter] = useState(searchParams.get('clientId') || '');
   const [clients, setClients] = useState([]);
-  // Calendar filter: ?date=2026-12-13&dateBy=due|added
-  const [dateDay, setDateDay] = useState(isValidDay(searchParams.get('date')) ? searchParams.get('date') : '');
-  const [dateField, setDateField] = useState(isValidDateField(searchParams.get('dateBy')) ? searchParams.get('dateBy') : 'due');
+  const [selected, setSelected] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [view, setViewState] = useState(() => { try { return localStorage.getItem(VIEW_KEY) || 'list'; } catch { return 'list'; } });
+  const setView = (v) => { setViewState(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* private window */ } };
+  const [tab, setTab] = useState('all');
+  const listRef = useRef(null);
+  const asked = useRef(0);
 
-  // Don't ask the server on every keystroke.
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(search), 300);
-    return () => clearTimeout(t);
-  }, [search]);
+  // Filters live in the address, so a link or the Back button brings them back.
+  const paramKey = params.toString();
+  const filters = useMemo(() => readFilters(new URLSearchParams(paramKey)), [paramKey]);
+  const taskId = params.get('taskId');
+  const setFilter = (change) => setParams((cur) => {
+    const next = new URLSearchParams(cur);
+    Object.entries(change).forEach(([k, v]) => (v ? next.set(k, v) : next.delete(k)));
+    return next;
+  }, { replace: true });
+  const clearFilters = () => { setTab('all'); setFilter(EMPTY_FILTERS); };
+  const filterKey = JSON.stringify(filters);
 
   // The server pages, filters and counts; the browser only holds what's shown.
-  const effectiveStatus = TAB_STATUS[quickTab] || statusFilter;
-  const queryFor = (offset) => {
+  const queryFor = useCallback((offset) => {
+    const f = JSON.parse(filterKey);
     let range = {};
-    if (isValidDay(dateDay)) {
-      const from = new Date(`${dateDay}T00:00:00`);
+    if (f.date) {
+      const from = new Date(`${f.date}T00:00:00`);
       const to = new Date(from);
       to.setDate(to.getDate() + 1);
-      range = { dateFrom: from.toISOString(), dateTo: to.toISOString(), dateBy: dateField };
+      range = { dateFrom: from.toISOString(), dateTo: to.toISOString(), dateBy: f.dateBy };
     }
     return taskService.getTasks({
-      status: effectiveStatus,
-      urgency: urgencyFilter,
-      type: typeFilter,
-      search: debouncedSearch,
-      clientId: clientFilter,
-      ...range,
-      limit: PAGE_SIZE,
-      offset
+      status: TAB_STATUS[tab] || f.status, urgency: f.urgency, type: f.type, search: f.search, clientId: f.clientId,
+      ...range, limit: PAGE_SIZE, offset
     });
-  };
+  }, [filterKey, tab]);
 
-  const loadTasks = async () => {
+  const loadTasks = useCallback(async () => {
+    asked.current += 1;
+    const mine = asked.current;
     try {
       const res = await queryFor(0);
-      if (res.success) {
-        setTasks(res.tasks || []);
-        setTotal(res.total ?? (res.tasks || []).length);
-        setCounts(res.counts || {});
-      }
-      // Open ?taskId=... even if it isn't on the first page.
-      const urlTaskId = searchParams.get('taskId');
-      if (urlTaskId) {
-        const onPage = (res.tasks || []).find((t) => t.id === urlTaskId);
-        if (onPage) setSelectedTask(onPage);
-        else taskService.getTaskById(urlTaskId).then((r) => r.task && setSelectedTask(r.task)).catch(() => {});
-      }
+      if (mine !== asked.current) return; // a newer filter already answered
+      setTasks(res.tasks || []);
+      setTotal(res.total ?? (res.tasks || []).length);
+      setCounts(res.counts || {});
+      setError('');
     } catch (err) {
-      console.error('Failed to load tasks:', err);
+      if (mine === asked.current) setError(err.message || 'The tasks did not load.');
     } finally {
-      setIsLoading(false);
+      if (mine === asked.current) setIsLoading(false);
     }
-  };
+  }, [queryFor]);
+
+  useEffect(() => {
+    loadTasks();
+    window.addEventListener('task-created', loadTasks);
+    return () => window.removeEventListener('task-created', loadTasks);
+  }, [loadTasks]);
 
   const loadMore = async () => {
     setLoadingMore(true);
     try {
       const res = await queryFor(tasks.length);
-      if (res.success) {
-        setTasks((cur) => [...cur, ...(res.tasks || []).filter((t) => !cur.some((c) => c.id === t.id))]);
-        setTotal(res.total ?? total);
-        setCounts(res.counts || counts);
-      }
+      setTasks((cur) => [...cur, ...(res.tasks || []).filter((t) => !cur.some((c) => c.id === t.id))]);
+      setTotal(res.total ?? total);
     } catch (err) {
-      console.error('Failed to load more tasks:', err);
+      setError(err.message);
     } finally {
       setLoadingMore(false);
     }
   };
 
   useEffect(() => {
-    loadTasks();
-    window.addEventListener('task-created', loadTasks);
-    return () => window.removeEventListener('task-created', loadTasks);
-  }, [effectiveStatus, urgencyFilter, typeFilter, debouncedSearch, clientFilter, dateDay, dateField]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    userService.getUsers().then((res) => res.success && setUsers(res.users || [])).catch(() => {});
+    userService.getUsers().then((res) => setUsers(res.users || [])).catch(() => {});
   }, []);
-
   useEffect(() => {
-    if (!isOwner && !isManager) return;
-    clientService.getClients().then((res) => setClients(res.clients || [])).catch(() => setClients([]));
-  }, [isOwner, isManager]);
+    if (lead) clientService.getClients().then((res) => setClients(res.clients || [])).catch(() => setClients([]));
+  }, [lead]);
+  const people = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
-  const handleResetFilters = () => {
-    setSearch('');
-    setStatusFilter('');
-    setUrgencyFilter('');
-    setTypeFilter('');
-    setDateDay('');
-    setClientFilter('');
-    setQuickTab('all');
-    setSearchParams({});
+  // ?taskId= decides which task is open, even one that isn't on this page.
+  const open = (task) => { setSelected(task); setFilter({ taskId: task.id }); };
+  const close = useCallback(() => {
+    setSelected(null);
+    setParams((cur) => { const next = new URLSearchParams(cur); next.delete('taskId'); return next; }, { replace: true });
+    requestAnimationFrame(() => listRef.current?.querySelector(`[data-task="${taskId}"]`)?.focus({ preventScroll: true }));
+  }, [setParams, taskId]);
+  useEffect(() => {
+    if (!taskId) { setSelected(null); return undefined; }
+    if (selected?.id === taskId) return undefined;
+    let alive = true;
+    taskService.getTaskById(taskId).then((r) => { if (alive && r.task) setSelected(r.task); }).catch(() => { if (alive) close(); });
+    return () => { alive = false; };
+  }, [taskId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const updated = (task, { quiet } = {}) => {
+    setSelected(task);
+    setTasks((cur) => cur.map((t) => (t.id === task.id ? { ...t, ...task } : t)));
+    if (!quiet) loadTasks();
   };
 
-  const changesCount = counts.changes_requested || 0;
-  const filteredTasks = tasks;
-  const dateLabel = dateDay ? `${dateField === 'added' ? 'added on' : 'due on'} ${formatDay(dateDay)}` : '';
-  const hasMore = tasks.length < total;
+  // Up and down arrows walk the list.
+  const onKeyDown = (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const rows = [...listRef.current.querySelectorAll('[data-task]')];
+    const at = rows.indexOf(document.activeElement);
+    if (at < 0) return;
+    e.preventDefault();
+    rows[at + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+  };
+
+  const filtering = ['search', 'status', 'urgency', 'type', 'clientId', 'date'].some((k) => filters[k]);
+  const plain = tab === 'all' && !filtering;
+  const groups = useMemo(() => groupTasks(tasks), [tasks]);
+  const next = !lead && plain ? nextTask(tasks) : null;
 
   return (
-    <div className="space-y-4">
-      
-      <PageHeader
-        eyebrow={isOwner || isManager ? 'Agency' : 'Your work'}
-        title={isOwner || isManager ? 'All tasks' : 'My tasks'}
-        note={isOwner
-          ? 'Every brief across every client. Click a row to open it.'
-          : isManager
-          ? 'Every brief across the agency. You can create, assign and approve any of them.'
-          : 'Everything assigned to you, soonest deadline first.'}
-        actions={(isOwner || isManager) ? (
-          <NewTaskMenu onSingle={() => setIsCreateModalOpen(true)} clientId={clientFilter} />
-        ) : null}
-      />
-
-      {/* Quick Navigation Tabs */}
-      <div className="flex items-center justify-between border-b border-line text-[12.5px] overflow-x-auto">
-        <div className="flex items-center gap-4 -mb-px">
-          {[
-            { id: 'all', label: 'All', count: counts.all || 0 },
-            { id: 'changes', label: 'Changes requested', count: changesCount, alert: changesCount > 0 },
-            { id: 'approval', label: 'For Approval', count: counts.shared_for_approval || 0 },
-            { id: 'completed', label: 'Finished', count: counts.finished || 0 }
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setQuickTab(tab.id)}
-              className={`py-2.5 border-b-2 transition flex items-center gap-1.5 whitespace-nowrap ${
-                quickTab === tab.id
-                  ? 'border-signal-500 text-ink font-medium'
-                  : 'border-transparent text-mute hover:text-ink'
-              }`}
-            >
-              <span>{tab.label}</span>
-              <span className={`num text-[10px] px-1.5 rounded ${quickTab === tab.id ? 'bg-ink text-card' : tab.alert ? 'bg-signal-500 text-white' : 'bg-paper-2 text-mute'}`}>
-                {tab.count}
-              </span>
-            </button>
-          ))}
-        </div>
-
-        <div className="text-[11px] text-[#6F6758] hidden sm:block">
-          Showing <strong>{filteredTasks.length}</strong>{total > filteredTasks.length ? <> of <strong>{total}</strong></> : null} {total === 1 ? 'task' : 'tasks'}{dateLabel && <> {dateLabel}</>}
-        </div>
-      </div>
-
-      {/* Filters Bar */}
-      <TaskFilters
-        search={search}
-        setSearch={setSearch}
-        statusFilter={statusFilter}
-        setStatusFilter={setStatusFilter}
-        urgencyFilter={urgencyFilter}
-        setUrgencyFilter={setUrgencyFilter}
-        typeFilter={typeFilter}
-        setTypeFilter={setTypeFilter}
-        viewMode={viewMode}
-        setViewMode={setViewMode}
-        clients={clients}
-        clientFilter={clientFilter}
-        setClientFilter={(isOwner || isManager) ? setClientFilter : null}
-        dateDay={dateDay}
-        setDateDay={setDateDay}
-        dateField={dateField}
-        setDateField={setDateField}
-        onReset={handleResetFilters}
-      />
-
-      {/* Loading Skeleton */}
-      {isLoading ? (
-        <div className="panel p-4 space-y-2">
-          <div className="h-8 bg-[#F7F6F3] rounded animate-pulse" />
-          <div className="h-8 bg-[#F7F6F3] rounded animate-pulse" />
-          <div className="h-8 bg-[#F7F6F3] rounded animate-pulse" />
-          <div className="h-8 bg-[#F7F6F3] rounded animate-pulse" />
-        </div>
-      ) : filteredTasks.length === 0 ? (
-        <div className="panel p-8 text-center">
-          <EmptyState
-            title={dateLabel ? `No tasks ${dateLabel}` : 'No tasks found'}
-            description={dateLabel ? 'Pick another date or clear the date filter.' : 'Try adjusting your search criteria or create a new task assignment.'}
-            actionLabel={(isOwner || isManager) ? "Create Task" : undefined}
-            onAction={(isOwner || isManager) ? () => setIsCreateModalOpen(true) : undefined}
-          />
-        </div>
-      ) : viewMode === 'table' ? (
-        /* TABLE VIEW (PRIMARY ENTERPRISE BROWSING) */
-        <div className="panel overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-[12.5px] text-ink">
-              <thead className="border-b border-line font-mono text-[10px] font-medium text-mute uppercase tracking-[0.1em] select-none">
-                <tr>
-                  <th className="py-2.5 px-4 font-semibold">Task</th>
-                  <th className="py-2.5 px-3 font-semibold">Client</th>
-                  {showAssignee && <th className="py-2.5 px-3 font-semibold">Assignee</th>}
-                  <th className="py-2.5 px-3 font-semibold">Status</th>
-                  <th className="py-2.5 px-3 font-semibold">Due Date</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E3DCCD]">
-                {filteredTasks.map((task) => {
-                  const assignee = users.find(u => u.id === task.assignedTo);
-                  const isOverdue = task.deadline && isPast(new Date(task.deadline)) && !isToday(new Date(task.deadline)) && task.status !== 'finished';
-                  const isDueToday = task.deadline && isToday(new Date(task.deadline)) && task.status !== 'finished';
-
-                  return (
-                    <tr
-                      key={task.id}
-                      onClick={() => setSelectedTask(task)}
-                      className={`group hover:bg-paper-2/70 cursor-pointer transition `}
-                    >
-                      <td className="py-3 px-4 max-w-sm">
-                        <div className="font-medium text-[13px] text-ink group-hover:underline underline-offset-2 decoration-line-strong">
-                          {task.title}
-                          {task.urgency === 'high' && <span className="ml-2 align-middle inline-flex items-center px-1.5 py-px rounded font-mono text-[9.5px] font-medium uppercase tracking-[0.08em] bg-signal-50 text-signal-700">Urgent</span>}
-                        </div>
-                        <div className="text-[11px] text-[#6F6758] line-clamp-1 mt-0.5">
-                          {task.description || 'No additional details'}
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        {task.clientName ? (
-                          <span className="inline-flex items-center gap-1.5 text-[12px] text-ink">
-                            <Building2 className="w-3.5 h-3.5 text-faint" />
-                            {task.clientName}
-                          </span>
-                        ) : (
-                          <span className="text-[12px] text-faint">—</span>
-                        )}
-                      </td>
-                      {showAssignee && (
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5 text-xs text-[#17140F]">
-                            <Avatar name={assignee?.name || '?'} src={assignee?.avatarUrl} size={20} />
-                            <span>{assignee?.name || 'Unassigned'}</span>
-                          </div>
-                        </td>
-                      )}
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        {formatStatusBadge(task.status)}
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <span className={`num text-[12px] ${isOverdue ? 'text-signal-600 font-medium' : isDueToday ? 'text-[#8A5A08] font-medium' : 'text-ink-3'}`}>
-                          {task.deadline ? format(new Date(task.deadline), 'dd MMM yy') : 'No deadline'}
-                        </span>
-                        {isOverdue && <span className="ml-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-signal-600">Late</span>}
-                        {isDueToday && <span className="ml-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#8A5A08]">Today</span>}
-                        {task.createdAt && (
-                          <span className="block num text-[10px] text-faint mt-0.5">
-                            Added {format(new Date(task.createdAt), 'dd MMM yyyy')}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+    <div className="lg:h-full flex">
+      <section className="@container flex-1 min-w-0 flex flex-col lg:h-full" aria-label="Tasks">
+        <div className="px-4 sm:px-6 lg:px-8 pt-5 lg:pt-6 shrink-0">
+          <div className="flex items-center justify-between gap-3 min-h-10">
+            <h1 className="page-title">{lead ? 'Tasks' : 'My tasks'}</h1>
+            {lead && <NewTaskMenu onSingle={() => setCreating(true)} clientId={filters.clientId} />}
           </div>
-
-          {/* Table Footer Bar */}
-          <div className="px-4 py-2.5 border-t border-line flex items-center justify-between text-[12px] text-mute">
-            <div>
-              <span>Total: <strong>{total}</strong> {total === 1 ? 'task' : 'tasks'}</span>
-            </div>
-            <div className="text-[11px]">
-              Click any row to open full task details
+          <div className="mt-3 flex items-end gap-3 border-b border-line">
+            <SlideTabs className="flex-1 min-w-0 !border-0" label="Show" value={tab} onChange={setTab} tabs={[
+              { id: 'all', label: 'All' },
+              { id: 'approval', label: 'Needs approval', count: counts.shared_for_approval },
+              { id: 'changes', label: 'Changes asked', count: counts.changes_requested },
+              { id: 'completed', label: 'Approved' }
+            ]} />
+            <div className="hidden sm:flex items-center gap-2 pb-1.5">
+              <FilterButton filters={filters} setFilter={setFilter} clients={clients} showClients={lead} />
+              <SlideTabs look="pill" label="View" value={view} onChange={setView} tabs={[{ id: 'list', name: 'List', icon: List }, { id: 'board', name: 'Board', icon: Columns3 }]} />
             </div>
           </div>
+          <div className="sm:hidden mt-3 flex items-center justify-between">
+            <FilterButton filters={filters} setFilter={setFilter} clients={clients} showClients={lead} />
+            <SlideTabs look="pill" label="View" value={view} onChange={setView} tabs={[{ id: 'list', label: 'List' }, { id: 'board', label: 'Board' }]} />
+          </div>
+          <div className="mt-3 empty:hidden"><FilterChips filters={filters} setFilter={setFilter} clients={clients} onClear={clearFilters} /></div>
         </div>
-      ) : (
-        /* GRID VIEW */
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {filteredTasks.map((task) => {
-            const assignee = users.find(u => u.id === task.assignedTo);
-            const manager = users.find(u => u.id === task.managerId);
-            return (
-              <TaskCard
-                key={task.id}
-                task={task}
-                assignee={assignee}
-                manager={manager}
-                onClick={(t) => setSelectedTask(t)}
-              />
-            );
-          })}
-        </div>
-      )}
 
-      {!isLoading && hasMore && (
-        <div className="flex justify-center">
-          <button onClick={loadMore} disabled={loadingMore} className="btn-line">
-            {loadingMore ? 'Loading…' : `Load ${Math.min(PAGE_SIZE, total - tasks.length)} more`}
-          </button>
+        <div ref={listRef} onKeyDown={onKeyDown} className="flex-1 lg:min-h-0 lg:overflow-y-auto px-1 sm:px-3 lg:px-5 pb-8">
+          {error && (
+            <div className="m-3 p-4 rounded-xl border border-bad/30 flex flex-wrap items-center justify-between gap-3" role="alert">
+              <p className="text-body text-ink">{error}</p><button type="button" onClick={loadTasks} className="btn-line btn-sm">Try again</button>
+            </div>
+          )}
+          {isLoading ? (
+            <div className="px-3 pt-4 space-y-2 animate-pulse" aria-label="Loading tasks">{[...Array(7)].map((_, i) => <div key={i} className="h-[52px] rounded-lg bg-mist" />)}</div>
+          ) : tasks.length === 0 && !error ? (
+            plain
+              ? <EmptyState icon={CircleCheckBig} title={lead ? 'No tasks yet' : 'Nothing assigned to you'} description={lead ? 'Write the first brief and give it to someone.' : 'New work shows up here, with its brief and date.'} actionLabel={lead ? 'New task' : undefined} onAction={() => setCreating(true)} />
+              : <div className="text-center"><EmptyState icon={SearchX} title="No tasks match" description="Take a filter off to see more." /><button type="button" onClick={clearFilters} className="btn-line -mt-8">Show all tasks</button></div>
+          ) : view === 'board' ? (
+            <div className="flex gap-4 overflow-x-auto px-3 pt-4 pb-2 snap-x">
+              {BOARD.map(([label, keys]) => {
+                const here = tasks.filter((t) => keys.includes(t.status));
+                return (
+                  <section key={label} aria-label={label} className="snap-start flex-1 min-w-[250px]">
+                    <h2 className="flex items-center gap-2 pb-3 text-body font-semibold"><StatusMark status={keys[keys.length - 1]} /> {label} <span className="num font-normal text-mute">{here.length}</span></h2>
+                    <div className="space-y-2">
+                      {here.map((t) => <TaskCard key={t.id} task={t} assignee={lead ? people.get(t.assignedTo) : null} selected={selected?.id === t.id} onClick={open} />)}
+                      {here.length === 0 && <p className="text-small text-mute">Nothing here.</p>}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          ) : (
+            <>
+              {next && (
+                <div className="dark mx-3 mt-4 rounded-xl bg-ink text-white p-4 pl-5 flex flex-wrap items-center gap-x-4 gap-y-3">
+                  <div className="min-w-0 flex-1 basis-52">
+                    <p className="text-small text-purple-bright">{next.status === 'changes_requested' ? 'Fix this first' : next.status === 'in_progress' ? 'You’re working on' : 'Start with this'}</p>
+                    <p className="text-section font-semibold break-words">{next.title}</p>
+                    <p className="text-small text-mute-dark">{[next.clientName, dueOf(next).late ? `was due ${dueOf(next).text}` : next.deadline ? `due ${dueOf(next).text}` : null].filter(Boolean).join(', ')}</p>
+                  </div>
+                  <button type="button" onClick={() => open(next)} className="btn-white">Open task</button>
+                </div>
+              )}
+              {groups.map((g) => (
+                <section key={g.id} aria-label={g.label} className="pt-5">
+                  <h2 className="px-3 pb-1.5 text-body font-semibold text-ink">{g.label} <span className="num font-normal text-mute ml-1">{g.tasks.length}</span></h2>
+                  <ul>
+                    {g.tasks.map((t) => <Row key={t.id} task={t} assignee={people.get(t.assignedTo)} showAssignee={lead} selected={selected?.id === t.id} onOpen={open} />)}
+                  </ul>
+                </section>
+              ))}
+            </>
+          )}
+          {!isLoading && tasks.length < total && (
+            <div className="flex justify-center pt-6">
+              <button type="button" onClick={loadMore} disabled={loadingMore} className="btn-line">{loadingMore ? 'Loading…' : `Show ${Math.min(PAGE_SIZE, total - tasks.length)} more`}</button>
+            </div>
+          )}
         </div>
-      )}
+      </section>
 
-      {/* Task Detail Modal */}
-      {selectedTask && (
+      {selected && (
         <TaskDetailModal
-          isOpen={!!selectedTask}
-          onClose={() => setSelectedTask(null)}
-          task={selectedTask}
-          assignee={users.find(u => u.id === selectedTask.assignedTo)}
-          manager={users.find(u => u.id === selectedTask.managerId)}
-          onTaskUpdated={(updated) => {
-            setSelectedTask(updated);
-            loadTasks();
-          }}
-          onTaskDeleted={() => {
-            setSelectedTask(null);
-            loadTasks();
-          }}
+          docked
+          isOpen
+          onClose={close}
+          task={selected}
+          assignee={people.get(selected.assignedTo)}
+          manager={people.get(selected.managerId)}
+          onTaskUpdated={updated}
+          onTaskDeleted={() => { close(); loadTasks(); }}
         />
       )}
 
-      {/* Create Task Modal */}
-      <TaskCreateModal
-        isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-        onTaskCreated={() => loadTasks()}
-      />
-
+      <TaskCreateModal isOpen={creating} onClose={() => setCreating(false)} onTaskCreated={loadTasks} />
     </div>
   );
 };

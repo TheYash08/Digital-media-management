@@ -42,22 +42,22 @@ export const linkProvider = (url) => {
   return PROVIDERS.find(([re]) => re.test(host))?.[1] || host || 'Link';
 };
 
-// Icon and tint for a file tile.
+// Icon and tint for a file tile. The icon and word tell kinds apart, not the colour.
 const KINDS = {
-  pdf: { Icon: FileText, tint: 'bg-[#FBE7E1] text-[#B4321A]', label: 'PDF' },
-  ai: { Icon: Layers, tint: 'bg-[#FCEFD9] text-[#9A5B05]', label: 'AI' },
-  image: { Icon: ImageIcon, tint: 'bg-[#E6EEFB] text-[#2C5FD3]', label: 'Image' },
-  psd: { Icon: Layers, tint: 'bg-[#E6EEFB] text-[#1F4AA8]', label: 'PSD' },
-  video: { Icon: Film, tint: 'bg-[#17140F] text-white', label: 'Video' },
-  audio: { Icon: Music, tint: 'bg-[#EFE8F7] text-[#5B3A8C]', label: 'Audio' },
-  doc: { Icon: FileText, tint: 'bg-[#E6EEFB] text-[#2C5FD3]', label: 'Doc' },
-  sheet: { Icon: FileSpreadsheet, tint: 'bg-[#E3F2E8] text-[#1E7A44]', label: 'Sheet' },
-  slides: { Icon: Presentation, tint: 'bg-[#FCEFD9] text-[#9A5B05]', label: 'Slides' },
-  zip: { Icon: FileArchive, tint: 'bg-[#F4F2EE] text-[#6F6758]', label: 'ZIP' },
-  subs: { Icon: Captions, tint: 'bg-[#F4F2EE] text-[#17140F]', label: 'Subtitles' },
-  text: { Icon: FileText, tint: 'bg-[#F4F2EE] text-[#6F6758]', label: 'Text' },
-  link: { Icon: Link2, tint: 'bg-[#FBE7E1] text-[#E5461C]', label: 'Link' },
-  other: { Icon: FileIcon, tint: 'bg-[#F4F2EE] text-[#6F6758]', label: 'File' }
+  pdf: { Icon: FileText, tint: 'bg-purple-soft text-purple-deep', label: 'PDF' },
+  ai: { Icon: Layers, tint: 'bg-purple-soft text-purple-deep', label: 'AI' },
+  image: { Icon: ImageIcon, tint: 'bg-purple-soft text-purple-deep', label: 'Image' },
+  psd: { Icon: Layers, tint: 'bg-purple-soft text-purple-deep', label: 'PSD' },
+  video: { Icon: Film, tint: 'bg-black text-white', label: 'Video' },
+  audio: { Icon: Music, tint: 'bg-purple-soft text-purple-deep', label: 'Audio' },
+  doc: { Icon: FileText, tint: 'bg-purple-soft text-purple-deep', label: 'Doc' },
+  sheet: { Icon: FileSpreadsheet, tint: 'bg-purple-soft text-purple-deep', label: 'Sheet' },
+  slides: { Icon: Presentation, tint: 'bg-purple-soft text-purple-deep', label: 'Slides' },
+  zip: { Icon: FileArchive, tint: 'bg-purple-soft text-purple-deep', label: 'ZIP' },
+  subs: { Icon: Captions, tint: 'bg-purple-soft text-purple-deep', label: 'Subtitles' },
+  text: { Icon: FileText, tint: 'bg-purple-soft text-purple-deep', label: 'Text' },
+  link: { Icon: Link2, tint: 'bg-purple-soft text-purple-deep', label: 'Link' },
+  other: { Icon: FileIcon, tint: 'bg-purple-soft text-purple-deep', label: 'File' }
 };
 const EXT_KIND = {
   pdf: 'pdf', ai: 'ai', png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', psd: 'psd',
@@ -92,15 +92,9 @@ export const guessCategory = (name) => {
 export const FileTile = ({ file, size = 'md' }) => {
   const { Icon, tint, label } = fileKind(file);
   const box = size === 'sm' ? 'w-8 h-8 rounded-md' : 'w-10 h-10 rounded-lg';
-  const ext = file.kind === 'link' ? null : extOf(file.name);
   return (
     <span className={`${box} ${tint} relative shrink-0 inline-flex items-center justify-center`} title={label}>
-      <Icon className={size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-      {ext && size !== 'sm' && (
-        <span className="absolute -bottom-1 -right-1 font-mono text-[8.5px] leading-none uppercase bg-card text-ink border border-line rounded px-[3px] py-[2px]">
-          {ext}
-        </span>
-      )}
+      <Icon className={size === 'sm' ? 'w-4 h-4' : 'w-[18px] h-[18px]'} aria-hidden="true" />
     </span>
   );
 };

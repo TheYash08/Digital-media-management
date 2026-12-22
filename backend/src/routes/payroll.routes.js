@@ -93,7 +93,7 @@ router.put('/settings', ownerOnly, async (req, res) => {
   const value = { agencyName: clean(req.body?.agencyName, 120), agencyAddress: clean(req.body?.agencyAddress, 300) };
   await query(
     `INSERT INTO agency_settings (key, value, updated_by) VALUES ('payslip', $1::jsonb, $2)
-     ON CONFLICT (key) DO UPDATE SET value = $1::jsonb, updated_by = $2, updated_at = NOW()`,
+     ON CONFLICT (workspace_id, key) DO UPDATE SET value = $1::jsonb, updated_by = $2, updated_at = NOW()`,
     [JSON.stringify(value), req.user.id]
   );
   return res.json({ success: true, message: 'Payslip details saved.', ...value });

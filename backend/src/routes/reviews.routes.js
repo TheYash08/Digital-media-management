@@ -7,11 +7,13 @@ const express = require('express');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const asyncRouter = require('../utils/asyncRouter');
+const { inWorkspace } = require('../db/pool');
 const db = require('../services/db');
 const reviewDb = require('../services/reviewDb');
 const storage = require('../services/videoStorage');
 const realtime = require('../services/realtime');
 const rateLimit = require('../services/rateLimit');
+const { noRoomFor } = require('../services/quota');
 const { authenticateToken } = require('../middleware/auth');
 const { canAccessTask } = require('../utils/taskAccess');
 const { sign, verifyExpiring, safeEqual, reviewLinkToken, parseReviewLinkToken } = require('../utils/signing');
@@ -56,10 +58,97 @@ const cleanDrawing = (drawing) => {
   return { value: strokes.length ? { strokes } : null };
 };
 
+// ---------- Files and voice notes on comments ----------
+
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_FILES = 10;
+const MAX_VOICE_MS = 5 * 60 * 1000;
+// Only these can be attached. The type comes from here, never from the
+// browser, so nothing is ever served as a web page.
+const FILE_TYPES = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic',
+  pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', srt: 'text/plain', vtt: 'text/plain',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  psd: 'application/octet-stream', ai: 'application/octet-stream', zip: 'application/zip',
+  mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg',
+  mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm'
+};
+const VOICE_TYPES = { m4a: 'audio/mp4', webm: 'audio/webm', ogg: 'audio/ogg' };
+const OPENS_HERE = /^(image\/(?!heic)|audio\/|video\/|application\/pdf)/;
+
+const removeAttachments = async (files) => {
+  for (let i = 0; i < files.length; i += 5) {
+    await Promise.all(files.slice(i, i + 5).map((f) =>
+      storage.remove({ key: f.storageKey, uploadId: f.uploadId, status: f.status }).catch(() => {})));
+  }
+};
+
+// Reserve a file and say where the browser should send it. owner: { userId } or { linkId }.
+const startAttachment = async (res, asset, body, owner) => {
+  if (storage.mode() === 'off') return fail(res, 503, new storage.VideoStorageUnavailableError().message);
+  const kind = body.kind === 'voice' ? 'voice' : 'file';
+  const name = cleanText(body.name, 160).replace(/[\\/]+/g, ' ').replace(/\s+/g, ' ');
+  const ext = (name.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
+  const mimeType = Object.hasOwn(kind === 'voice' ? VOICE_TYPES : FILE_TYPES, ext) ? (kind === 'voice' ? VOICE_TYPES : FILE_TYPES)[ext] : null;
+  if (!mimeType) return fail(res, 400, 'That kind of file can’t be attached. Use a picture, PDF, document, audio, video or ZIP.');
+  const size = Number(body.size);
+  if (!Number.isInteger(size) || size <= 0) return fail(res, 400, 'That file is empty.');
+  if (size > MAX_FILE_BYTES) return fail(res, 400, 'Files on a comment can be up to 25 MB.');
+  const full = await noRoomFor(size);
+  if (full) return fail(res, 413, full);
+  let durationMs = null;
+  let peaks = null;
+  if (kind === 'voice') {
+    durationMs = Math.round(Number(body.durationMs));
+    if (!Number.isFinite(durationMs) || durationMs <= 0 || durationMs > MAX_VOICE_MS + 2000) return fail(res, 400, 'A voice note can be up to 5 minutes.');
+    if (Array.isArray(body.peaks)) peaks = body.peaks.slice(0, 64).map((n) => Math.min(100, Math.max(0, Math.round(Number(n)) || 0)));
+  }
+  const id = `rx_${crypto.randomBytes(16).toString('hex')}`;
+  const storageKey = `review/files/${id}.${ext}`;
+  const upload = await storage.startUpload({ key: storageKey, size, contentType: mimeType });
+  await reviewDb.createAttachment({
+    id, assetId: asset.id, kind, name, size, mimeType, durationMs, peaks, storageKey, storageMode: storage.mode(), uploadId: upload.uploadId, ...owner
+  });
+  // Now and then, clear out files that were uploaded but never sent.
+  if (Math.random() < 0.05) reviewDb.takeUnsentAttachments().then(removeAttachments).catch(() => {});
+  return res.status(201).json({ success: true, id, upload: { partSize: upload.partSize, parts: upload.parts } });
+};
+
+const finishAttachment = async (res, id, body, owner) => {
+  const file = await reviewDb.getAttachment(id);
+  if (!file || (owner.userId ? file.userId !== owner.userId : file.linkId !== owner.linkId)) return fail(res, 404, 'That upload no longer exists.');
+  if (file.status === 'ready') return res.json({ success: true, id });
+  const parts = (Array.isArray(body.parts) ? body.parts : []).slice(0, 10)
+    .map((p) => ({ partNumber: Number(p?.partNumber), etag: typeof p?.etag === 'string' ? p.etag.slice(0, 200) : '' }))
+    .filter((p) => Number.isInteger(p.partNumber) && p.partNumber >= 1 && p.etag);
+  if (!parts.length) return fail(res, 400, 'The upload is incomplete. Try again.');
+  try {
+    await storage.completeUpload({ key: file.storageKey, uploadId: file.uploadId, parts });
+  } catch (err) {
+    if (err.status === 400) return fail(res, 400, err.message);
+    throw err;
+  }
+  if ((await storage.storedSize(file.storageKey)) !== file.size) return fail(res, 400, 'The upload is incomplete. Try again.');
+  await reviewDb.markAttachmentReady(id);
+  return res.json({ success: true, id });
+};
+
+// ---------- Reactions ----------
+const EMOJI = ['👍', '❤️', '🎉', '😂', '👀', '🔥', '👏', '✅'];
+const guestActor = (linkId, name) => `g:${linkId}:${name.toLowerCase()}`;
+const readReaction = (body) => (EMOJI.includes(body?.emoji) && typeof body.on === 'boolean' ? { emoji: body.emoji, on: body.on } : null);
+
 // Validates a new comment against its draft. Returns { data } or { error }.
-const readComment = async (asset, body) => {
+// owner says whose uploads may be attached: { userId } or { linkId }.
+const readComment = async (asset, body, owner) => {
   const text = cleanText(body.body, 2000);
-  if (!text) return { error: 'Write a comment first.' };
+  const wanted = [...new Set((Array.isArray(body.attachments) ? body.attachments : []).filter((x) => typeof x === 'string'))];
+  if (wanted.length > MAX_FILES) return { error: `A comment can have up to ${MAX_FILES} files.` };
+  const files = await reviewDb.unsentAttachments(wanted, { assetId: asset.id, ...owner });
+  if (files.length !== wanted.length) return { error: 'One of the files didn’t finish uploading. Add it again.' };
+  if (!text && !files.length) return { error: 'Write a comment or record one first.' };
   let parentId = null;
   if (body.parentId) {
     const parent = await reviewDb.getComment(body.parentId);
@@ -74,7 +163,11 @@ const readComment = async (asset, body) => {
   }
   const drawing = parentId ? { value: null } : cleanDrawing(body.drawing);
   if (drawing.error) return { error: drawing.error };
-  return { data: { assetId: asset.id, parentId, timeMs, body: text, drawing: drawing.value } };
+  return {
+    data: { assetId: asset.id, parentId, timeMs, body: text, drawing: drawing.value, attachmentIds: wanted },
+    // What a notification says when there are no words to quote.
+    says: text ? `“${text.slice(0, 140)}”` : files.some((f) => f.kind === 'voice') ? 'Left a voice note' : 'Attached a file'
+  };
 };
 
 
@@ -98,8 +191,9 @@ const publicAsset = async (a, opts = {}) => (elsewhere(a)
   }
   : publicAssetHere(a, opts));
 
-const publicAssetHere = async (a, { allowDownload = true, renditions = [] } = {}) => ({
+const publicAssetHere = async (a, { allowDownload = true, renditions = [], captions = false } = {}) => ({
   id: a.id,
+  captions,
   itemId: a.itemId,
   version: a.version,
   name: a.name,
@@ -144,6 +238,49 @@ const publicAssetHere = async (a, { allowDownload = true, renditions = [] } = {}
 // Load the smaller copies for many versions at once.
 const renditionsOf = (assets) => reviewDb.renditionsFor(assets.filter(Boolean).map((a) => a.id));
 
+const publicAttachment = async (f) => {
+  const here = f.storageMode === storage.mode();
+  const opts = { id: f.id, name: f.name, mimeType: f.mimeType };
+  return {
+    id: f.id, kind: f.kind, name: f.name, size: f.size, mimeType: f.mimeType, durationMs: f.durationMs, peaks: f.peaks || undefined,
+    url: here && OPENS_HERE.test(f.mimeType) ? await storage.fileUrl(f.storageKey, opts) : null,
+    downloadUrl: here ? await storage.fileUrl(f.storageKey, { ...opts, download: true }) : null
+  };
+};
+
+// Reactions grouped by emoji: who left each one, and whether you did.
+const publicReactions = (list = [], me) => {
+  const out = new Map();
+  list.forEach((r) => {
+    if (!out.has(r.emoji)) out.set(r.emoji, { emoji: r.emoji, count: 0, names: [], mine: false });
+    const g = out.get(r.emoji);
+    g.count += 1;
+    if (g.names.length < 10) g.names.push(r.name);
+    if (r.actor === me) g.mine = true;
+  });
+  return [...out.values()];
+};
+
+// Comments ready for the browser. me = the reader's key for reactions.
+const publicComments = async (comments, opts = {}) => Promise.all((await reviewDb.withExtras(comments)).map(async (c) => ({
+  ...publicComment(c, opts),
+  attachments: await Promise.all(c.attachments.map(publicAttachment)),
+  reactions: publicReactions(c.reactions, opts.me)
+})));
+
+// Everything that changed on a video since the page last asked.
+const changesSince = async (req, item, { includeInternal, ...opts }) => {
+  const since = new Date(String(req.query.since || ''));
+  if (Number.isNaN(since.getTime())) return null;
+  const at = await reviewDb.itemStamp(item.id);
+  const changed = await reviewDb.commentsSince(item.id, since.toISOString(), { includeInternal });
+  return {
+    success: true, ...at,
+    comments: await publicComments(changed.filter((c) => !c.deletedAt), opts),
+    removed: changed.filter((c) => c.deletedAt).map((c) => c.id)
+  };
+};
+
 const publicComment = (c, { forGuest = false } = {}) => ({
   id: c.id,
   assetId: c.assetId,
@@ -158,7 +295,8 @@ const publicComment = (c, { forGuest = false } = {}) => ({
   resolved: !!c.resolvedAt,
   resolvedBy: c.resolvedBy,
   mentions: (c.mentions || []).map((m) => ({ id: forGuest ? undefined : m.id, name: m.name })),
-  createdAt: c.createdAt
+  createdAt: c.createdAt,
+  updatedAt: c.updatedAt
 });
 
 const publicLink = (l) => ({
@@ -283,8 +421,12 @@ const applyDecision = async ({ item, asset, decision, note, actor }) => {
 
 const limited = (key, max, windowMs) => rateLimit.tooMany(`review:${key}`, max, windowMs);
 
-// Remove stored video files after their rows are gone (best effort).
-const removeFiles = async (assets) => {
+// Files on the comments of these versions. Read before the rows are deleted.
+const filesOn = (assets) => reviewDb.attachmentsOn(assets.map((a) => a.id));
+
+// Remove stored files after their rows are gone (best effort).
+const removeFiles = async (assets, files = []) => {
+  await removeAttachments(files);
   for (let i = 0; i < assets.length; i += 5) {
     await Promise.all(assets.slice(i, i + 5).map((a) =>
       storage.removeWithRenditions({ key: a.storageKey, uploadId: a.uploadId, status: a.status }).catch(() => {})));
@@ -441,8 +583,9 @@ team.delete('/projects/:id', async (req, res) => {
   if (!project) return;
   if (!isOwner(req.user)) return fail(res, 403, 'Only the owner can delete a whole project.');
   const assets = await reviewDb.assetsUnder({ projectId: project.id });
+  const files = await filesOn(assets);
   await reviewDb.deleteProject(project.id);
-  await removeFiles(assets);
+  await removeFiles(assets, files);
   res.json({ success: true, message: `${project.name} deleted.` });
 });
 
@@ -528,9 +671,10 @@ team.delete('/folders/:id', async (req, res) => {
   if (!folder) return;
   if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a Project Leader can delete folders.');
   const assets = await reviewDb.assetsUnder({ folderIds: await reviewDb.folderTreeIds(folder.id) });
+  const files = await filesOn(assets);
   await reviewDb.deleteFolder(folder.id);
   await liveProject(folder.projectId, 'folder');
-  await removeFiles(assets);
+  await removeFiles(assets, files);
   res.json({ success: true, message: `${folder.name} deleted.` });
 });
 
@@ -538,11 +682,16 @@ team.delete('/folders/:id', async (req, res) => {
 team.get('/items/:id', async (req, res) => {
   const item = await loadItem(req, res);
   if (!item) return;
-  const project = await reviewDb.getProject(item.projectId);
-  const assets = await reviewDb.listAssets(item.id);
+  const at = await reviewDb.itemStamp(item.id); // before the rest, so nothing falls in between
+  const [project, assets] = await Promise.all([reviewDb.getProject(item.projectId), reviewDb.listAssets(item.id)]);
   const visible = assets.filter((a) => a.status === 'ready' || a.uploadedBy === req.user.id);
-  const [comments, links, path, task, rounds, allFolders] = await Promise.all([
-    reviewDb.listComments(visible.map((a) => a.id)),
+  const ids = visible.map((a) => a.id);
+  const [comments, copies, captions, seenAt, neighbours, links, path, task, rounds, allFolders] = await Promise.all([
+    reviewDb.listComments(ids),
+    reviewDb.renditionsFor(ids),
+    reviewDb.captionsFor(ids),
+    reviewDb.seenAt(req.user.id, item.id),
+    reviewDb.neighbours(item),
     isLead(req.user) ? reviewDb.listLinks({ itemId: item.id }) : [],
     reviewDb.folderPath(item.folderId),
     item.taskId ? db.getTaskById(item.taskId) : null,
@@ -551,16 +700,16 @@ team.get('/items/:id', async (req, res) => {
   ]);
   res.json({
     success: true,
+    ...at,
+    seenAt,
+    neighbours,
     item,
     project: { id: project.id, name: project.name, clientId: project.clientId, clientName: project.clientName },
     path: path.map((f) => ({ id: f.id, name: f.name })),
     allFolders: allFolders.map((f) => ({ id: f.id, name: f.name, parentId: f.parentId })),
     task: task ? { id: task.id, title: task.title, status: task.status } : null,
-    assets: await (async () => {
-      const copies = await renditionsOf(visible);
-      return Promise.all(visible.map((a) => publicAsset(a, { renditions: copies.get(a.id) || [] })));
-    })(),
-    comments: comments.map((c) => publicComment(c)),
+    assets: await Promise.all(visible.map((a) => publicAsset(a, { renditions: copies.get(a.id) || [], captions: captions.has(a.id) }))),
+    comments: await publicComments(comments, { me: req.user.id }),
     links: links.map(publicLink),
     revision: await revisionInfo(project, rounds),
     can: {
@@ -571,6 +720,28 @@ team.get('/items/:id', async (req, res) => {
     },
     storage: { mode: storage.mode(), maxBytes: storage.maxBytes() }
   });
+});
+
+// Only what changed since the page last asked (see changesSince).
+team.get('/items/:id/changes', async (req, res) => {
+  const item = await loadItem(req, res);
+  if (!item) return;
+  const changes = await changesSince(req, item, { includeInternal: true, me: req.user.id });
+  if (!changes) return fail(res, 400, 'Say since when.');
+  res.json(changes);
+});
+
+// "I have seen the comments up to now": what comes later is unread.
+team.post('/items/:id/seen', async (req, res) => {
+  const item = await loadItem(req, res);
+  if (!item) return;
+  await reviewDb.markSeen(req.user.id, item.id);
+  res.json({ success: true });
+});
+
+team.get('/search', async (req, res) => {
+  const text = cleanText(String(req.query.q || ''), 80);
+  res.json({ success: true, items: text.length < 2 ? [] : await reviewDb.searchItems(text) });
 });
 
 team.patch('/items/:id', async (req, res) => {
@@ -616,9 +787,10 @@ team.delete('/items/:id', async (req, res) => {
     return fail(res, 403, 'Only the owner or whoever added this video can delete it.');
   }
   const assets = await reviewDb.assetsUnder({ itemId: item.id });
+  const files = await filesOn(assets);
   await reviewDb.deleteItem(item.id);
   await live(item, 'item-deleted');
-  await removeFiles(assets);
+  await removeFiles(assets, files);
   res.json({ success: true, message: `${item.name} deleted.` });
 });
 
@@ -647,6 +819,8 @@ team.post('/uploads', async (req, res) => {
   if (size > storage.maxBytes()) {
     return fail(res, 400, `Videos can be up to ${Math.round(storage.maxBytes() / 1024 ** 3)} GB. Export a smaller review copy (H.264, 1080p).`);
   }
+  const full = await noRoomFor(size);
+  if (full) return fail(res, 413, full);
   const int = (v, max) => (Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) <= max ? Math.round(Number(v)) : null);
   const fpsNum = Number(b.fps);
   const fps = Number.isFinite(fpsNum) && fpsNum >= 1 && fpsNum <= 120 ? Math.round(fpsNum * 1000) / 1000 : 30;
@@ -748,8 +922,9 @@ team.delete('/assets/:id', async (req, res) => {
   if (!isOwner(req.user) && asset.uploadedBy !== req.user.id) {
     return fail(res, 403, 'Only the owner or the person who uploaded this version can delete it.');
   }
+  const files = await filesOn([asset]);
   await reviewDb.deleteAsset(asset.id);
-  await removeFiles([asset]);
+  await removeFiles([asset], files);
   const left = await reviewDb.listAssets(item.id);
   if (!left.length) await reviewDb.deleteItem(item.id);
   await live(item, left.length ? 'version' : 'item-deleted');
@@ -762,7 +937,7 @@ team.post('/assets/:id/comments', async (req, res) => {
   if (!found) return;
   const { asset, item } = found;
   if (asset.status !== 'ready') return fail(res, 400, 'This version is still uploading.');
-  const { data, error } = await readComment(asset, req.body || {});
+  const { data, says, error } = await readComment(asset, req.body || {}, { userId: req.user.id });
   if (error) return fail(res, 400, error);
   const mentions = await readMentions(req.body.mentions, data.body);
   const comment = await reviewDb.createComment({
@@ -776,13 +951,13 @@ team.post('/assets/:id/comments', async (req, res) => {
       recipientId: m.id,
       type: 'MENTION',
       title: `${req.user.name} mentioned you on ${item.name}`,
-      message: `“${data.body.slice(0, 160)}” on v${asset.version}${data.timeMs != null ? ` at ${Math.floor(data.timeMs / 60000)}:${String(Math.floor((data.timeMs % 60000) / 1000)).padStart(2, '0')}` : ''}.`,
+      message: `${says} on v${asset.version}${data.timeMs != null ? ` at ${Math.floor(data.timeMs / 60000)}:${String(Math.floor((data.timeMs % 60000) / 1000)).padStart(2, '0')}` : ''}.`,
       taskId: item.taskId || null,
       link: `/reviews/item/${item.id}`
     });
   }
   await live(item, 'comment');
-  return res.status(201).json({ success: true, comment: publicComment(comment) });
+  return res.status(201).json({ success: true, comment: (await publicComments([comment], { me: req.user.id }))[0] });
 });
 
 const loadComment = async (req, res) => {
@@ -799,7 +974,51 @@ team.patch('/comments/:id', async (req, res) => {
   if (typeof req.body?.resolved !== 'boolean') return fail(res, 400, 'Nothing to change.');
   const comment = await reviewDb.setResolved(found.comment.id, req.body.resolved, req.user.name);
   await live(found.item, 'comment');
-  return res.json({ success: true, comment: publicComment(comment) });
+  return res.json({ success: true, comment: (await publicComments([comment], { me: req.user.id }))[0] });
+});
+
+team.put('/comments/:id/reactions', async (req, res) => {
+  const found = await loadComment(req, res);
+  if (!found) return;
+  const reaction = readReaction(req.body);
+  if (!reaction) return fail(res, 400, 'Pick one of the reactions.');
+  const comment = await reviewDb.setReaction(found.comment.id, { ...reaction, actor: req.user.id, name: req.user.name });
+  await live(found.item, 'comment');
+  return res.json({ success: true, comment: (await publicComments([comment], { me: req.user.id }))[0] });
+});
+
+// ---------- Files and voice notes ----------
+team.post('/assets/:id/attachments', async (req, res) => {
+  const found = await loadAsset(req, res);
+  if (!found) return;
+  await startAttachment(res, found.asset, req.body || {}, { userId: req.user.id });
+});
+team.post('/attachments/:id/complete', (req, res) => finishAttachment(res, req.params.id, req.body || {}, { userId: req.user.id }));
+
+// ---------- Captions (an SRT or VTT file for a version) ----------
+team.get('/assets/:id/captions', async (req, res) => {
+  const found = await loadAsset(req, res);
+  if (!found) return;
+  res.json({ success: true, captions: await reviewDb.getCaptions(found.asset.id) });
+});
+
+team.put('/assets/:id/captions', async (req, res) => {
+  const found = await loadAsset(req, res);
+  if (!found) return;
+  const body = typeof req.body?.body === 'string' ? req.body.body : '';
+  if (body.length > 1024 * 1024) return fail(res, 400, 'That captions file is too big.');
+  if (!/\d+:\d{2}[.,]\d{3}\s*-->/.test(body)) return fail(res, 400, 'That isn’t a captions file. Use an SRT or VTT file.');
+  await reviewDb.setCaptions(found.asset.id, { name: cleanName(req.body.name) || 'Captions', body, userId: req.user.id });
+  await live(found.item, 'version');
+  return res.json({ success: true });
+});
+
+team.delete('/assets/:id/captions', async (req, res) => {
+  const found = await loadAsset(req, res);
+  if (!found) return;
+  await reviewDb.deleteCaptions(found.asset.id);
+  await live(found.item, 'version');
+  res.json({ success: true });
 });
 
 team.delete('/comments/:id', async (req, res) => {
@@ -808,8 +1027,9 @@ team.delete('/comments/:id', async (req, res) => {
   if (!isOwner(req.user) && found.comment.userId !== req.user.id) {
     return fail(res, 403, 'You can only delete your own comments.');
   }
-  await reviewDb.deleteComment(found.comment.id);
+  const files = await reviewDb.deleteComment(found.comment.id);
   await live(found.item, 'comment');
+  await removeAttachments(files);
   return res.json({ success: true });
 });
 
@@ -863,6 +1083,15 @@ team.delete('/links/:id', async (req, res) => {
 // Client routes: /api/review-links/:token
 // =====================================================================
 const client = asyncRouter({ mergeParams: true });
+const LINK_GONE = 'This review link is not valid any more. Ask the agency for a new one.';
+
+// The link decides the workspace: everything below only sees that agency's data.
+client.use(async (req, res, next) => {
+  const id = parseReviewLinkToken(req.params.token);
+  const workspaceId = id ? await reviewDb.workspaceOf('link', id) : null;
+  if (!workspaceId) return fail(res, 404, LINK_GONE);
+  return inWorkspace(workspaceId, next);
+});
 
 const SESSION_HOURS = 12;
 const makeSession = (linkId, name) => {
@@ -916,7 +1145,7 @@ const inScope = async (scope, item) => {
 const loadLink = async (req, res) => {
   const id = parseReviewLinkToken(req.params.token);
   const link = id ? await reviewDb.getLink(id) : null;
-  if (!link || link.revokedAt) { fail(res, 404, 'This review link is not valid any more. Ask the agency for a new one.'); return null; }
+  if (!link || link.revokedAt) { fail(res, 404, LINK_GONE); return null; }
   if (link.expiresAt && new Date(link.expiresAt) < new Date()) { fail(res, 410, 'This review link has expired. Ask the agency for a new one.'); return null; }
   const scope = await linkScope(link);
   if (!scope) { fail(res, 404, 'This review is no longer available.'); return null; }
@@ -1011,20 +1240,84 @@ client.get('/review', async (req, res) => {
   if (!found) return;
   const item = await guestItem(req, res, found, req.query.item);
   if (!item) return;
+  const at = await reviewDb.itemStamp(item.id);
   const assets = await reviewDb.listAssets(item.id, { readyOnly: true });
-  const comments = await reviewDb.listComments(assets.map((a) => a.id), { includeInternal: false });
-  const project = await reviewDb.getProject(item.projectId);
+  const ids = assets.map((a) => a.id);
+  const [comments, copies, captions, project] = await Promise.all([
+    reviewDb.listComments(ids, { includeInternal: false }),
+    reviewDb.renditionsFor(ids),
+    reviewDb.captionsFor(ids),
+    reviewDb.getProject(item.projectId)
+  ]);
   return res.json({
     success: true,
+    ...at,
     item: { id: item.id, name: item.name, label: item.label },
     clientName: project?.clientName || null,
-    assets: await (async () => {
-      const copies = await renditionsOf(assets);
-      return Promise.all(assets.map((a) => publicAsset(a, { allowDownload: found.link.allowDownload, renditions: copies.get(a.id) || [] })));
-    })(),
-    comments: comments.map((c) => publicComment(c, { forGuest: true })),
+    canAttach: storage.mode() !== 'off',
+    assets: await Promise.all(assets.map((a) => publicAsset(a, { allowDownload: found.link.allowDownload, renditions: copies.get(a.id) || [], captions: captions.has(a.id) }))),
+    comments: await publicComments(comments, { forGuest: true, me: guestActor(found.link.id, found.guest.name) }),
     revision: await revisionInfo(project, await reviewDb.revisionRounds(item.id))
   });
+});
+
+client.get('/changes', async (req, res) => {
+  const found = await requireGuest(req, res);
+  if (!found) return;
+  const item = await guestItem(req, res, found, req.query.item);
+  if (!item) return;
+  const changes = await changesSince(req, item, { includeInternal: false, forGuest: true, me: guestActor(found.link.id, found.guest.name) });
+  if (!changes) return fail(res, 400, 'Say since when.');
+  return res.json(changes);
+});
+
+// A version the guest may see, by id. Sends the error itself.
+const guestAsset = async (req, res, found, id) => {
+  const asset = await reviewDb.getAsset(id);
+  if (!asset || asset.status !== 'ready') { fail(res, 404, 'That version is not part of this review.'); return null; }
+  const item = await guestItem(req, res, found, asset.itemId);
+  if (!item) return null;
+  if (item.id !== asset.itemId) { fail(res, 404, 'That version is not part of this review.'); return null; }
+  return { asset, item };
+};
+
+client.get('/captions', async (req, res) => {
+  const found = await requireGuest(req, res);
+  if (!found) return;
+  const at = await guestAsset(req, res, found, String(req.query.asset || ''));
+  if (!at) return;
+  res.json({ success: true, captions: await reviewDb.getCaptions(at.asset.id) });
+});
+
+client.post('/attachments', async (req, res) => {
+  const found = await requireGuest(req, res);
+  if (!found) return;
+  if (await limited(`files:${found.link.id}:${req.ip}`, 40, 10 * 60 * 1000)) return fail(res, 429, 'That is a lot of files at once. Wait a few minutes and try again.');
+  const at = await guestAsset(req, res, found, req.body?.assetId);
+  if (!at) return;
+  await startAttachment(res, at.asset, req.body, { linkId: found.link.id });
+});
+
+client.post('/attachments/:id/complete', async (req, res) => {
+  const found = await requireGuest(req, res);
+  if (!found) return;
+  await finishAttachment(res, req.params.id, req.body || {}, { linkId: found.link.id });
+});
+
+client.put('/comments/:id/reactions', async (req, res) => {
+  const found = await requireGuest(req, res);
+  if (!found) return;
+  if (await limited(`react:${found.link.id}:${req.ip}`, 120, 10 * 60 * 1000)) return fail(res, 429, 'Slow down a little and try again.');
+  const reaction = readReaction(req.body);
+  if (!reaction) return fail(res, 400, 'Pick one of the reactions.');
+  const comment = await reviewDb.getComment(req.params.id);
+  if (!comment || comment.internal) return fail(res, 404, 'That comment no longer exists.');
+  const at = await guestAsset(req, res, found, comment.assetId);
+  if (!at) return;
+  const me = guestActor(found.link.id, found.guest.name);
+  const updated = await reviewDb.setReaction(comment.id, { ...reaction, actor: me, name: found.guest.name });
+  await live(at.item, 'comment');
+  return res.json({ success: true, comment: (await publicComments([updated], { forGuest: true, me }))[0] });
 });
 
 // Tell the team a client is leaving notes, at most once per video every 30
@@ -1035,16 +1328,14 @@ client.post('/comments', async (req, res) => {
   if (await limited(`comment:${found.link.id}:${req.ip}`, 60, 10 * 60 * 1000)) {
     return fail(res, 429, 'That is a lot of comments at once. Wait a minute and try again.');
   }
-  const asset = await reviewDb.getAsset(req.body?.assetId);
-  if (!asset || asset.status !== 'ready') return fail(res, 404, 'That version is not part of this review.');
-  const item = await guestItem(req, res, found, asset.itemId);
-  if (!item) return;
-  if (item.id !== asset.itemId) return fail(res, 404, 'That version is not part of this review.');
+  const at = await guestAsset(req, res, found, req.body?.assetId);
+  if (!at) return;
+  const { asset, item } = at;
   if (req.body.parentId) {
     const parent = await reviewDb.getComment(req.body.parentId);
     if (parent?.internal) return fail(res, 404, 'That comment no longer exists.');
   }
-  const { data, error } = await readComment(asset, req.body);
+  const { data, says, error } = await readComment(asset, req.body, { linkId: found.link.id });
   if (error) return fail(res, 400, error);
   const comment = await reviewDb.createComment({
     ...data, authorType: 'guest', authorName: found.guest.name, linkId: found.link.id
@@ -1056,11 +1347,11 @@ client.post('/comments', async (req, res) => {
     await notifyTeam({
       item, type: 'TASK_UPDATE',
       title: `${found.guest.name} is commenting on ${item.name}`,
-      message: `“${data.body.slice(0, 120)}” on v${asset.version}.`
+      message: `${says} on v${asset.version}.`
     });
   }
   await live(item, 'comment');
-  return res.status(201).json({ success: true, comment: publicComment(comment, { forGuest: true }) });
+  return res.status(201).json({ success: true, comment: (await publicComments([comment], { forGuest: true, me: guestActor(found.link.id, found.guest.name) }))[0] });
 });
 
 client.post('/decision', async (req, res) => {
@@ -1109,6 +1400,24 @@ media.put(
   }
 );
 
+// A file or voice note on a comment.
+media.get('/files/:id', async (req, res) => {
+  const d = req.query.d === '1' ? 1 : 0;
+  if (!verifyExpiring(`file:${req.params.id}:${d}:${req.query.exp}`, req.query.exp, req.query.sig)) {
+    return fail(res, 403, 'This link has expired. Reload the page.');
+  }
+  const workspaceId = await reviewDb.workspaceOf('attachment', req.params.id);
+  const file = workspaceId && await inWorkspace(workspaceId, () => reviewDb.getAttachment(req.params.id));
+  if (!file || file.status !== 'ready' || storage.mode() !== 'local') return fail(res, 404, 'File not found.');
+  res.set({
+    'Content-Type': file.mimeType, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff',
+    ...(d || !OPENS_HERE.test(file.mimeType) ? { 'Content-Disposition': `attachment; filename="${file.name.replace(/[^\w.\- ]+/g, '_')}"` } : {})
+  });
+  return res.sendFile(storage.localPath(file.storageKey), { acceptRanges: true, lastModified: false }, (err) => {
+    if (err && !res.headersSent) fail(res, 404, 'File not found.');
+  });
+});
+
 media.get('/:assetId', async (req, res) => {
   const { assetId } = req.params;
   const d = req.query.d === '1' ? 1 : 0;
@@ -1118,7 +1427,8 @@ media.get('/:assetId', async (req, res) => {
   if (!verifyExpiring(payload, req.query.exp, req.query.sig)) {
     return fail(res, 403, 'This video link has expired. Reload the page.');
   }
-  const asset = await reviewDb.getAsset(assetId);
+  const workspaceId = await reviewDb.workspaceOf('asset', assetId);
+  const asset = workspaceId && await inWorkspace(workspaceId, () => reviewDb.getAsset(assetId));
   if (!asset || asset.status !== 'ready') return fail(res, 404, 'Video not found.');
   const fileName = v && v !== 'poster' ? copyName(asset.name, v) : asset.name;
   if (storage.mode() === 'r2') {

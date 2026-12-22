@@ -1,5 +1,6 @@
 import React, { useState, lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { useTheme } from './utils/theme';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
 
@@ -9,6 +10,9 @@ import Sidebar from './components/common/Sidebar';
 import MobileNav from './components/common/MobileNav';
 import Toast from './components/common/Toast';
 import OfflineBanner from './components/common/OfflineBanner';
+import { isMedia } from './components/common/navigation';
+import SectionTabs from './components/common/SectionTabs';
+import { ConfirmHost } from './components/ui/dialog';
 import TaskCreateModal from './components/tasks/TaskCreateModal';
 
 // Code-split pages for high performance and fast initial load
@@ -21,8 +25,7 @@ const PricingPage = lazy(() => import('./marketing/pages/PricingPage'));
 const LoginPage = lazy(() => import('./pages/auth/LoginPage'));
 const SignupPage = lazy(() => import('./pages/auth/SignupPage'));
 const JoinPage = lazy(() => import('./pages/auth/JoinPage'));
-const OwnerDashboard = lazy(() => import('./pages/owner/OwnerDashboard'));
-const ManagerDashboard = lazy(() => import('./pages/manager/ManagerDashboard'));
+const Dashboard = lazy(() => import('./pages/home/Dashboard'));
 const TasksPage = lazy(() => import('./pages/tasks/TasksPage'));
 const TeamPage = lazy(() => import('./pages/team/TeamPage'));
 const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage'));
@@ -42,17 +45,14 @@ const ReviewsPage = lazy(() => import('./pages/review/ReviewsPage'));
 const ClientReviewPage = lazy(() => import('./pages/review/ClientReviewPage'));
 
 // Lightweight page loader fallback
-const PageLoader = () => (
-  <div className="min-h-[50vh] flex flex-col items-center justify-center p-8 space-y-3">
-    <div className="w-7 h-7 rounded-full border-2 border-ink/15 border-t-signal-500 animate-spin" />
-    <span className="eyebrow">Loading</span>
-  </div>
-);
+const Spinner = () => <div className="w-7 h-7 rounded-full border-2 border-purple/20 border-t-purple animate-spin" role="status" aria-label="Loading" />;
+const PageLoader = () => <div className="min-h-[50vh] flex items-center justify-center"><Spinner /></div>;
 
 // Authenticated Layout Wrapper
 const AppLayout = ({ children }) => {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const { isOwner, isManager } = useAuth();
+  const { scope } = useTheme();
 
   // "N" opens a new task from anywhere (not while typing in a field).
   React.useEffect(() => {
@@ -62,7 +62,7 @@ const AppLayout = ({ children }) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const t = e.target;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      if (document.querySelector('[role="dialog"], .fixed.inset-0.z-50')) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], .fixed.inset-0.z-50')) return;
       e.preventDefault();
       setIsCreateModalOpen(true);
     };
@@ -70,21 +70,29 @@ const AppLayout = ({ children }) => {
     return () => window.removeEventListener('keydown', onKey);
   }, [isOwner, isManager]);
 
-  return (
-    <div className="min-h-screen bg-paper flex text-ink">
-      <Sidebar onOpenCreateTask={() => setIsCreateModalOpen(true)} />
+  // Tasks, Clients, Files and Reviews use the whole width and scroll inside their own columns.
+  const { pathname } = useLocation();
+  const full = pathname === '/tasks' || pathname === '/clients' || isMedia(pathname);
 
-      <div className="flex-1 min-w-0 flex flex-col">
+  return (
+    <div className={`${scope} min-h-screen flex`}>
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[90] btn-ink">Skip to content</a>
+      <Sidebar />
+
+      <div className={`flex-1 min-w-0 flex flex-col ${full ? 'lg:h-dvh' : ''}`}>
         <OfflineBanner />
         <Header />
-        <main className="flex-1 px-4 sm:px-6 lg:px-10 pt-6 lg:pt-8 pb-24 lg:pb-12 min-w-0 max-w-[1320px] w-full mx-auto overflow-x-hidden">
+        <main id="main" className={full
+          ? 'flex-1 min-h-0 min-w-0 pb-[calc(60px+env(safe-area-inset-bottom))] lg:pb-0 lg:overflow-hidden'
+          : 'flex-1 px-4 sm:px-6 lg:px-10 pt-5 lg:pt-8 pb-24 lg:pb-12 min-w-0 max-w-[1240px] w-full mx-auto overflow-x-clip'}>
+          {!full && <SectionTabs />}
           <Suspense fallback={<PageLoader />}>
             {children}
           </Suspense>
         </main>
       </div>
 
-      <MobileNav onOpenCreateTask={() => setIsCreateModalOpen(true)} />
+      <MobileNav />
       <Toast />
 
       {/* Global Task Creation Modal for Managers & Owner */}
@@ -104,13 +112,11 @@ const AppLayout = ({ children }) => {
 // Route Guard
 const ProtectedRoute = ({ children, allowedRoles, bare = false }) => {
   const { user, isAuthenticated, isLoading } = useAuth();
+  const { scope } = useTheme();
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F6F3] space-y-3">
-        <div className="w-9 h-9 rounded-full border-2 border-brand-dark/20 border-t-brand-dark animate-spin" />
-        <span className="text-xs font-semibold text-slate-400">Starting Velnox...</span>
-      </div>
+      <div className={`${scope} min-h-screen bg-page flex items-center justify-center`}><Spinner /></div>
     );
   }
 
@@ -132,14 +138,10 @@ const DashboardRouter = () => {
 
   return (
     <>
-      {isOwner ? (
-        <OwnerDashboard onOpenCreateTask={() => setCreateModalOpen(true)} />
-      ) : isManager ? (
-        <ManagerDashboard onOpenCreateTask={() => setCreateModalOpen(true)} />
-      ) : (
-        // Employees only see their own work, so their home is the task list.
-        <Navigate to="/tasks" replace />
-      )}
+      {isOwner || isManager
+        ? <Dashboard onOpenCreateTask={() => setCreateModalOpen(true)} />
+        // Team members only see their own work, so their home is the task list.
+        : <Navigate to="/tasks" replace />}
 
       {createModalOpen && (
         <TaskCreateModal
@@ -158,12 +160,11 @@ function App() {
   return (
     <AuthProvider>
       <NotificationProvider>
-        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <ConfirmHost />
+        <BrowserRouter>
           <Suspense
             fallback={
-              <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F6F3]">
-                <div className="w-8 h-8 rounded-full border-2 border-brand-dark/20 border-t-brand-dark animate-spin" />
-              </div>
+              <div className="min-h-screen flex items-center justify-center"><Spinner /></div>
             }
           >
             <Routes>
@@ -212,7 +213,7 @@ function App() {
               <Route
                 path="/reviews/item/:itemId"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute bare>
                     <ItemPage />
                   </ProtectedRoute>
                 }

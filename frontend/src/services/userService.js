@@ -2,6 +2,14 @@ import api from './api';
 
 export const userService = {
   getUsers: (params = {}) => api.get('/users', params),
+  // Who can be given work: the editors, then you (a freelancer working alone
+  // plans their own work). Same reply shape as getUsers.
+  getAssignable: async (me) => {
+    const res = await api.get('/users');
+    const users = (res.users || []).filter((u) => u.role === 'employee');
+    const self = (res.users || []).find((u) => u.id === me?.id && u.role !== 'employee');
+    return { ...res, users: self ? [...users, { ...self, name: `${self.name} (you)`, isSelf: true }] : users };
+  },
   getUserById: (id) => api.get(`/users/${id}`),
   getTeam: () => api.get('/users/team'),
   createUser: (data) => api.post('/users', data),

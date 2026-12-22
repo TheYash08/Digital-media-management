@@ -33,12 +33,13 @@ app.use(cors({
   // browsers on any other site get no CORS headers and are blocked.
   origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin))
 }));
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use(express.json({ limit: '4mb' })); // files are sent as raw bytes, not JSON
 
-// Request logger for API calls
+// Request logger for API calls. Links that work without signing in (review and
+// invite links) and everything after "?" (signatures, one-time codes) stay out.
+const loggable = (url) => url.split('?')[0].replace(/^(\/api\/(?:review-links|invites\/accept)\/)[^/]+/, '$1…');
 app.use((req, res, next) => {
-  console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
+  console.log(`[${new Date().toISOString()}] ${req.method} ${loggable(req.url)}`);
   next();
 });
 
@@ -68,7 +69,7 @@ app.get('/api/health', async (req, res) => {
   // ?db=1 also runs a trivial query, which wakes a paused Neon database.
   if (req.query.db) {
     try {
-      await require('./src/db/pool').query('SELECT 1');
+      await require('./src/db/pool').pool.query('SELECT 1');
     } catch (err) {
       return res.status(503).json({ status: 'database-unavailable' });
     }
@@ -95,7 +96,7 @@ app.use((err, req, res, next) => {
     return res.status(400).json({ success: false, message: 'The request body could not be read.' });
   }
   console.error('Server error:', err);
-  sentry.capture(err, { method: req.method, path: req.path });
+  sentry.capture(err, { method: req.method, path: loggable(req.originalUrl) });
   const reply = () => res.status(500).json({
     success: false,
     message: 'Internal server error occurred.',

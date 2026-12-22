@@ -9,7 +9,9 @@
 // empty backend/uploads/review yourself.
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 const fs = require('fs');
-const { pool, query } = require('../src/db/pool');
+const { pool } = require('../src/db/pool');
+
+const query = (text, params) => pool.query(text, params); // every workspace
 const storage = require('../src/services/videoStorage');
 
 const dryRun = process.argv.includes('--dry-run');

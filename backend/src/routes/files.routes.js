@@ -3,6 +3,8 @@ const crypto = require('crypto');
 const router = require('../utils/asyncRouter')();
 const db = require('../services/db');
 const storage = require('../services/storage');
+const { noRoomFor } = require('../services/quota');
+const { canAccessTask } = require('../utils/taskAccess');
 const { authenticateToken } = require('../middleware/auth');
 
 router.use(authenticateToken);
@@ -68,18 +70,8 @@ const isHttpUrl = (value) => {
   }
 };
 
-// Who may work with a task's files: owners, the task's manager or creator,
-// the manager of its assignee, and the assignee.
-const canUseTask = async (user, task) => {
-  if (user.role === 'owner') return true;
-  if (user.role === 'employee') return task.assignedTo === user.id;
-  if (task.managerId === user.id || task.createdBy === user.id) return true;
-  const assignee = task.assignedTo ? await db.getUserById(task.assignedTo) : null;
-  return !!assignee && assignee.managerId === user.id;
-};
-
 // Everyone in the agency shares one library, so every member may open every
-// file. (Kept as a function so per-agency checks slot in with workspaces.)
+// file. Other workspaces' files are never found in the first place (row-level security).
 const canSeeFile = async () => true;
 
 // Owners and Project Leaders change or remove any file; others what they added.
@@ -98,7 +90,7 @@ const resolvePlacement = async (user, { clientId, folderId, taskId, category }) 
   if (placement.taskId) {
     const task = await db.getTaskById(placement.taskId);
     if (!task) return { error: [400, 'That task does not exist.'] };
-    if (!(await canUseTask(user, task))) return { error: [403, 'You do not have access to this task.'] };
+    if (!(await canAccessTask(user, task))) return { error: [403, 'You do not have access to this task.'] };
     placement.clientId = task.clientId || null; // a task's files belong to the task's client
   } else if (folderId) {
     const folder = await db.getFolder(folderId);
@@ -275,6 +267,9 @@ router.post('/', express.raw({ type: () => true, limit: MAX_BYTES }), async (req
 
   const { placement, error } = await resolvePlacement(req.user, req.query);
   if (error) return res.status(error[0]).json({ success: false, message: error[1] });
+
+  const full = await noRoomFor(buffer.length);
+  if (full) return res.status(413).json({ success: false, message: full });
 
   try {
     const stored = await storage.save(buffer, { name, contentType: type.mime });

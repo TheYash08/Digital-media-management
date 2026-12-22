@@ -1,7 +1,7 @@
 // Data access for the review workspace: projects, nested folders, review
 // items (one video and its versions), timecoded comments and share links.
 const crypto = require('crypto');
-const { query } = require('../db/pool');
+const { query, asSystem } = require('../db/pool');
 
 const newId = (prefix) => `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
@@ -73,7 +73,27 @@ const toComment = (r) => r && ({
   resolvedAt: r.resolved_at,
   resolvedBy: r.resolved_by,
   mentions: r.mentions || [],
+  deletedAt: r.deleted_at,
+  updatedAt: r.updated_at,
   createdAt: r.created_at
+});
+
+const toAttachment = (r) => r && ({
+  id: r.id,
+  assetId: r.asset_id,
+  commentId: r.comment_id,
+  kind: r.kind,
+  name: r.name,
+  size: r.size,
+  mimeType: r.mime_type,
+  durationMs: r.duration_ms,
+  peaks: r.peaks,
+  storageKey: r.storage_key,
+  storageMode: r.storage_mode,
+  uploadId: r.upload_id,
+  status: r.status,
+  userId: r.user_id,
+  linkId: r.link_id
 });
 
 const toLink = (r) => r && ({
@@ -109,7 +129,7 @@ const ITEM_SUMMARY = `
       SELECT COUNT(*) FILTER (WHERE c.resolved_at IS NULL AND c.parent_id IS NULL AND c.internal = FALSE)::int AS open_comments,
              MAX(c.created_at) AS last_comment
         FROM review_comments c JOIN review_assets a ON a.id = c.asset_id
-       WHERE a.item_id = i.id) cm ON true`;
+       WHERE a.item_id = i.id AND c.deleted_at IS NULL) cm ON true`;
 
 module.exports = {
   newId,
@@ -383,7 +403,8 @@ module.exports = {
   async queueRenditions(assetId, kinds, storageMode) {
     for (const kind of kinds) {
       await query(
-        `INSERT INTO review_renditions (id, asset_id, kind, storage_mode) VALUES ($1, $2, $3, $4)
+        `INSERT INTO review_renditions (id, asset_id, kind, storage_mode, workspace_id)
+         SELECT $1, a.id, $3, $4, a.workspace_id FROM review_assets a WHERE a.id = $2
          ON CONFLICT (asset_id, kind) DO UPDATE SET status = 'queued', attempts = 0, error = NULL, updated_at = NOW()`,
         [newId('rr'), assetId, kind, storageMode]
       );
@@ -453,7 +474,7 @@ module.exports = {
     if (!assetIds.length) return [];
     const { rows } = await query(
       `SELECT * FROM review_comments
-        WHERE asset_id = ANY($1) ${includeInternal ? '' : 'AND internal = FALSE'}
+        WHERE asset_id = ANY($1) AND deleted_at IS NULL ${includeInternal ? '' : 'AND internal = FALSE'}
         ORDER BY time_ms NULLS LAST, created_at`,
       [assetIds]
     );
@@ -461,33 +482,228 @@ module.exports = {
   },
 
   async getComment(id) {
-    const { rows } = await query('SELECT * FROM review_comments WHERE id = $1', [id]);
+    const { rows } = await query('SELECT * FROM review_comments WHERE id = $1 AND deleted_at IS NULL', [id]);
     return toComment(rows[0]) || null;
   },
 
+  // The comment and its files are saved in one statement, so a comment never
+  // shows up without them.
   async createComment(data) {
     const { rows } = await query(
-      `INSERT INTO review_comments (id, asset_id, parent_id, time_ms, body, drawing, internal, author_type,
-                                    user_id, author_name, link_id, mentions)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+      `WITH c AS (
+         INSERT INTO review_comments (id, asset_id, parent_id, time_ms, body, drawing, internal, author_type,
+                                      user_id, author_name, link_id, mentions)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *),
+       f AS (
+         UPDATE review_attachments SET comment_id = $1
+          WHERE id = ANY($13) AND comment_id IS NULL AND EXISTS (SELECT 1 FROM c))
+       SELECT * FROM c`,
       [newId('rc'), data.assetId, data.parentId || null, data.timeMs ?? null, data.body,
        data.drawing ? JSON.stringify(data.drawing) : null, !!data.internal, data.authorType,
-       data.userId || null, data.authorName, data.linkId || null, JSON.stringify(data.mentions || [])]
+       data.userId || null, data.authorName, data.linkId || null, JSON.stringify(data.mentions || []), data.attachmentIds || []]
     );
     return toComment(rows[0]);
   },
 
   async setResolved(id, resolved, by) {
     const { rows } = await query(
-      `UPDATE review_comments SET resolved_at = ${resolved ? 'NOW()' : 'NULL'}, resolved_by = $1 WHERE id = $2 RETURNING *`,
+      `UPDATE review_comments SET resolved_at = ${resolved ? 'NOW()' : 'NULL'}, resolved_by = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
       [resolved ? by : null, id]
     );
     return toComment(rows[0]);
   },
 
+  // Empties the comment and its replies, and marks them deleted so open pages
+  // can drop them. Returns the attached files, for removing from storage.
   async deleteComment(id) {
-    const { rowCount } = await query('DELETE FROM review_comments WHERE id = $1', [id]);
-    return rowCount > 0;
+    const { rows } = await query(
+      `WITH gone AS (
+         UPDATE review_comments SET deleted_at = NOW(), updated_at = NOW(), body = '', drawing = NULL, mentions = '[]'
+          WHERE id = $1 OR parent_id = $1 RETURNING id, asset_id),
+       reactions AS (DELETE FROM review_reactions WHERE comment_id IN (SELECT id FROM gone)),
+       old AS (
+         DELETE FROM review_comments
+          WHERE asset_id = (SELECT asset_id FROM gone LIMIT 1) AND deleted_at < NOW() - INTERVAL '7 days')
+       DELETE FROM review_attachments WHERE comment_id IN (SELECT id FROM gone) RETURNING *`,
+      [id]
+    );
+    return rows.map(toAttachment);
+  },
+
+  // Comments added, changed or deleted since `since`. Looks back a few extra
+  // seconds, because a comment can be saved slightly after its timestamp.
+  async commentsSince(itemId, since, { includeInternal = true } = {}) {
+    const { rows } = await query(
+      `SELECT * FROM review_comments
+        WHERE asset_id IN (SELECT id FROM review_assets WHERE item_id = $1)
+          AND updated_at > $2::timestamptz - INTERVAL '10 seconds' ${includeInternal ? '' : 'AND internal = FALSE'}
+        ORDER BY created_at`,
+      [itemId, since]
+    );
+    return rows.map(toComment);
+  },
+
+  // A short code that changes when anything but the comments does (versions,
+  // decisions, name, status, smaller copies, captions), and the database time.
+  async itemStamp(itemId) {
+    const { rows } = await query(
+      `SELECT NOW() AS now, md5(CONCAT_WS('|', i.name, i.label, i.folder_id, i.task_id,
+                (SELECT STRING_AGG(CONCAT_WS(':', a.id, a.decision, a.decided_at, r.done, c.created_at), ',' ORDER BY a.version)
+                   FROM review_assets a
+                   LEFT JOIN LATERAL (SELECT COUNT(*) AS done FROM review_renditions x
+                                       WHERE x.asset_id = a.id AND x.status IN ('ready', 'failed')) r ON TRUE
+                   LEFT JOIN review_captions c ON c.asset_id = a.id
+                  WHERE a.item_id = i.id AND a.status = 'ready'))) AS stamp
+         FROM review_items i WHERE i.id = $1`,
+      [itemId]
+    );
+    return rows[0] ? { stamp: rows[0].stamp, now: rows[0].now } : { stamp: '', now: new Date() };
+  },
+
+  // Where this video sits in its folder, and the ones either side of it.
+  async neighbours(item) {
+    const { rows } = await query(
+      `SELECT * FROM (
+         SELECT i.id, ROW_NUMBER() OVER w::int AS position, COUNT(*) OVER ()::int AS total,
+                LAG(i.id) OVER w AS prev, LEAD(i.id) OVER w AS next
+           FROM review_items i
+          WHERE i.project_id = $1 AND i.folder_id IS NOT DISTINCT FROM $2
+         WINDOW w AS (ORDER BY i.created_at, i.id)) t WHERE id = $3`,
+      [item.projectId, item.folderId || null, item.id]
+    );
+    const r = rows[0];
+    return r ? { position: r.position, total: r.total, prev: r.prev, next: r.next } : null;
+  },
+
+  async searchItems(text, limit = 20) {
+    const { rows } = await query(
+      `SELECT i.id, i.name, p.name AS project_name, c.name AS client_name
+         FROM review_items i JOIN review_projects p ON p.id = i.project_id LEFT JOIN clients c ON c.id = p.client_id
+        WHERE i.name ILIKE $1 OR p.name ILIKE $1 OR c.name ILIKE $1
+        ORDER BY i.updated_at DESC LIMIT $2`,
+      [`%${text.replace(/[\\%_]/g, '\\$&')}%`, limit]
+    );
+    return rows.map((r) => ({ id: r.id, name: r.name, projectName: r.project_name, clientName: r.client_name }));
+  },
+
+  // Adds the files and reactions to a list of comments (two queries in all).
+  async withExtras(comments) {
+    if (!comments.length) return comments;
+    const ids = comments.map((c) => c.id);
+    const [files, reactions] = await Promise.all([
+      query("SELECT * FROM review_attachments WHERE comment_id = ANY($1) ORDER BY created_at, id", [ids]),
+      query('SELECT * FROM review_reactions WHERE comment_id = ANY($1) ORDER BY created_at', [ids])
+    ]);
+    const group = (rows) => rows.reduce((m, r) => m.set(r.comment_id, [...(m.get(r.comment_id) || []), r]), new Map());
+    const f = group(files.rows);
+    const r = group(reactions.rows);
+    return comments.map((c) => ({
+      ...c,
+      attachments: (f.get(c.id) || []).map(toAttachment),
+      reactions: (r.get(c.id) || []).map((x) => ({ emoji: x.emoji, actor: x.actor, name: x.author_name }))
+    }));
+  },
+
+  // ---------- Files and voice notes on comments ----------
+  async createAttachment(data) {
+    const { rows } = await query(
+      `INSERT INTO review_attachments (id, asset_id, kind, name, size, mime_type, duration_ms, peaks, storage_key,
+                                       storage_mode, upload_id, user_id, link_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+      [data.id, data.assetId, data.kind, data.name, data.size, data.mimeType, data.durationMs ?? null,
+       data.peaks ? JSON.stringify(data.peaks) : null, data.storageKey, data.storageMode, data.uploadId,
+       data.userId || null, data.linkId || null]
+    );
+    return toAttachment(rows[0]);
+  },
+
+  async getAttachment(id) {
+    const { rows } = await query('SELECT * FROM review_attachments WHERE id = $1', [id]);
+    return toAttachment(rows[0]) || null;
+  },
+
+  async markAttachmentReady(id) {
+    await query("UPDATE review_attachments SET status = 'ready', upload_id = NULL WHERE id = $1", [id]);
+  },
+
+  // Finished uploads of this person (or this link) that aren't on a comment yet.
+  async unsentAttachments(ids, { assetId, userId, linkId }) {
+    if (!ids.length) return [];
+    const { rows } = await query(
+      `SELECT * FROM review_attachments
+        WHERE id = ANY($1) AND asset_id = $2 AND comment_id IS NULL AND status = 'ready'
+          AND ${userId ? 'user_id = $3' : 'link_id = $3'}`,
+      [ids, assetId, userId || linkId]
+    );
+    return rows.map(toAttachment);
+  },
+
+  // Uploads nobody sent, a day later. Removes the rows and returns them.
+  async takeUnsentAttachments(limit = 10) {
+    const { rows } = await query(
+      `DELETE FROM review_attachments WHERE id IN (
+         SELECT id FROM review_attachments
+          WHERE comment_id IS NULL AND created_at < NOW() - INTERVAL '1 day'
+          ORDER BY created_at LIMIT $1 FOR UPDATE SKIP LOCKED) RETURNING *`,
+      [limit]
+    );
+    return rows.map(toAttachment);
+  },
+
+  async attachmentsOn(assetIds) {
+    if (!assetIds.length) return [];
+    const { rows } = await query('SELECT * FROM review_attachments WHERE asset_id = ANY($1)', [assetIds]);
+    return rows.map(toAttachment);
+  },
+
+  // ---------- Reactions, unread marks, captions ----------
+  async setReaction(commentId, { actor, name, emoji, on }) {
+    if (on) {
+      await query(
+        'INSERT INTO review_reactions (comment_id, actor, emoji, author_name) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
+        [commentId, actor, emoji, name]
+      );
+    } else {
+      await query('DELETE FROM review_reactions WHERE comment_id = $1 AND actor = $2 AND emoji = $3', [commentId, actor, emoji]);
+    }
+    const { rows } = await query('UPDATE review_comments SET updated_at = NOW() WHERE id = $1 RETURNING *', [commentId]);
+    return toComment(rows[0]);
+  },
+
+  async seenAt(userId, itemId) {
+    const { rows } = await query('SELECT seen_at FROM review_reads WHERE user_id = $1 AND item_id = $2', [userId, itemId]);
+    return rows[0]?.seen_at || null;
+  },
+
+  async markSeen(userId, itemId) {
+    await query(
+      `INSERT INTO review_reads (user_id, item_id) VALUES ($1, $2)
+       ON CONFLICT (user_id, item_id) DO UPDATE SET seen_at = NOW()`,
+      [userId, itemId]
+    );
+  },
+
+  async captionsFor(assetIds) {
+    if (!assetIds.length) return new Set();
+    const { rows } = await query('SELECT asset_id FROM review_captions WHERE asset_id = ANY($1)', [assetIds]);
+    return new Set(rows.map((r) => r.asset_id));
+  },
+
+  async getCaptions(assetId) {
+    const { rows } = await query('SELECT name, body FROM review_captions WHERE asset_id = $1', [assetId]);
+    return rows[0] || null;
+  },
+
+  async setCaptions(assetId, { name, body, userId }) {
+    await query(
+      `INSERT INTO review_captions (asset_id, name, body, created_by) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (asset_id) DO UPDATE SET name = $2, body = $3, created_by = $4, created_at = NOW()`,
+      [assetId, name, body, userId]
+    );
+  },
+
+  async deleteCaptions(assetId) {
+    await query('DELETE FROM review_captions WHERE asset_id = $1', [assetId]);
   },
 
   // ---------- Share links ----------
@@ -514,6 +730,13 @@ module.exports = {
   async getLink(id) {
     const { rows } = await query('SELECT * FROM review_links WHERE id = $1', [id]);
     return toLink(rows[0]) || null;
+  },
+
+  // Which workspace a link or a version belongs to, before one is known.
+  async workspaceOf(kind, id) {
+    const table = { link: 'review_links', asset: 'review_assets', attachment: 'review_attachments' }[kind];
+    const { rows } = await asSystem(() => query(`SELECT workspace_id FROM ${table} WHERE id = $1`, [id]));
+    return rows[0]?.workspace_id || null;
   },
 
   async revokeLink(id) {

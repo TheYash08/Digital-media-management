@@ -1,39 +1,39 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Pencil, Trash2, Plus, Mail, Phone, Globe, User, ExternalLink, AlertCircle, FileText, Upload, Loader2, Wand2 } from 'lucide-react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { format } from 'date-fns';
+import { Archive, Building2, ExternalLink, Globe, Loader2, Mail, Pencil, Phone, Plus, Trash2, Undo2, Upload, User, Wand2 } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import fileService, { formatFileSize } from '../../services/fileService';
-import { format, isPast, isToday } from 'date-fns';
 import clientService from '../../services/clientService';
 import userService from '../../services/userService';
 import { useNotifications } from '../../context/NotificationContext';
-import { formatStatusBadge, formatUrgencyDot, DEPARTMENTS } from '../../utils/formatters';
+import { DEPARTMENTS, StatusMark, formatUrgencyDot, getStatusConfig } from '../../utils/formatters';
+import { dueOf } from '../../components/tasks/taskGroups';
 import EmptyState from '../../components/common/EmptyState';
+import Avatar from '../../components/common/Avatar';
+import { Card, Tag, Waiting } from '../../components/common/kit';
+import { DropMenu } from '../../components/ui/menu';
+import { confirmDialog } from '../../components/ui/dialog';
+import SlideTabs from '../../components/ui/tabs';
+import { CARD_GRID } from '../../components/media/cards';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
-import ClientFormModal from '../../components/clients/ClientFormModal';
-import { ClientStatusBadge, SOCIAL_PLATFORMS, socialHref, safeHref, RetainerStrip, retainerState } from '../../components/clients/clientUtils';
 import NewTaskMenu from '../../components/tasks/NewTaskMenu';
-import Avatar from '../../components/common/Avatar';
-import AddFilesModal from '../../components/files/AddFilesModal';
+import ClientFormModal from '../../components/clients/ClientFormModal';
 import ClientBilling from '../../components/clients/ClientBilling';
-import { FileTile, categoryLabel, linkProvider, extOf } from '../../components/files/fileUtils';
+import { ClientMark, MonthStrip, SOCIAL_PLATFORMS, retainerState, safeHref, socialHref } from '../../components/clients/clientUtils';
+import { coversOf } from '../../components/clients/clientCovers';
+import AddFilesModal from '../../components/files/AddFilesModal';
+import FileThumb from '../../components/files/FileThumb';
+import { extOf, linkProvider } from '../../components/files/fileUtils';
 
-const TABS = [
+const TABS = ['overview', 'work', 'files', 'billing'];
+const WORK = [
   { id: 'open', label: 'Open', match: (t) => t.status !== 'finished' },
-  { id: 'shared_for_approval', label: 'Awaiting Review', match: (t) => t.status === 'shared_for_approval' },
-  { id: 'finished', label: 'Delivered', match: (t) => t.status === 'finished' },
+  { id: 'approve', label: 'Needs approval', match: (t) => t.status === 'shared_for_approval' },
+  { id: 'done', label: 'Approved', match: (t) => t.status === 'finished' },
   { id: 'all', label: 'All', match: () => true }
 ];
-
-const DetailRow = ({ icon: Icon, label, children }) => (
-  <div className="flex items-start gap-2 py-1.5">
-    <Icon className="w-3.5 h-3.5 text-[#6F6758] mt-0.5 flex-shrink-0" />
-    <div className="min-w-0">
-      <div className="text-[10px] text-[#A29A89] uppercase tracking-wide">{label}</div>
-      <div className="text-xs text-[#17140F] break-words">{children}</div>
-    </div>
-  </div>
-);
 
 export const ClientDetailPage = () => {
   const { id } = useParams();
@@ -47,17 +47,17 @@ export const ClientDetailPage = () => {
   const [users, setUsers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
-  const [tab, setTab] = useState('open');
+  // The tab is in the address, so Back and shared links work.
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.includes(params.get('tab')) ? params.get('tab') : 'overview';
+  const setTab = (t) => setParams(t === 'overview' ? {} : { tab: t }, { replace: true });
+  const [work, setWork] = useState('open');
   const [showEdit, setShowEdit] = useState(false);
   const [showCreateTask, setShowCreateTask] = useState(false);
   const [selectedTask, setSelectedTask] = useState(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
   const [files, setFiles] = useState([]);
   const [uploadsEnabled, setUploadsEnabled] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-  const [fileToDelete, setFileToDelete] = useState(null);
-  const fileInputRef = useRef(null);
 
   const load = useCallback(async () => {
     try {
@@ -84,31 +84,22 @@ export const ClientDetailPage = () => {
   useEffect(() => { load(); }, [load]);
 
   const handleDelete = async () => {
-    setIsDeleting(true);
-    try {
-      const res = await clientService.deleteClient(id);
-      showToast(res.message || 'Client deleted', 'success');
-      navigate('/clients');
-    } catch (err) {
-      showToast(err.message || 'Could not delete the client', 'error');
-      setIsDeleting(false);
-    }
+    const n = tasks.length;
+    const ok = await confirmDialog({
+      title: `Delete ${client.name}?`,
+      body: `The client, its billing${files.length ? ` and its ${files.length} file${files.length === 1 ? '' : 's'}` : ''} are deleted for good.${n ? ` Its ${n} task${n === 1 ? ' stays' : 's stay'}, without a client.` : ''} To keep everything, archive it instead.`,
+      action: 'Delete client', danger: true
+    });
+    if (!ok) return;
+    try { const res = await clientService.deleteClient(id); showToast(res.message || 'Client deleted', 'success'); navigate('/clients'); } catch (err) { showToast(err.message || 'The client was not deleted', 'error'); }
   };
-
-  const handleUpload = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setIsUploading(true);
+  const setStatus = async (status, undo = true) => {
+    const before = client.status;
     try {
-      const res = await fileService.upload(file, { clientId: id });
-      toastRef.current(res.message || 'File uploaded', 'success');
+      await clientService.updateClient(id, { status });
+      showToast(status === 'archived' ? 'Client archived' : 'Client is active', 'success', undo ? { label: 'Undo', onClick: () => setStatus(before, false) } : null);
       load();
-    } catch (err) {
-      toastRef.current(err.message || 'Upload failed', 'error');
-    } finally {
-      setIsUploading(false);
-    }
+    } catch (err) { showToast(err.message, 'error'); }
   };
 
   // A script PDF dropped (or picked) on the client page goes straight to the task
@@ -146,379 +137,203 @@ export const ClientDetailPage = () => {
   };
 
   const handleDeleteFile = async (file) => {
-    try {
-      const res = await fileService.deleteFile(file.id);
-      toastRef.current(res.message || 'File deleted', 'success');
-      setFileToDelete(null);
-      load();
-    } catch (err) {
-      toastRef.current(err.message || 'Could not delete the file', 'error');
-    }
+    if (!(await confirmDialog({ title: `Delete ${file.name}?`, body: file.kind === 'link' ? 'The link is removed for everyone. The file it points to is not touched.' : 'The file is deleted for everyone. This can’t be undone.', action: 'Delete', danger: true }))) return;
+    try { const res = await fileService.deleteFile(file.id); toastRef.current(res.message || 'File deleted', 'success'); load(); } catch (err) { toastRef.current(err.message || 'The file was not deleted', 'error'); }
   };
 
   const openFile = (file) => fileService.open(file.url, file.name).catch((err) => toastRef.current(err.message, 'error'));
 
-  if (isLoading) return <div className="text-xs text-[#6F6758] p-6 text-center">Loading client...</div>;
-  if (notFound || !client) {
-    return (
-      <div className="bg-card border border-[#E3DCCD] rounded-md p-8 text-center">
-        <EmptyState title="Client not found" description="It may have been deleted." actionLabel="Back to Clients" onAction={() => navigate('/clients')} />
-      </div>
-    );
-  }
+  if (isLoading) return <Waiting rows={3} />;
+  if (notFound || !client) return <EmptyState icon={Building2} title="This client isn’t here" description="It may have been deleted." actionLabel={null} />;
 
-  const activeTab = TABS.find((t) => t.id === tab) || TABS[0];
-  const shown = tasks.filter(activeTab.match);
-  const userById = (uid) => users.find((u) => u.id === uid);
+  const archived = client.status === 'archived';
+  const r = retainerState(client.month);
+  const person = (uid) => users.find((u) => u.id === uid);
+  const cover = coversOf(files.map((f) => ({ ...f, clientId: client.id }))).get(client.id);
   const website = safeHref(client.website);
   const socials = SOCIAL_PLATFORMS.filter((p) => client.socials?.[p.key]);
+  const open = tasks.filter((t) => t.status !== 'finished').sort((a, b) => new Date(a.deadline || 8.64e15) - new Date(b.deadline || 8.64e15));
+  const contact = [
+    client.contactName && [User, client.contactName],
+    client.contactEmail && [Mail, client.contactEmail, `mailto:${client.contactEmail}`],
+    client.contactPhone && [Phone, client.contactPhone, `tel:${client.contactPhone.replace(/[^\d+]/g, '')}`],
+    client.website && [Globe, client.website.replace(/^https?:\/\//, ''), website, true],
+    ...socials.map(({ key, icon }) => [icon, client.socials[key].replace(/^https?:\/\/(www\.)?/, ''), socialHref(key, client.socials[key]), true])
+  ].filter(Boolean);
 
   return (
-    <div className="space-y-5">
-      <Link to="/clients" className="inline-flex items-center gap-1 text-[12px] text-mute hover:text-ink">
-        <ArrowLeft className="w-3.5 h-3.5" /> All clients
-      </Link>
-
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div className="min-w-0">
-          <div className="eyebrow mb-2 flex items-center gap-2">Client <ClientStatusBadge status={client.status} /></div>
-          <h1 className="page-title truncate">{client.name}</h1>
-          <p className="text-[13px] text-mute mt-2">{client.industry || 'No industry set'}</p>
+    <div>
+      <nav aria-label="You are here" className="flex items-center gap-1.5 text-body text-mute mb-3">
+        <Link to="/clients" className="hover:text-ink inline-flex items-center min-h-8">Clients</Link>
+      </nav>
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <ClientMark client={client} size={64} image={cover && <FileThumb file={cover} fit="object-cover" className="!absolute inset-0" />} />
+        <div className="min-w-0 flex-1 basis-40">
+          <h1 className="page-title break-words">{client.name}</h1>
+          <p className="flex flex-wrap items-center gap-2 text-body text-mute">{client.industry}{client.status !== 'active' && <Tag tone={archived ? 'plain' : 'warn'}>{archived ? 'Archived' : 'Paused'}</Tag>}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {client.status !== 'archived' ? (
-            <NewTaskMenu onSingle={() => setShowCreateTask(true)} clientId={client.id} />
-          ) : (
-            <span className="text-[12px] text-mute self-center">Reactivate this client to add work</span>
-          )}
-          <button onClick={() => setShowEdit(true)} className="btn-line">
-            <Pencil className="w-3.5 h-3.5" /> Edit
-          </button>
-          <button onClick={() => setConfirmDelete(true)} className="btn-line !text-signal-700 hover:!border-signal-500" aria-label="Delete client">
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+        <div className="flex items-center gap-1 max-sm:w-full">
+          {archived ? <button type="button" onClick={() => setStatus('active')} className="btn-ink"><Undo2 className="w-4 h-4" /> Bring back</button> : <NewTaskMenu onSingle={() => setShowCreateTask(true)} clientId={client.id} />}
+          <DropMenu label={`More for ${client.name}`} width="w-48" className="max-sm:ml-auto" items={[
+            { label: 'Edit details', icon: Pencil, onClick: () => setShowEdit(true) },
+            !archived && { label: 'Archive', icon: Archive, onClick: () => setStatus('archived') },
+            'line', { label: 'Delete client', icon: Trash2, danger: true, onClick: handleDelete }
+          ]} />
         </div>
-      </div>
+      </header>
 
-      <div className="panel overflow-hidden grid grid-cols-2 sm:flex">
-        {[
-          ['Open', client.stats.active, 'text-ink'],
-          ['Awaiting review', client.stats.inReview, 'text-[#8A5A08]'],
-          ['Delivered', client.stats.finished, 'text-[#22663E]'],
-          ['Overdue', client.stats.overdue, client.stats.overdue ? 'text-signal-600' : 'text-mute'],
-          ['Next due', client.stats.nextDeadline ? format(new Date(client.stats.nextDeadline), 'd MMM') : '—', 'text-ink']
-        ].map(([label, value, tone]) => (
-          <div key={label} className="sm:flex-1 px-4 py-3 border-line border-b sm:border-b-0 even:border-l sm:even:border-l-0 sm:border-r sm:last:border-r-0 last:odd:col-span-2 last:border-b-0">
-            <div className="eyebrow">{label}</div>
-            <div className={`font-display text-[26px] leading-none mt-2 font-semibold num ${tone}`}>{value}</div>
-          </div>
-        ))}
-      </div>
+      <SlideTabs label={client.name} className="mt-5 mb-5" value={tab} onChange={setTab} tabs={[
+        { id: 'overview', label: 'Overview' }, { id: 'work', label: 'Work', count: open.length },
+        { id: 'files', label: 'Files', count: files.length }, { id: 'billing', label: 'Billing' }
+      ]} />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="space-y-4">
-          <section className="panel p-5">
-            <h2 className="font-display text-[16px] font-semibold text-ink mb-3">Client details</h2>
-            <DetailRow icon={User} label="Contact">{client.contactName || '—'}</DetailRow>
-            <DetailRow icon={Mail} label="Email">
-              {client.contactEmail ? <a className="text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink" href={`mailto:${client.contactEmail}`}>{client.contactEmail}</a> : '—'}
-            </DetailRow>
-            <DetailRow icon={Phone} label="Phone">
-              {client.contactPhone ? <a className="text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink" href={`tel:${client.contactPhone.replace(/[^\d+]/g, '')}`}>{client.contactPhone}</a> : '—'}
-            </DetailRow>
-            <DetailRow icon={Globe} label="Website">
-              {website ? <a className="text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink" href={website} target="_blank" rel="noopener noreferrer">{client.website.replace(/^https?:\/\//, '')}</a> : '—'}
-            </DetailRow>
-          </section>
-
-          <section className="panel p-5">
-            <h2 className="font-display text-[16px] font-semibold text-ink mb-3">Social platforms</h2>
-            {socials.length === 0 ? (
-              <p className="text-[11px] text-[#A29A89]">None added yet. Use Edit to add them.</p>
-            ) : (
-              <ul className="space-y-1.5">
-                {socials.map(({ key, label, icon: Icon }) => {
-                  const href = socialHref(key, client.socials[key]);
-                  return (
-                    <li key={key} className="flex items-center gap-2 text-xs">
-                      <Icon className="w-3.5 h-3.5 text-[#6F6758]" />
-                      <span className="text-[#6F6758] w-20 flex-shrink-0">{label}</span>
-                      {href ? (
-                        <a href={href} target="_blank" rel="noopener noreferrer" className="text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink truncate inline-flex items-center gap-1">
-                          {client.socials[key].replace(/^https?:\/\/(www\.)?/, '')}
-                          <ExternalLink className="w-3 h-3 flex-shrink-0" />
-                        </a>
-                      ) : (
-                        <span className="truncate">{client.socials[key]}</span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-
-          <section className="panel p-5">
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <h2 className="font-display text-[16px] font-semibold text-ink">Files &amp; scripts</h2>
-              <div className="flex items-center gap-1">
-                {client.status !== 'archived' && (
-                  <button onClick={() => setAddFiles({ mode: 'upload', files: [] })} className="text-[11.5px] font-medium px-2 py-1 rounded-md border border-line hover:border-ink/40 text-ink">
-                    Add files
-                  </button>
-                )}
-                <Link to={`/files?client=${client.id}`} className="text-[11.5px] font-medium px-2 py-1 rounded-md text-mute hover:text-ink">
-                  All →
-                </Link>
-              </div>
-            </div>
-            {client.status !== 'archived' && (
-              <label
-                onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={onDrop}
-                className={`mb-3 flex flex-col items-center justify-center gap-1 text-center px-3 py-5 rounded-xl border-2 border-dashed cursor-pointer transition-colors ${
-                  isDragging ? 'border-signal-500 bg-signal-50' : 'border-line-strong hover:border-ink/40 bg-paper-2/50'
-                }`}
-              >
-                <input
-                  type="file"
-                  accept="application/pdf,.pdf"
-                  className="sr-only"
-                  aria-label="Drop or choose the client's script PDF"
-                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; takeScriptPdf(f); }}
-                />
-                {isUploading ? <Loader2 className="w-5 h-5 animate-spin text-mute" /> : <Upload className="w-5 h-5 text-mute" />}
-                <span className="text-[12.5px] font-medium text-ink">{isUploading ? 'Saving the PDF…' : "Drop the client's script PDF"}</span>
-                <span className="text-[11px] text-mute">Each script becomes a task you can check before creating. Other files (logos, footage, briefs) are filed here.</span>
-              </label>
-            )}
-            {files.length === 0 ? null : (
-              <ul className="space-y-1.5">
-                {files.slice(0, 6).map((file) => {
-                  const isLink = file.kind === 'link';
-                  const isPdf = !isLink && extOf(file.name) === 'pdf';
-                  return (
-                    <li key={file.id} className="p-2 rounded-lg border border-[#EEE9DE]">
-                      <button onClick={() => openFile(file)} className="flex items-center gap-2.5 text-left w-full group">
-                        <FileTile file={file} size="sm" />
-                        <span className="min-w-0">
-                          <span className="block text-xs font-medium text-[#17140F] group-hover:underline underline-offset-2 truncate">{file.name}</span>
-                          <span className="block text-[10px] text-[#A29A89] truncate">
-                            {[categoryLabel(file.category), isLink ? linkProvider(file.url) : formatFileSize(file.size), file.uploadedByName, format(new Date(file.uploadedAt), 'dd MMM')].filter(Boolean).join(' · ')}
-                          </span>
-                        </span>
-                      </button>
-                      <div className="flex items-center gap-3 mt-1.5 pl-[42px] text-[11px]">
-                        {client.status !== 'archived' && isPdf && (
-                          <Link
-                            to={`/tasks/bulk?clientId=${client.id}&fileId=${file.id}&fileName=${encodeURIComponent(file.name)}`}
-                            className="inline-flex items-center gap-1 font-medium text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink"
-                          >
-                            <Wand2 className="w-3 h-3" /> Create tasks
-                          </Link>
-                        )}
-                        <button onClick={() => openFile(file)} className="text-[#6F6758] hover:text-ink">Open</button>
-                        {file.canEdit !== false && (fileToDelete === file.id ? (
-                          <>
-                            <button onClick={() => handleDeleteFile(file)} className="font-semibold text-red-600 hover:underline">Confirm delete</button>
-                            <button onClick={() => setFileToDelete(null)} className="text-[#6F6758]">Cancel</button>
-                          </>
-                        ) : (
-                          <button onClick={() => setFileToDelete(file.id)} className="text-[#6F6758] hover:text-red-600">Delete</button>
-                        ))}
-                      </div>
-                    </li>
-                  );
-                })}
-                {files.length > 6 && (
-                  <li>
-                    <Link to={`/files?client=${client.id}`} className="block text-center text-[11.5px] font-medium text-ink py-1.5 hover:underline">
-                      See all {files.length} files
-                    </Link>
-                  </li>
-                )}
-              </ul>
-            )}
-            {addFiles && (
-              <AddFilesModal
-                initialMode={addFiles.mode}
-                initialFiles={addFiles.files}
-                clients={[{ id: client.id, name: client.name }]}
-                defaultClientId={client.id}
-                onClose={() => setAddFiles(null)}
-                onAdded={(added) => { toastRef.current(added.length === 1 ? `${added[0].name} added` : `${added.length} files added`, 'success'); load(); }}
-              />
-            )}
-          </section>
-
-          {client.notes && (
-            <section className="panel p-5">
-              <h2 className="font-display text-[16px] font-semibold text-ink mb-3">Notes</h2>
-              <p className="text-xs text-[#3D372D] whitespace-pre-wrap leading-relaxed">{client.notes}</p>
-            </section>
-          )}
-        </div>
-
-        <div className="lg:col-span-2 space-y-4 order-first lg:order-none">
-          <section className="panel p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
-              <div>
-                <h2 className="font-display text-[17px] font-semibold">Retainer · {format(new Date(), 'MMMM')}</h2>
-                <p className="text-[12px] text-mute">
-                  {client.monthlyTarget
-                    ? `${client.monthlyTarget} pieces a month. The red line is where you should be by today.`
-                    : 'Set how many pieces you owe this client each month, and see at a glance if you are falling behind.'}
-                </p>
-              </div>
-              {(() => {
-                const r = retainerState(client.month);
-                if (!client.monthlyTarget) {
-                  return <button onClick={() => setShowEdit(true)} className="btn-line">Set monthly retainer</button>;
-                }
-                if (r?.unbriefed > 0 && client.status !== 'archived') {
-                  return (
-                    <Link to={`/tasks/bulk?clientId=${client.id}&count=${r.unbriefed}`} className="btn-ink">
-                      Brief the remaining {r.unbriefed}
-                    </Link>
-                  );
-                }
-                return null;
-              })()}
-            </div>
-            {client.monthlyTarget > 0 && <RetainerStrip month={client.month} />}
-          </section>
-
-          <ClientBilling clientId={client.id} toast={(msg, kind) => toastRef.current(msg, kind)} />
-
-          <section className="panel p-5">
-            <h2 className="font-display text-[16px] font-semibold text-ink mb-3">Who's working on {client.name}</h2>
-            {client.team.length === 0 ? (
-              <p className="text-[11px] text-[#A29A89]">No one yet. Tasks you create for this client will show their assignees here.</p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {client.team.map((m) => (
-                  <div key={m.id} className="flex items-center gap-2.5 p-2 rounded border border-[#EEE9DE]">
-                    <Avatar name={m.name} src={m.avatarUrl} size={32} />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-[#17140F] truncate">{m.name}</div>
-                      <div className="text-[11px] text-[#6F6758] truncate">{m.title || DEPARTMENTS[m.department]?.label || ''}</div>
+      {tab === 'overview' && (
+        <div className="grid lg:grid-cols-[1.6fr_1fr] gap-4 items-start">
+          <div className="space-y-4 min-w-0">
+            <Card>
+              {r ? (
+                <>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-body font-normal tracking-normal text-mute">Delivered in {format(new Date(), 'MMMM')}</h2>
+                      <p className="mt-1 num text-[40px] leading-[46px] font-semibold tracking-[-0.035em]">{r.delivered} <span className="text-mute">of {r.target}</span></p>
                     </div>
-                    <div className="text-right text-[11px]">
-                      <div className="font-semibold text-brand-dark">{m.activeTasks} active</div>
-                      <div className="text-[#A29A89]">{m.totalTasks} total</div>
-                    </div>
+                    {r.unbriefed > 0 && !archived && <Link to={`/tasks/bulk?clientId=${client.id}&count=${r.unbriefed}`} className="btn-line">Brief {r.unbriefed === 1 ? 'the last one' : `the other ${r.unbriefed}`}</Link>}
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="bg-card rounded-md border border-[#E3DCCD] overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
-              <h2 className="font-display text-[16px] font-semibold text-ink">Work for {client.name}</h2>
-              <Link to={`/tasks?clientId=${client.id}`} className="text-[11px] text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink">Open in Tasks</Link>
-            </div>
-            <div className="flex gap-1 px-4 pt-2 border-b border-[#E3DCCD] overflow-x-auto">
-              {TABS.map((t) => {
-                const count = tasks.filter(t.match).length;
-                return (
-                  <button
-                    key={t.id}
-                    onClick={() => setTab(t.id)}
-                    className={`px-2.5 py-2 text-xs font-medium border-b-2 -mb-px whitespace-nowrap ${tab === t.id ? 'border-brand-dark text-brand-dark' : 'border-transparent text-[#6F6758] hover:text-[#17140F]'}`}
-                  >
-                    {t.label} <span className="ml-1 text-[10px] text-[#A29A89]">{count}</span>
-                  </button>
-                );
-              })}
-            </div>
-            {shown.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[#A29A89]">No tasks here.</div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[640px] text-left text-[12.5px]">
-                  <thead className="bg-[#F7F6F3] text-[11px] font-semibold text-[#6F6758] uppercase tracking-wider">
-                    <tr>
-                      <th className="py-2 px-4 min-w-[220px]">Task</th>
-                      <th className="py-2 px-3">Assignee</th>
-                      <th className="py-2 px-3">Priority</th>
-                      <th className="py-2 px-3">Status</th>
-                      <th className="py-2 px-3">Due</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#EEE9DE]">
-                    {shown.map((t) => {
-                      const due = t.deadline ? new Date(t.deadline) : null;
-                      const late = due && t.status !== 'finished' && isPast(due) && !isToday(due);
-                      return (
-                        <tr key={t.id} onClick={() => setSelectedTask(t)} className="hover:bg-[#F8F5EE] cursor-pointer">
-                          <td className="py-2.5 px-4">
-                            <div className="font-semibold text-[#17140F]">{t.title}</div>
-                            <div className="text-[11px] text-[#6F6758]">{DEPARTMENTS[t.type]?.label}</div>
-                          </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">{userById(t.assignedTo)?.name || '—'}</td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">{formatUrgencyDot(t.urgency)}</td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">{formatStatusBadge(t.status)}</td>
-                          <td className={`py-2.5 px-3 whitespace-nowrap ${late ? 'text-red-600 font-semibold' : 'text-[#6F6758]'}`}>
-                            {due ? format(due, 'dd MMM yyyy') : '—'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+                  <div className="mt-4"><MonthStrip month={client.month} bare /></div>
+                  <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-1.5 text-body text-mute">
+                    {[['bg-purple-bright', 'delivered', r.delivered], ['bg-purple/45', 'in the works', r.open], ['bg-ink/10', 'not briefed yet', r.unbriefed]].map(([dot, label, n]) => <li key={label} className="inline-flex items-center gap-2"><span className={`w-2.5 h-2.5 rounded-[3px] ${dot}`} aria-hidden="true" /><span><span className="num font-semibold text-ink">{n}</span> {label}</span></li>)}
+                  </ul>
+                </>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-body text-mute max-w-[46ch]"><span className="block text-read font-semibold text-ink">No monthly target</span>Set how many pieces you owe them a month, and you’ll see if you’re falling behind.</p>
+                  <button type="button" onClick={() => setShowEdit(true)} className="btn-line">Set a target</button>
+                </div>
+              )}
+            </Card>
+            <Card title="Next up" action={open.length > 5 && <button type="button" onClick={() => setTab('work')} className="btn-quiet btn-sm">All {open.length}</button>}>
+              {open.length ? <TaskList tasks={open.slice(0, 5)} person={person} onOpen={setSelectedTask} /> : <p className="text-body text-mute">No open work. New tasks for {client.name} show up here.</p>}
+            </Card>
+          </div>
+          <div className="space-y-4 min-w-0">
+            <Card title="Contact" action={<button type="button" onClick={() => setShowEdit(true)} className="btn-quiet btn-sm -mr-2">Edit</button>}>
+              {contact.length ? (
+                <ul className="-my-1.5">
+                  {contact.map(([Icon, text, href, out], i) => (
+                    <li key={i} className="flex items-center gap-3 min-h-9 text-body"><Icon className="w-4 h-4 text-mute shrink-0" aria-hidden="true" />
+                      {href ? <a href={href} {...(out ? { target: '_blank', rel: 'noopener noreferrer' } : {})} className="truncate text-ink hover:text-purple-deep hover:underline underline-offset-2">{text}</a> : <span className="truncate">{text}</span>}
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-body text-mute">Add who to call, their email and social accounts.</p>}
+            </Card>
+            <Card title="Working on it">
+              {client.team.length ? (
+                <ul className="-my-1">
+                  {client.team.map((m) => (
+                    <li key={m.id} className="flex items-center gap-3 py-1.5"><Avatar name={m.name} src={m.avatarUrl} size={32} />
+                      <span className="min-w-0 flex-1"><span className="block truncate text-body font-semibold">{m.name}</span><span className="block truncate text-small text-mute">{m.title || DEPARTMENTS[m.department]?.label || ''}</span></span>
+                      <span className="num text-small text-mute whitespace-nowrap">{m.activeTasks} open of {m.totalTasks}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-body text-mute">Nobody yet. People show up when you give them a task.</p>}
+            </Card>
+            {client.notes && <Card title="Notes"><p className="text-read whitespace-pre-wrap break-words">{client.notes}</p></Card>}
+          </div>
         </div>
-      </div>
-
-      {showEdit && <ClientFormModal client={client} onClose={() => setShowEdit(false)} onSaved={load} />}
-
-      <TaskCreateModal
-        isOpen={showCreateTask}
-        onClose={() => setShowCreateTask(false)}
-        onTaskCreated={load}
-        defaultClientId={client.id}
-      />
-
-      {selectedTask && (
-        <TaskDetailModal
-          isOpen={!!selectedTask}
-          onClose={() => setSelectedTask(null)}
-          task={selectedTask}
-          assignee={userById(selectedTask.assignedTo)}
-          manager={userById(selectedTask.managerId)}
-          onTaskUpdated={(updated) => { setSelectedTask(updated); load(); }}
-          onTaskDeleted={() => { setSelectedTask(null); load(); }}
-        />
       )}
 
-      {confirmDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/30 backdrop-blur-[2px]">
-          <div className="bg-card rounded-md max-w-sm w-full p-5 border border-[#E3DCCD] shadow-lg">
-            <h3 className="text-sm font-bold text-[#17140F]">Delete {client.name}?</h3>
-            <p className="text-xs text-[#6F6758] mt-2 leading-relaxed">
-              The client, its details{files.length ? ` and its ${files.length} uploaded file${files.length === 1 ? '' : 's'}` : ''} will be removed for good.
-              {tasks.length > 0 && (
-                <span className="block mt-2 text-amber-800">
-                  <AlertCircle className="inline w-3.5 h-3.5 mr-1 -mt-0.5" />
-                  Its {tasks.length} task{tasks.length === 1 ? '' : 's'} will stay, without a client. To keep the history, set the status to Archived instead.
-                </span>
-              )}
-            </p>
-            <div className="flex justify-end gap-2 mt-4">
-              <button onClick={() => setConfirmDelete(false)} className="px-3 py-1.5 text-xs text-[#6F6758] bg-[#F7F6F3] hover:bg-gray-200/70 rounded">Cancel</button>
-              <button onClick={handleDelete} disabled={isDeleting} className="px-3 py-1.5 text-xs font-medium bg-red-600 hover:bg-red-700 text-white rounded disabled:opacity-60">
-                {isDeleting ? 'Deleting...' : 'Delete Client'}
-              </button>
+      {tab === 'work' && (
+        <Card>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <SlideTabs look="pill" label="Show" value={work} onChange={setWork} tabs={WORK.map((t) => ({ ...t, count: tasks.filter(t.match).length }))} />
+            <Link to={`/tasks?clientId=${client.id}`} className="btn-quiet btn-sm">Open in Tasks</Link>
+          </div>
+          {(() => {
+            const shown = (work === 'open' ? open : tasks).filter(WORK.find((t) => t.id === work).match);
+            return shown.length ? <TaskList tasks={shown} person={person} onOpen={setSelectedTask} /> : <p className="py-12 text-center text-body text-mute">Nothing here.</p>;
+          })()}
+        </Card>
+      )}
+
+      {tab === 'files' && (
+        <div className="space-y-4">
+          {!archived && (
+            <label onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }} onDragLeave={() => setIsDragging(false)} onDrop={onDrop}
+              className={cn('flex flex-col items-center justify-center gap-1 text-center px-6 py-9 rounded-2xl border-2 border-dashed cursor-pointer transition-colors focus-within:border-purple', isDragging ? 'border-purple bg-purple-soft' : 'border-line-strong hover:border-purple bg-ink-2')}>
+              <input type="file" accept="application/pdf,.pdf" className="sr-only" aria-label="Choose the client’s script PDF" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; takeScriptPdf(f); }} />
+              {isUploading ? <Loader2 className="w-6 h-6 animate-spin text-purple-deep" /> : <Upload className="w-6 h-6 text-purple-deep" aria-hidden="true" />}
+              <span className="mt-2 text-read font-semibold">{isUploading ? 'Saving the PDF…' : 'Drop their script PDF here'}</span>
+              <span className="text-body text-mute max-w-[52ch]">Each script in it becomes a task, which you check first. Other files are saved with the client.</span>
+            </label>
+          )}
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-section font-semibold">{files.length ? 'Newest files' : 'No files yet'}</h2>
+            <div className="flex items-center gap-2">
+              {files.length > 0 && <Link to={`/files?client=${client.id}`} className="btn-quiet btn-sm">All files and folders</Link>}
+              {!archived && <button type="button" onClick={() => setAddFiles({ mode: 'upload', files: [] })} className="btn-line btn-sm"><Plus className="w-4 h-4" /> Add files</button>}
             </div>
           </div>
+          {files.length > 0 && (
+            <ul className={CARD_GRID}>
+              {files.slice(0, 12).map((f) => (
+                <li key={f.id} className="group relative rounded-xl bg-ink-3 hover:bg-ink-4 p-1.5 transition-colors">
+                  <button type="button" onClick={() => openFile(f)} className="block w-full text-left rounded-lg">
+                    <FileThumb file={f} className="aspect-square rounded-lg" />
+                    <span className="block px-2 pt-2.5 truncate text-body font-semibold text-ink">{f.name}</span>
+                    <span className="flex items-center h-9 pointer-coarse:h-10 pl-2 pr-10 text-small text-mute"><span className="truncate">{f.kind === 'link' ? linkProvider(f.url) : formatFileSize(f.size)}, {format(new Date(f.uploadedAt), 'd MMM')}</span></span>
+                  </button>
+                  <DropMenu label={`More for ${f.name}`} side="top" width="w-48" className="!absolute right-1 bottom-1" items={[
+                    !archived && extOf(f.name) === 'pdf' && f.kind !== 'link' && { label: 'Make tasks from it', icon: Wand2, onClick: () => navigate(`/tasks/bulk?clientId=${client.id}&fileId=${f.id}&fileName=${encodeURIComponent(f.name)}`) },
+                    { label: 'Open', icon: ExternalLink, onClick: () => openFile(f) },
+                    f.canEdit !== false && { label: 'Delete', icon: Trash2, danger: true, onClick: () => handleDeleteFile(f) }
+                  ]} />
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
+      )}
+
+      {tab === 'billing' && <ClientBilling clientId={client.id} toast={(msg, kind) => toastRef.current(msg, kind)} />}
+
+      {addFiles && (
+        <AddFilesModal initialMode={addFiles.mode} initialFiles={addFiles.files} clients={[{ id: client.id, name: client.name }]} defaultClientId={client.id} onClose={() => setAddFiles(null)}
+          onAdded={(added) => { toastRef.current(added.length === 1 ? `${added[0].name} added` : `${added.length} files added`, 'success'); load(); }} />
+      )}
+      {showEdit && <ClientFormModal client={client} onClose={() => setShowEdit(false)} onSaved={load} />}
+      <TaskCreateModal isOpen={showCreateTask} onClose={() => setShowCreateTask(false)} onTaskCreated={load} defaultClientId={client.id} />
+      {selectedTask && (
+        <TaskDetailModal isOpen onClose={() => setSelectedTask(null)} task={selectedTask} assignee={person(selectedTask.assignedTo)} manager={person(selectedTask.managerId)}
+          onTaskUpdated={(updated) => { setSelectedTask(updated); load(); }} onTaskDeleted={() => { setSelectedTask(null); load(); }} />
       )}
     </div>
   );
 };
+
+const TaskList = ({ tasks, person, onOpen }) => (
+  <ul className="-my-1.5">
+    {tasks.map((t) => {
+      const due = dueOf(t);
+      const who = person(t.assignedTo);
+      const status = getStatusConfig(t.status);
+      return (
+        <li key={t.id}>
+          <button type="button" onClick={() => onOpen(t)} className="w-full text-left flex items-center gap-3 min-h-14 -mx-2 px-2 w-[calc(100%+16px)] rounded-lg hover:bg-mist transition-colors">
+            <StatusMark status={t.status} size={18} />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2"><span className="truncate text-body font-semibold">{t.title}</span>{formatUrgencyDot(t.urgency)}</span>
+              <span className={`block truncate text-small ${status.badgeClass}`}>{status.label}</span>
+            </span>
+            <span title={who?.name}><Avatar name={who?.name || '?'} src={who?.avatarUrl} size={26} /><span className="sr-only">{who?.name || 'Nobody yet'}</span></span>
+            <span className={`num w-20 text-right text-small ${due.late ? 'text-bad font-semibold' : 'text-mute'}`}>{due.text}</span>
+          </button>
+        </li>
+      );
+    })}
+  </ul>
+);
 
 export default ClientDetailPage;

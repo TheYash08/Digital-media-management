@@ -1,33 +1,27 @@
 import React from 'react';
-import { useNotifications } from '../../context/NotificationContext';
 import { CheckCircle2, AlertCircle, Info, AlertTriangle } from 'lucide-react';
+import { useNotifications } from '../../context/NotificationContext';
+
+const ICONS = {
+  success: [CheckCircle2, 'text-purple-bright'],
+  error: [AlertCircle, 'text-[#FF9AA2]'],
+  warning: [AlertTriangle, 'text-[#F3C777]']
+};
 
 export const Toast = () => {
-  const { toastMessage } = useNotifications();
-
-  if (!toastMessage) return null;
-
-  const { message, type } = toastMessage;
-
-  const getIcon = () => {
-    switch (type) {
-      case 'success':
-        return <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />;
-      case 'error':
-        return <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0" />;
-      case 'warning':
-        return <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />;
-      default:
-        return <Info className="w-4 h-4 text-brand-dark flex-shrink-0" />;
-    }
-  };
-
+  const { toastMessage, hideToast } = useNotifications();
+  const [Icon, tint] = ICONS[toastMessage?.type] || [Info, 'text-purple-bright'];
   return (
-    <div className="fixed bottom-5 right-5 z-50 animate-fade-in max-w-sm">
-      <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-card border border-[#E3DCCD] rounded-md shadow-md text-[#17140F] text-xs font-medium">
-        {getIcon()}
-        <span className="flex-1">{message}</span>
-      </div>
+    <div className="fixed z-[80] inset-x-4 bottom-24 lg:bottom-6 flex justify-center pointer-events-none" role="status" aria-live="polite">
+      {toastMessage && (
+        <div key={toastMessage.id} className="dark flex items-center gap-2.5 px-4 min-h-11 py-2.5 rounded-full bg-ink text-white text-body shadow-modal ring-1 ring-white/10 animate-slide-up max-w-md">
+          <Icon className={`w-[18px] h-[18px] shrink-0 ${tint}`} aria-hidden="true" />
+          <span>{toastMessage.message}</span>
+          {toastMessage.action && (
+            <button type="button" onClick={() => { hideToast(); toastMessage.action.onClick(); }} className="pointer-events-auto -mr-2 px-2.5 h-8 rounded-full font-semibold text-purple-bright hover:text-white hover:bg-white/10">{toastMessage.action.label}</button>
+          )}
+        </div>
+      )}
     </div>
   );
 };

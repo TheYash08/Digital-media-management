@@ -1,10 +1,11 @@
 const router = require("../utils/asyncRouter")();
+const { asSystem } = require('../db/pool');
 const db = require('../services/db');
 const { generateToken } = require('../config/jwt');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const { loginRateLimit, accountLoginRateLimit, passwordChangeRateLimit, signupRateLimit } = require('../middleware/loginRateLimit');
 const { MAX_PASSWORD, checkPassword, hashPassword, verifyPassword } = require('../services/passwords');
-const { validateSignup, validateProfile, createMember } = require('../services/members');
+const { validateSignup, validateProfile, createOwner } = require('../services/members');
 
 // POST /api/auth/login
 // The quick demo IDs shown on the sign-in page are shortcuts for real team members,
@@ -13,6 +14,14 @@ const DEMO_LOGIN_ALIASES = {
   emp123: 'user_emp_01',
   mgr123: 'user_mgr_01',
   owner123: 'user_owner_01'
+};
+
+// Everyone knows these accounts' password, so nobody may change it or the email:
+// one visitor could otherwise lock the demo for all the others.
+const DEMO_ACCOUNTS = new Set(Object.values(DEMO_LOGIN_ALIASES));
+const refuseForDemo = (req, res, next) => {
+  if (!DEMO_ACCOUNTS.has(req.user.id)) return next();
+  return res.status(403).json({ success: false, message: 'This is a shared demo account, so its sign-in details stay as they are. Sign up for your own.' });
 };
 
 // One message for every failed sign-in, so nobody can find out which emails
@@ -27,7 +36,7 @@ router.post('/login', loginRateLimit, accountLoginRateLimit, async (req, res) =>
   }
   if (password.length > MAX_PASSWORD) return res.status(401).json({ success: false, message: BAD_LOGIN });
 
-  const user = await db.getUserByIdOrEmail(DEMO_LOGIN_ALIASES[identifier.toLowerCase()] || identifier);
+  const user = await asSystem(() => db.getUserByIdOrEmail(DEMO_LOGIN_ALIASES[identifier.toLowerCase()] || identifier));
   // Always run the slow hash check, even without an account.
   const ok = await verifyPassword(password, user?.passwordHash);
   if (!user || !ok) return res.status(401).json({ success: false, message: BAD_LOGIN });
@@ -48,7 +57,7 @@ router.post('/signup', signupRateLimit, async (req, res) => {
   const { error, member } = validateSignup(req.body || {});
   if (error) return res.status(400).json({ success: false, message: error });
 
-  const result = await createMember(member);
+  const result = await createOwner(member);
   if (result.error) return res.status(result.status).json({ success: false, message: result.error });
 
   const { passwordHash, ...safeUserData } = result.user;
@@ -80,6 +89,9 @@ router.get('/me', authenticateToken, async (req, res) => {
 router.patch('/me', authenticateToken, async (req, res) => {
   const { error, profile } = validateProfile(req.body || {});
   if (error) return res.status(400).json({ success: false, message: error });
+  if (profile.email !== undefined && profile.email !== req.user.email.toLowerCase() && DEMO_ACCOUNTS.has(req.user.id)) {
+    return refuseForDemo(req, res);
+  }
   try {
     const user = await db.updateProfile(req.user.id, profile);
     if (!user) return res.status(404).json({ success: false, message: 'Account not found.' });
@@ -93,7 +105,7 @@ router.patch('/me', authenticateToken, async (req, res) => {
 
 // POST /api/auth/change-password  { currentPassword, newPassword }
 // Signs out every other session; the reply carries a fresh token for this one.
-router.post('/change-password', authenticateToken, passwordChangeRateLimit, async (req, res) => {
+router.post('/change-password', authenticateToken, refuseForDemo, passwordChangeRateLimit, async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};
   if (!await verifyPassword(currentPassword, req.user.passwordHash)) {
     return res.status(400).json({ success: false, message: 'Your current password is not right.' });

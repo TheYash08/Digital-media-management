@@ -31,10 +31,10 @@ describe('tasks', () => {
     expect((await owner.get(`/api/tasks/${id}`)).status).toBe(404);
   });
 
-  test('a task needs a title, a type and an active employee', async () => {
+  test('a task needs a title, a type and someone on the team', async () => {
     const owner = await as('owner');
     expect((await owner.post('/api/tasks').send(newTask({ title: '' }))).status).toBe(400);
-    expect((await owner.post('/api/tasks').send(newTask({ assignedTo: USERS.manager }))).status).toBe(400);
+    expect((await owner.post('/api/tasks').send(newTask({ assignedTo: 'user_nobody' }))).status).toBe(400);
   });
 
   test('the list pages and counts when asked', async () => {

@@ -1,3 +1,4 @@
+const { AsyncLocalStorage } = require('async_hooks');
 const { Pool } = require('pg');
 const dns = require('dns');
 const net = require('net');
@@ -87,31 +88,69 @@ const isTransient = (err) =>
 // A timed-out query may still have run, so only reads are retried after one.
 const isReadTimeout = (err, text) => /Query read timeout/i.test(err.message) && /^\s*(SELECT|WITH)\b/i.test(text);
 
-const query = async (text, params) => {
+// ---------- Whose data a query may touch ----------
+// Every query runs either inside one workspace or, for the few jobs that come
+// before a workspace is known (sign-in, opening a link) or serve all of them
+// (rate limits, the transcode worker), as the system. A query with neither
+// fails instead of returning everyone's data.
+const scope = new AsyncLocalStorage();
+const WORKSPACE_ID = /^ws_[A-Za-z0-9_]{1,60}$/;
+
+// Runs fn with every query inside it limited to this workspace.
+const inWorkspace = (workspaceId, fn) => {
+  if (!WORKSPACE_ID.test(workspaceId || '')) throw new Error('Not a workspace id.');
+  return scope.run({ workspaceId }, fn);
+};
+// Runs fn with access to every workspace. Keep what goes in here small.
+const asSystem = (fn) => scope.run({ system: true }, fn);
+
+const currentScope = () => {
+  const s = scope.getStore();
+  if (!s) throw new Error('A database query ran without a workspace. Wrap it in inWorkspace() or asSystem().');
+  return s;
+};
+// SET LOCAL lasts until the end of the transaction, so nothing carries over to
+// the next request on the same connection (also with Neon's pooler).
+const beginSql = (s) => (s.system ? 'BEGIN'
+  : `BEGIN; SET LOCAL ROLE velnox_app; SET LOCAL app.workspace_id = '${s.workspaceId}'`);
+
+const NOT_SENT = Symbol('commit not sent');
+const transaction = async (s, fn) => {
+  const client = await pool.connect().catch((err) => { err[NOT_SENT] = true; throw err; });
+  let broken;
+  let committing = false;
   try {
-    return await pool.query(text, params);
+    await client.query(beginSql(s));
+    const result = await fn(client);
+    committing = true;
+    await client.query('COMMIT');
+    return result;
   } catch (err) {
-    if (!isTransient(err) && !isReadTimeout(err, text)) throw err;
+    if (!committing) err[NOT_SENT] = true;
+    // If even ROLLBACK fails the connection is unusable: throw it away.
+    await client.query('ROLLBACK').catch((e) => { broken = e; });
+    throw err;
+  } finally {
+    client.release(broken);
+  }
+};
+
+const query = async (text, params) => {
+  const s = currentScope();
+  const run = () => (s.system ? pool.query(text, params) : transaction(s, (client) => client.query(text, params)));
+  try {
+    return await run();
+  } catch (err) {
+    // Never repeat a write whose COMMIT may have gone through.
+    const safe = s.system || err[NOT_SENT] || /^\s*SELECT\b/i.test(text);
+    if (!safe || (!isTransient(err) && !isReadTimeout(err, text))) throw err;
     console.warn('Retrying query after transient database error:', err.code || err.message);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    return pool.query(text, params);
+    return run();
   }
 };
 
 // Runs fn(client) inside BEGIN/COMMIT; rolls back if fn throws.
-const withTransaction = async (fn) => {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const result = await fn(client);
-    await client.query('COMMIT');
-    return result;
-  } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw err;
-  } finally {
-    client.release();
-  }
-};
+const withTransaction = async (fn) => transaction(currentScope(), fn);
 
-module.exports = { pool, query, withTransaction };
+module.exports = { pool, query, withTransaction, inWorkspace, asSystem };

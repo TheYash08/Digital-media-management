@@ -30,11 +30,11 @@ export const RunningTimer = () => {
     }
   };
   return (
-    <div className="hidden sm:inline-flex items-center gap-2 pl-2.5 pr-1 py-1 rounded-full bg-signal-50 border border-signal-500/40 text-[11.5px] max-w-[260px]" role="status">
-      <span className="w-2 h-2 rounded-full bg-signal-500 animate-pulse" aria-hidden="true" />
+    <div className="hidden sm:inline-flex items-center gap-2 pl-3 pr-1 py-1 rounded-full bg-purple-soft text-tiny max-w-[260px]" role="status">
+      <span className="w-2 h-2 rounded-full bg-purple animate-pulse" aria-hidden="true" />
       <span className="truncate text-ink">{running.taskTitle}</span>
       <span className="num font-semibold text-ink">{formatMinutes(elapsed)}</span>
-      <button onClick={stop} aria-label="Stop timer" className="p-1 rounded-full bg-signal-600 text-white hover:bg-signal-700"><Square className="w-2.5 h-2.5" /></button>
+      <button onClick={stop} aria-label="Stop timer" className="p-1 rounded-full bg-purple text-white hover:bg-[#6D28D9]"><Square className="w-2.5 h-2.5" /></button>
     </div>
   );
 };

@@ -1,331 +1,148 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { CircleCheckBig, Clock, Link2, Search, UserMinus, UserPlus, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useNavigate } from 'react-router-dom';
-import userService, { inviteService, inviteLink } from '../../services/userService';
-import { 
-  Users, 
-  ArrowRight,
-  ShieldCheck,
-  Search,
-  UserPlus,
-  Trash2,
-  Link2,
-  X
-} from 'lucide-react';
-import { AddMemberModal, RemoveMemberModal, InviteLinkBox } from '../../components/team/AddMemberModal';
 import { useNotifications } from '../../context/NotificationContext';
+import userService, { inviteService, inviteLink } from '../../services/userService';
+import { AddMemberModal, InviteLinkBox, RemoveMemberModal } from '../../components/team/AddMemberModal';
+import { Card, Problem, Waiting } from '../../components/common/kit';
+import { Dialog, confirmDialog } from '../../components/ui/dialog';
+import { DropMenu } from '../../components/ui/menu';
+import SlideTabs from '../../components/ui/tabs';
+import Avatar from '../../components/common/Avatar';
+import { DEPARTMENTS } from '../../utils/formatters';
+import { roleLabel } from '../../utils/roles';
 
-const inviteRoleLabel = (i) => (i.role === 'manager' ? 'Manager' : (i.title || 'Editor / designer'));
 const daysLeft = (iso) => Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000));
+const jobOf = (m) => m.title || (m.role === 'employee' ? DEPARTMENTS[m.department]?.label || 'Team member' : roleLabel(m.role));
+
+// One person: who they are, how full their week is, and the way to their work.
+const PersonCard = ({ person, most, menu }) => {
+  const { active = 0, overdue = 0, review = 0 } = person.taskStats || {};
+  const member = person.role === 'employee';
+  return (
+    <li className="relative rounded-2xl bg-ink-3 p-5 flex flex-col">
+      <div className="flex items-start gap-3.5 pr-8">
+        <Avatar name={person.name} src={person.avatarUrl} size={52} />
+        <div className="min-w-0 pt-0.5">
+          <p className="text-read font-semibold text-ink break-words">{person.name}</p>
+          <p className="text-body text-mute truncate">{jobOf(person)}</p>
+        </div>
+      </div>
+      {member ? (
+        <Link to={`/tasks?search=${encodeURIComponent(person.name)}`} className="group/work mt-5 block rounded-lg">
+          <span className="flex items-baseline justify-between gap-2 text-body"><span className="text-ink group-hover/work:underline underline-offset-2">{active ? `${active} open task${active === 1 ? '' : 's'}` : 'Free for new work'}</span>{overdue > 0 ? <span className="text-small font-semibold text-bad">{overdue} late</span> : review > 0 && <span className="text-small text-mute">{review} to approve</span>}</span>
+          <span className="mt-2 block h-1.5 rounded-full bg-ink/10 overflow-hidden" aria-hidden="true"><span className="block h-full rounded-full bg-purple-bright" style={{ width: `${(active / most) * 100}%` }} /></span>
+        </Link>
+      ) : <p className="mt-5 text-body text-mute">{person.role === 'owner' ? 'Runs the agency' : 'Assigns and approves work'}</p>}
+      {person.email && <a href={`mailto:${person.email}`} className="mt-4 block truncate text-small text-mute hover:text-ink">{person.email}</a>}
+      {menu && <DropMenu label={`More for ${person.name}`} items={menu} width="w-52" className="!absolute right-2.5 top-3" />}
+    </li>
+  );
+};
 
 export const TeamPage = () => {
   const { user, isOwner } = useAuth();
   const navigate = useNavigate();
-  const [teamData, setTeamData] = useState(null);
-  const [selectedDept, setSelectedDept] = useState('all');
+  const { showToast } = useNotifications();
+  const [team, setTeam] = useState(null);
+  const [error, setError] = useState('');
+  const [group, setGroup] = useState('all');
   const [search, setSearch] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [memberToRemove, setMemberToRemove] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState(null);
   const [invites, setInvites] = useState([]);
   const [renewed, setRenewed] = useState(null); // { name, link } after "New link"
-  const { showToast } = useNotifications();
 
   const loadInvites = async () => {
     if (!isOwner) return;
-    try {
-      const res = await inviteService.list();
-      if (res.success) setInvites(res.invites);
-    } catch (err) {
-      console.error('Failed to load invites:', err);
-    }
+    try { const res = await inviteService.list(); if (res.success) setInvites(res.invites); } catch { /* the team still shows */ }
   };
+  const load = async () => {
+    loadInvites();
+    try { setTeam(await userService.getTeam()); setError(''); } catch (err) { setError(err.message || 'The team did not load.'); }
+  };
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const renewInvite = async (invite) => {
+  const renew = async (inv) => {
     try {
-      const res = await inviteService.renew(invite.id);
+      const res = await inviteService.renew(inv.id);
       setRenewed({ name: res.invite.name, link: inviteLink(res.token) });
       loadInvites();
-    } catch (err) {
-      showToast(err.message || 'Could not make a new link', 'error');
-    }
+    } catch (err) { showToast(err.message || 'The new link was not made', 'error'); }
+  };
+  const cancel = async (inv) => {
+    if (!(await confirmDialog({ title: `Cancel ${inv.name}’s invite?`, body: 'Their link stops working. You can invite them again later.', action: 'Cancel invite', cancel: 'Keep it', danger: true }))) return;
+    try { const res = await inviteService.cancel(inv.id); showToast(res.message || 'Invite cancelled', 'success'); loadInvites(); } catch (err) { showToast(err.message || 'The invite was not cancelled', 'error'); }
   };
 
-  const cancelInvite = async (invite) => {
-    try {
-      const res = await inviteService.cancel(invite.id);
-      showToast(res.message || 'Invite cancelled', 'success');
-      loadInvites();
-    } catch (err) {
-      showToast(err.message || 'Could not cancel the invite', 'error');
-    }
-  };
+  if (!team) return error ? <Problem message={error} onRetry={load} /> : <Waiting rows={3} />;
 
-  const loadTeam = async () => {
-    loadInvites();
-    try {
-      const res = await userService.getTeam();
-      if (res.success) setTeamData(res);
-    } catch (err) {
-      console.error('Failed to load team data:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadTeam();
-  }, []);
-
-  if (isLoading || !teamData) {
-    return (
-      <div className="bg-card border border-[#E3DCCD] rounded-md p-6 space-y-3">
-        <div className="h-6 bg-[#F7F6F3] rounded animate-pulse w-48" />
-        <div className="h-10 bg-[#F7F6F3] rounded animate-pulse" />
-        <div className="h-10 bg-[#F7F6F3] rounded animate-pulse" />
-      </div>
-    );
-  }
-
-  const { owners, managers, employees } = teamData;
-  const allMembers = [
-    ...(owners || []).map(o => ({ ...o, category: 'Leadership', roleLabel: 'Agency Owner' })),
-    ...(managers || []).map(m => ({ ...m, category: 'Management', roleLabel: 'Project Leader' })),
-    ...(employees || []).map(e => ({ ...e, category: 'Creative Unit', roleLabel: e.title || e.department }))
-  ];
-
-  const filteredMembers = allMembers.filter(member => {
-    if (selectedDept !== 'all') {
-      if (selectedDept === 'leadership' && member.role !== 'owner') return false;
-      if (selectedDept === 'management' && member.role !== 'manager') return false;
-      if (['video_editing', 'graphic_design', 'motion_graphics'].includes(selectedDept) && member.department !== selectedDept) return false;
-    }
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      return member.name.toLowerCase().includes(q) || (member.email && member.email.toLowerCase().includes(q)) || (member.title && member.title.toLowerCase().includes(q));
-    }
-    return true;
-  });
+  const owners = team.owners || [];
+  const managers = team.managers || [];
+  const all = [...owners, ...managers, ...(team.employees || [])];
+  const most = Math.max(5, ...all.map((m) => m.taskStats?.active || 0));
+  const groups = [
+    { id: 'all', label: 'Everyone' },
+    { id: 'lead', label: 'Leads', match: (m) => m.role !== 'employee' },
+    ...['video_editing', 'graphic_design', 'motion_graphics'].map((d) => ({ id: d, label: { video_editing: 'Editors', graphic_design: 'Designers', motion_graphics: 'Motion' }[d], match: (m) => m.role === 'employee' && m.department === d }))
+  ].filter((g) => !g.match || all.some(g.match));
+  const q = search.trim().toLowerCase();
+  const match = groups.find((g) => g.id === group)?.match;
+  const shown = all.filter((m) => (!match || match(m)) && (!q || `${m.name} ${m.email || ''} ${jobOf(m)}`.toLowerCase().includes(q)));
 
   return (
-    <div className="space-y-4">
-      
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5">
-        <div>
-          <h1 className="page-title">Team Directory</h1>
-          <p className="text-xs text-[#6F6758] mt-0.5">
-            Overview of team members, departments, and active workloads
-          </p>
-        </div>
+    <div>
+      <header className="flex items-center justify-between gap-3">
+        <h1 className="page-title">Team</h1>
+        {isOwner && <button type="button" onClick={() => setAdding(true)} className="btn-ink"><UserPlus className="w-4 h-4" /> Add member</button>}
+      </header>
 
-        <div className="flex items-center gap-3">
-          <div className="text-xs font-medium text-[#6F6758]">
-            Total Team: <strong className="text-[#17140F]">{allMembers.length} members</strong>
-          </div>
-          {isOwner && (
-            <button
-              onClick={() => setShowAddModal(true)}
-              className="px-3 py-1.5 text-xs font-medium text-white bg-brand-dark hover:bg-[#000000] rounded inline-flex items-center gap-1.5 transition"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Add Member</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Invites waiting to be accepted */}
       {isOwner && invites.length > 0 && (
-        <div className="bg-card rounded-xl border border-line overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-[#E3DCCD] bg-[#F7F6F3] flex items-center gap-2">
-            <Link2 className="w-3.5 h-3.5 text-[#6F6758]" />
-            <span className="text-xs font-semibold text-[#17140F]">Invited, not joined yet</span>
-            <span className="text-[11px] text-[#6F6758]">({invites.length})</span>
-          </div>
-          <ul className="divide-y divide-[#E3DCCD]">
-            {invites.map((inv) => (
-              <li key={inv.id} className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                <div className="min-w-0">
-                  <div className="font-semibold text-[#17140F] truncate">{inv.name}</div>
-                  <div className="text-[11px] text-[#6F6758] truncate">
-                    {inv.email} · {inviteRoleLabel(inv)} ·{' '}
-                    {inv.expired
-                      ? <span className="text-amber-800">link expired</span>
-                      : `link works ${daysLeft(inv.expiresAt)} more day${daysLeft(inv.expiresAt) === 1 ? '' : 's'}`}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 flex-shrink-0">
-                  <button
-                    onClick={() => renewInvite(inv)}
-                    className="px-2.5 py-1 text-xs font-medium text-brand-dark bg-[#F0EADF] hover:bg-brand-light/30 rounded transition inline-flex items-center gap-1"
-                  >
-                    <Link2 className="w-3 h-3" />
-                    <span>New link</span>
-                  </button>
-                  <button
-                    onClick={() => cancelInvite(inv)}
-                    aria-label={`Cancel invite for ${inv.name}`}
-                    className="px-2 py-1 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded transition inline-flex items-center gap-1"
-                  >
-                    <X className="w-3 h-3" />
-                    <span>Cancel</span>
-                  </button>
-                </div>
-              </li>
-            ))}
+        <Card title="Waiting to join" className="mt-5">
+          <ul className="divide-y divide-line -my-3">
+            {invites.map((inv) => {
+              const left = daysLeft(inv.expiresAt);
+              return (
+                <li key={inv.id} className="py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <Avatar name={inv.name} size={36} />
+                  <span className="min-w-0 flex-1 basis-40">
+                    <span className="block truncate text-body font-semibold">{inv.name}</span>
+                    <span className="block truncate text-small text-mute">{inv.role === 'manager' ? 'Project Leader' : inv.title || 'Editor or designer'}, {inv.email}</span>
+                  </span>
+                  <span className={`inline-flex items-center gap-1.5 text-small ${inv.expired ? 'text-warn font-semibold' : 'text-mute'}`}><Clock className="w-3.5 h-3.5" aria-hidden="true" />{inv.expired ? 'Link expired' : `${left} day${left === 1 ? '' : 's'} left`}</span>
+                  <button type="button" onClick={() => renew(inv)} className="btn-line btn-sm"><Link2 className="w-4 h-4" /> New link</button>
+                  <button type="button" onClick={() => cancel(inv)} aria-label={`Cancel ${inv.name}’s invite`} className="btn-icon"><X className="w-4 h-4" /></button>
+                </li>
+              );
+            })}
           </ul>
-        </div>
+        </Card>
       )}
 
-      {/* Filter and Search Bar */}
-      <div className="bg-card p-3 rounded-xl border border-line flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 text-xs">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="w-3.5 h-3.5 text-[#6F6758] absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search team member by name or role..."
-            className="w-full text-xs pl-8 pr-3 py-1.5 bg-[#F7F6F3] border border-[#E3DCCD] rounded focus:outline-none focus:border-brand-dark focus:bg-card text-[#17140F]"
-          />
-        </div>
+      <div className="mt-4 mb-4 flex flex-wrap items-center gap-3 border-b border-line pb-3">
+        <SlideTabs look="pill" label="Show" tabs={groups} value={group} onChange={setGroup} className="max-w-full" />
+        <label className="sm:ml-auto relative w-full sm:w-60">
+          <span className="sr-only">Search the team</span>
+          <Search className="w-4 h-4 text-mute absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search the team" className="field !pl-9 !h-9 !rounded-full" />
+        </label>
+      </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
-          {[
-            { id: 'all', label: 'All' },
-            { id: 'leadership', label: 'Leadership' },
-            // A small agency run by the owner has no managers, so the filter would always be empty.
-            ...((managers || []).length ? [{ id: 'management', label: 'Project Leaders' }] : []),
-            { id: 'video_editing', label: 'Video Editors' },
-            { id: 'graphic_design', label: 'Designers' },
-            { id: 'motion_graphics', label: 'Motion Artists' }
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setSelectedDept(tab.id)}
-              className={`px-2.5 py-1 rounded font-medium text-xs transition whitespace-nowrap ${
-                selectedDept === tab.id
-                  ? 'bg-[#F0EADF] text-brand-dark font-semibold'
-                  : 'text-[#6F6758] hover:bg-gray-50 hover:text-[#17140F]'
-              }`}
-            >
-              {tab.label}
-            </button>
+      {shown.length ? (
+        <ul className="grid gap-3 sm:gap-4 sm:grid-cols-[repeat(auto-fill,minmax(256px,1fr))]" aria-label="Team">
+          {shown.map((m) => (
+            <PersonCard key={m.id} person={m} most={most} menu={[
+              m.role === 'employee' && { label: 'See their tasks', icon: CircleCheckBig, onClick: () => navigate(`/tasks?search=${encodeURIComponent(m.name)}`) },
+              isOwner && m.role !== 'owner' && { label: 'Remove from team', icon: UserMinus, danger: true, onClick: () => setRemoving(m) }
+            ]} />
           ))}
-        </div>
-      </div>
+        </ul>
+      ) : <p className="py-16 text-center text-body text-mute">Nobody matches. <button type="button" onClick={() => { setSearch(''); setGroup('all'); }} className="font-semibold text-purple-deep hover:underline">Show everyone</button></p>}
 
-      {/* Team Table */}
-      <div className="bg-card rounded-xl border border-line overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-[#17140F]">
-            <thead className="bg-[#F7F6F3] border-b border-[#E3DCCD] eyebrow">
-              <tr>
-                <th className="py-2.5 px-4 font-semibold">Name</th>
-                <th className="py-2.5 px-3 font-semibold">Role</th>
-                <th className="py-2.5 px-4 text-right font-semibold">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E3DCCD]">
-              {filteredMembers.map((member) => {
-                return (
-                  <tr
-                    key={member.id}
-                    className="hover:bg-[#F7F6F3] transition"
-                  >
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <div className="flex items-center gap-2.5">
-                        {member.avatarUrl ? (
-                          <img
-                            src={member.avatarUrl}
-                            alt={member.name}
-                            className="w-7 h-7 rounded-full object-cover border border-[#E3DCCD]"
-                          />
-                        ) : (
-                          <div className="w-7 h-7 rounded-full bg-brand-light/30 text-brand-dark font-bold text-xs flex items-center justify-center">
-                            {member.name.charAt(0)}
-                          </div>
-                        )}
-                        <div>
-                          <div className="font-semibold text-xs text-[#17140F]">{member.name}</div>
-                          {member.email && <div className="text-[11px] text-[#6F6758]">{member.email}</div>}
-                        </div>
-                      </div>
-                    </td>
-
-                    <td className="py-3 px-3 whitespace-nowrap text-[#6F6758]">
-                      <span className="font-medium text-[#17140F]">{member.title || member.roleLabel}</span>
-                    </td>
-
-                    <td className="py-3 px-4 whitespace-nowrap text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        {member.role === 'employee' ? (
-                          <button
-                            onClick={() => navigate(`/tasks?search=${encodeURIComponent(member.name)}`)}
-                            className="px-2.5 py-1 text-xs font-medium text-brand-dark bg-[#F0EADF] hover:bg-brand-light/30 rounded transition inline-flex items-center gap-1"
-                          >
-                            <span>View Tasks</span>
-                            <ArrowRight className="w-3 h-3" />
-                          </button>
-                        ) : (
-                          !(isOwner && member.role === 'manager') && (
-                            <span className="text-[11px] text-[#6F6758] italic">Leadership</span>
-                          )
-                        )}
-                        {isOwner && member.role !== 'owner' && (
-                          <button
-                            onClick={() => setMemberToRemove(member)}
-                            title={`Remove ${member.name}`}
-                            aria-label={`Remove ${member.name}`}
-                            className="p-1.5 text-red-600 hover:text-red-700 hover:bg-red-50 rounded transition inline-flex items-center"
-                          >
-                            <Trash2 className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {showAddModal && (
-        <AddMemberModal
-          managers={managers || []}
-          owners={owners || []}
-          allowManagers={user?.accountType !== 'freelancer'}
-          onClose={() => setShowAddModal(false)}
-          onAdded={loadInvites}
-        />
-      )}
-
-      {renewed && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-ink/40 backdrop-blur-[2px]">
-          <div className="bg-card rounded-2xl max-w-lg w-full p-5 border border-[#E3DCCD] shadow-lg space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[#E3DCCD]">
-              <h3 className="text-sm font-bold text-[#17140F]">New invite link</h3>
-              <button onClick={() => setRenewed(null)} aria-label="Close" className="p-1 rounded text-[#6F6758] hover:text-[#17140F] hover:bg-gray-100">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <InviteLinkBox name={renewed.name} link={renewed.link} />
-            <p className="text-[11px] text-[#6F6758]">The previous link for {renewed.name} no longer works.</p>
-          </div>
-        </div>
-      )}
-
-      {memberToRemove && (
-        <RemoveMemberModal
-          member={memberToRemove}
-          onClose={() => setMemberToRemove(null)}
-          onRemoved={loadTeam}
-        />
-      )}
-
+      {adding && <AddMemberModal managers={managers} owners={owners} allowManagers={user?.accountType !== 'freelancer'} onClose={() => setAdding(false)} onAdded={loadInvites} />}
+      {renewed && <Dialog title="New invite link" onClose={() => setRenewed(null)} footer={<button type="button" onClick={() => setRenewed(null)} className="btn-line">Done</button>}><InviteLinkBox name={renewed.name} link={renewed.link} note={`The old link for ${renewed.name} no longer works.`} /></Dialog>}
+      {removing && <RemoveMemberModal member={removing} onClose={() => setRemoving(null)} onRemoved={load} />}
     </div>
   );
 };

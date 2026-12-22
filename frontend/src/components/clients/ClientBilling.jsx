@@ -1,30 +1,28 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { format } from 'date-fns';
-import { Plus, Trash2, Check, X, AlertCircle, Pencil } from 'lucide-react';
+import { Check, Pencil, Plus, Receipt, Repeat, Send, Trash2 } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { billingService, formatMoney } from '../../services/peopleService';
 import { formatMinutes } from '../../services/timeService';
 import api from '../../services/api';
+import { Dialog, confirmDialog } from '../ui/dialog';
+import { DropMenu } from '../ui/menu';
+import { Card, Field, Problem, Tag, Waiting } from '../common/kit';
 
 // A client's money, on the client page (owner only): subscriptions (what they
 // pay you), payments received, and costs (what you spend on them).
 
 export const CYCLES = { monthly: 'Monthly', quarterly: 'Quarterly', yearly: 'Yearly', one_time: 'One time' };
+const EVERY = { monthly: 'a month', quarterly: 'a quarter', yearly: 'a year', one_time: 'once' };
 export const COST_CATEGORIES = {
-  freelancer: 'Freelancer', stock: 'Stock footage / music', ads: 'Ad spend', software: 'Software',
+  freelancer: 'Freelancer', stock: 'Stock footage or music', ads: 'Ad spend', software: 'Software',
   travel: 'Travel', equipment: 'Equipment', other: 'Other'
 };
-const SUB_STATUS = {
-  active: 'bg-emerald-100 text-emerald-800', paused: 'bg-amber-100 text-amber-800', cancelled: 'bg-paper-2 text-mute'
-};
+const SUB_TAG = { active: ['ok', 'Active'], paused: ['warn', 'Paused'], cancelled: ['plain', 'Cancelled'] };
+const ZOHO_TAG = { paid: ['ok', 'Paid'], sent: ['purple', 'Sent'], overdue: ['bad', 'Overdue'], partially_paid: ['warn', 'Part paid'], draft: ['plain', 'Draft'], void: ['plain', 'Void'] };
 
-const ZOHO_STATUS = {
-  paid: 'bg-emerald-100 text-emerald-800', sent: 'bg-sky-100 text-sky-800', overdue: 'bg-red-100 text-red-700',
-  partially_paid: 'bg-amber-100 text-amber-800', draft: 'bg-paper-2 text-mute', void: 'bg-paper-2 text-mute'
-};
-
-const inputClass = 'w-full text-[13px] px-2.5 py-1.5 rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-ink';
 const today = () => format(new Date(), 'yyyy-MM-dd');
-const nice = (d) => (d ? format(new Date(`${d}T00:00:00`), 'd MMM yyyy') : '—');
+const nice = (d) => (d ? format(new Date(`${d}T00:00:00`), 'd MMM yyyy') : '');
 
 export const ClientBilling = ({ clientId, toast }) => {
   const [data, setData] = useState(null);
@@ -32,14 +30,8 @@ export const ClientBilling = ({ clientId, toast }) => {
   const [form, setForm] = useState(null); // 'subscription' | 'cost' | 'payment' | { edit: sub }
 
   const load = useCallback(async () => {
-    try {
-      setData(await billingService.client(clientId));
-      setError('');
-    } catch (err) {
-      setError(err.message || 'Could not load billing.');
-    }
+    try { setData(await billingService.client(clientId)); setError(''); } catch (err) { setError(err.message || 'Billing did not load.'); }
   }, [clientId]);
-
   useEffect(() => { load(); }, [load]);
 
   const run = async (fn) => {
@@ -48,55 +40,102 @@ export const ClientBilling = ({ clientId, toast }) => {
       toast(res.message, 'success');
       await load();
       return true;
-    } catch (err) {
-      toast(err.message, 'error');
-      return false;
-    }
+    } catch (err) { toast(err.message, 'error'); return false; }
   };
 
-  if (error) return <section className="panel p-5 text-xs text-red-700 flex gap-2"><AlertCircle className="w-3.5 h-3.5" />{error}</section>;
-  if (!data) return <section className="panel p-5"><div className="eyebrow">Loading billing</div></section>;
+  if (error && !data) return <Problem message={error} onRetry={load} />;
+  if (!data) return <Waiting rows={2} />;
 
-  const cur = data.currency;
+  const money = (n) => formatMoney(n, data.currency);
   const s = data.summary;
   const todayStr = today();
+  const spent = s.costsThisMonth + s.teamCostThisMonth;
+  const ask = async (title, body, fn) => { if (await confirmDialog({ title, body, action: 'Remove', danger: true })) run(fn); };
 
   return (
-    <section className="panel p-5 space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="font-display text-[17px] font-semibold">Billing</h2>
-          <p className="text-[12px] text-mute">What this client pays you and what you spend on them. Team cost is hours logged on their tasks × each salaried member's hourly cost, plus freelance piece pay. Only you can see this.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button onClick={() => setForm('subscription')} className="btn-line"><Plus className="w-3.5 h-3.5" /> Subscription</button>
-          <button onClick={() => setForm('payment')} className="btn-line"><Plus className="w-3.5 h-3.5" /> Payment</button>
-          <button onClick={() => setForm('cost')} className="btn-line"><Plus className="w-3.5 h-3.5" /> Cost</button>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-px bg-line rounded-xl overflow-hidden border border-line">
-        {[
-          ['Monthly value', s.mrr],
-          ['Received this month', s.receivedThisMonth],
-          ['Spent this month', s.costsThisMonth],
-          [`Team cost · ${formatMinutes(s.teamMinutesThisMonth)}`, s.teamCostThisMonth],
-          ['True profit this month', s.trueProfitThisMonth],
-          ['Profit (all time)', s.profitAllTime]
-        ].map(([label, value]) => (
-          <div key={label} className="bg-card px-3 py-2.5">
-            <div className="eyebrow">{label}</div>
-            <div className={`font-display text-[19px] leading-none mt-1.5 font-semibold num ${(label.startsWith('Profit') || label.startsWith('True')) && value < 0 ? 'text-signal-600' : 'text-ink'}`}>{formatMoney(value, cur)}</div>
+    <div className="space-y-4">
+      <Card>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-body font-normal tracking-normal text-mute">{s.trueProfitThisMonth < 0 ? 'Loss' : 'Profit'} from this client in {format(new Date(), 'MMMM')}</h2>
+            <p className={cn('num mt-1 text-[40px] leading-[46px] font-semibold tracking-[-0.035em] whitespace-nowrap', s.trueProfitThisMonth < 0 && 'text-bad')}>{money(s.trueProfitThisMonth)}</p>
+            <p className="mt-1 text-body text-mute">Only you can see this.</p>
           </div>
-        ))}
+          <DropMenu label="Add" width="w-52" trigger={<button type="button" className="btn-ink"><Plus className="w-4 h-4" /> Add</button>} items={[
+            { label: 'Payment', hint: 'Money they paid you', icon: Check, onClick: () => setForm('payment') },
+            { label: 'Subscription', hint: 'What they pay regularly', icon: Repeat, onClick: () => setForm('subscription') },
+            { label: 'Cost', hint: 'What you spent on them', icon: Receipt, onClick: () => setForm('cost') }
+          ]} />
+        </div>
+        <dl className="mt-6 grid sm:grid-cols-3 gap-x-8 gap-y-4 border-t border-line pt-5">
+          {[
+            ['They paid', s.receivedThisMonth, s.mrr > 0 ? `${money(s.mrr)} a month expected` : 'No subscription'],
+            ['You spent', spent, `${money(s.teamCostThisMonth)} is team time, ${formatMinutes(s.teamMinutesThisMonth)}`],
+            ['Profit since the start', s.profitAllTime, 'Payments less costs, before team time']
+          ].map(([label, value, note]) => (
+            <div key={label}><dt className="text-body text-mute">{label}</dt><dd className={cn('num mt-0.5 text-[20px] leading-7 font-semibold whitespace-nowrap', value < 0 && 'text-bad')}>{money(value)}</dd><dd className="text-small text-mute">{note}</dd></div>
+          ))}
+        </dl>
+      </Card>
+
+      <Card title="Subscriptions" action={data.subscriptions.length > 0 && <button type="button" onClick={() => setForm('subscription')} className="btn-line btn-sm"><Plus className="w-4 h-4" /> Add</button>}>
+        {!data.subscriptions.length ? (
+          <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-body text-mute">Add the plan this client pays for, and Velnox tells you when the next bill is due.</p><button type="button" onClick={() => setForm('subscription')} className="btn-line"><Plus className="w-4 h-4" /> Add subscription</button></div>
+        ) : (
+          <ul className="divide-y divide-line -my-3">
+            {data.subscriptions.map((sub) => {
+              const overdue = sub.status === 'active' && sub.nextBillingDate && sub.nextBillingDate < todayStr;
+              const [tone, word] = SUB_TAG[sub.status] || SUB_TAG.active;
+              const inZoho = data.zoho?.connected && data.zoho.pushedSubscriptions.includes(sub.id);
+              const canZoho = data.zoho?.connected && !inZoho && sub.status === 'active' && sub.billingCycle !== 'one_time';
+              return (
+                <li key={sub.id} className="py-3.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <div className="min-w-0 flex-1 basis-52">
+                    <p className="flex flex-wrap items-center gap-2 text-read font-semibold">{sub.planName}{sub.status !== 'active' && <Tag tone={tone}>{word}</Tag>}{inZoho && <Tag tone="purple">In Zoho</Tag>}</p>
+                    <p className="num text-body text-mute">{money(sub.amount)} {EVERY[sub.billingCycle]}{sub.status === 'active' && sub.nextBillingDate && <span className={overdue ? 'text-bad font-semibold' : ''}>, {overdue ? 'unpaid since' : 'next bill'} {nice(sub.nextBillingDate)}</span>}</p>
+                  </div>
+                  {sub.status === 'active' && sub.nextBillingDate && <button type="button" onClick={() => run(() => billingService.recordPayment(sub.id))} className="btn-line btn-sm"><Check className="w-4 h-4" /> Mark paid</button>}
+                  <DropMenu label={`More for ${sub.planName}`} width="w-48" items={[
+                    { label: 'Edit', icon: Pencil, onClick: () => setForm({ edit: sub }) },
+                    canZoho && { label: 'Send to Zoho Books', icon: Send, onClick: () => run(() => api.post(`/integrations/zoho/subscriptions/${sub.id}/push`, {})) },
+                    'line',
+                    { label: 'Remove', icon: Trash2, danger: true, onClick: () => ask(`Remove ${sub.planName}?`, 'Velnox stops tracking its bills. Payments already recorded stay.', () => billingService.removeSubscription(sub.id)) }
+                  ]} />
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+
+      {data.zoho?.invoices?.length > 0 && (
+        <Card title="Invoices in Zoho Books">
+          <ul className="divide-y divide-line -my-3">
+            {data.zoho.invoices.map((i) => {
+              const [tone, word] = ZOHO_TAG[i.status] || ['plain', i.status];
+              return (
+                <li key={i.id} className="py-3 flex items-center gap-3 text-body">
+                  <span className="min-w-0 flex-1"><span className="block font-semibold">{i.number}</span><span className="block text-mute">{nice(i.date)}{i.dueDate ? `, due ${nice(i.dueDate)}` : ''}</span></span>
+                  <Tag tone={tone}>{word}</Tag>
+                  <span className="num text-right"><span className="block font-semibold">{money(i.total)}</span>{i.balance > 0 && <span className="block text-bad">{money(i.balance)} due</span>}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
+
+      <div className="grid lg:grid-cols-2 gap-4 items-start">
+        <Ledger title="Payments" empty="Nothing received yet." onAdd={() => setForm('payment')} money={money}
+          rows={data.payments.map((p) => ({ id: p.id, date: p.paidOn, label: p.method || (p.subscriptionId ? 'Subscription' : 'Payment'), sub: p.note, amount: p.amount }))}
+          onRemove={(r) => ask('Remove this payment?', `${money(r.amount)} on ${nice(r.date)} is taken off this client’s income.`, () => billingService.removePayment(r.id))} />
+        <Ledger title="Costs" empty="Freelancers, stock footage, ad spend and travel for this client go here." onAdd={() => setForm('cost')} money={money}
+          rows={data.costs.map((c) => ({ id: c.id, date: c.spentOn, label: c.description, sub: COST_CATEGORIES[c.category], amount: c.amount }))}
+          onRemove={(r) => ask(`Remove ${r.label}?`, `${money(r.amount)} on ${nice(r.date)} is taken off this client’s costs.`, () => billingService.removeCost(r.id))} />
       </div>
 
       {form && (
-        <BillingForm
-          kind={typeof form === 'string' ? form : 'subscription'}
-          sub={form.edit}
-          currency={cur}
-          onCancel={() => setForm(null)}
+        <BillingDialog kind={typeof form === 'string' ? form : 'subscription'} sub={form.edit} currency={data.currency} onClose={() => setForm(null)}
           onSubmit={async (values) => {
             const ok = await run(() => {
               if (form.edit) return billingService.updateSubscription(form.edit.id, values);
@@ -105,193 +144,75 @@ export const ClientBilling = ({ clientId, toast }) => {
               return billingService.addCost(clientId, values);
             });
             if (ok) setForm(null);
-          }}
-        />
+          }} />
       )}
-
-      <div>
-        <h3 className="eyebrow mb-2">Subscriptions</h3>
-        {data.subscriptions.length === 0 ? (
-          <p className="text-[12px] text-mute">No subscription yet. Add the retainer or plan this client pays for.</p>
-        ) : (
-          <ul className="divide-y divide-line border border-line rounded-xl">
-            {data.subscriptions.map((sub) => {
-              const overdue = sub.status === 'active' && sub.nextBillingDate && sub.nextBillingDate < todayStr;
-              return (
-                <li key={sub.id} className="px-3 py-2.5 flex flex-wrap items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[13px] font-medium text-ink">{sub.planName}</span>
-                      <span className={`text-[10.5px] px-1.5 py-0.5 rounded font-semibold capitalize ${SUB_STATUS[sub.status]}`}>{sub.status}</span>
-                    </div>
-                    <div className="text-[11.5px] text-mute num">
-                      {formatMoney(sub.amount, cur)} · {CYCLES[sub.billingCycle]}
-                      {sub.status === 'active' && sub.nextBillingDate && (
-                        <> · <span className={overdue ? 'text-signal-600 font-semibold' : ''}>{overdue ? 'Overdue since' : 'Next bill'} {nice(sub.nextBillingDate)}</span></>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {data.zoho?.connected && sub.status === 'active' && sub.billingCycle !== 'one_time' && (
-                      data.zoho.pushedSubscriptions.includes(sub.id)
-                        ? <span className="text-[11px] text-emerald-700 font-semibold px-1.5">In Zoho</span>
-                        : <button onClick={() => run(() => api.post(`/integrations/zoho/subscriptions/${sub.id}/push`, {}))} className="text-[11.5px] px-2 py-1 rounded-md border border-line hover:border-ink/40">Send to Zoho</button>
-                    )}
-                    {sub.status === 'active' && sub.nextBillingDate && (
-                      <button onClick={() => run(() => billingService.recordPayment(sub.id))} className="inline-flex items-center gap-1 text-[11.5px] px-2 py-1 rounded-md bg-ink text-[#FFFDF8] hover:bg-black">
-                        <Check className="w-3 h-3" /> Record payment
-                      </button>
-                    )}
-                    <button onClick={() => setForm({ edit: sub })} aria-label={`Edit ${sub.planName}`} className="p-1.5 rounded text-mute hover:bg-paper-2"><Pencil className="w-3.5 h-3.5" /></button>
-                    <button
-                      onClick={() => window.confirm(`Remove "${sub.planName}"? Payments already recorded stay.`) && run(() => billingService.removeSubscription(sub.id))}
-                      aria-label={`Remove ${sub.planName}`}
-                      className="p-1.5 rounded text-red-600 hover:bg-red-50"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-
-      {data.zoho?.invoices?.length > 0 && (
-        <div>
-          <h3 className="eyebrow mb-2">Invoices in Zoho Books</h3>
-          <ul className="divide-y divide-line border border-line rounded-xl">
-            {data.zoho.invoices.map((i) => (
-              <li key={i.id} className="px-3 py-2 flex flex-wrap items-center gap-3 text-[12.5px]">
-                <span className="font-medium text-ink">{i.number}</span>
-                <span className="text-mute">{nice(i.date)}{i.dueDate ? ` · due ${nice(i.dueDate)}` : ''}</span>
-                <span className={`text-[10.5px] px-1.5 py-0.5 rounded font-semibold capitalize ${ZOHO_STATUS[i.status] || 'bg-paper-2 text-mute'}`}>{i.status}</span>
-                <span className="ml-auto num">{formatMoney(i.total, cur)}</span>
-                {i.balance > 0 && <span className="num text-signal-700">{formatMoney(i.balance, cur)} due</span>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-        <Ledger
-          title="Payments received"
-          empty="No payments yet."
-          rows={data.payments.map((p) => ({ id: p.id, date: p.paidOn, label: p.method || (p.subscriptionId ? 'Subscription' : 'Payment'), sub: p.note, amount: p.amount }))}
-          currency={cur}
-          tone="text-emerald-700"
-          onRemove={(row) => window.confirm('Remove this payment?') && run(() => billingService.removePayment(row.id))}
-        />
-        <Ledger
-          title="Costs"
-          empty="No costs yet. Add freelancer fees, stock footage, ad spend and so on."
-          rows={data.costs.map((c) => ({ id: c.id, date: c.spentOn, label: c.description, sub: COST_CATEGORIES[c.category], amount: c.amount }))}
-          currency={cur}
-          tone="text-signal-700"
-          onRemove={(row) => window.confirm(`Remove "${row.label}"?`) && run(() => billingService.removeCost(row.id))}
-        />
-      </div>
-    </section>
+    </div>
   );
 };
 
-const Ledger = ({ title, empty, rows, currency, tone, onRemove }) => (
-  <div>
-    <h3 className="eyebrow mb-2">{title}</h3>
-    {rows.length === 0 ? <p className="text-[12px] text-mute">{empty}</p> : (
-      <ul className="divide-y divide-line border border-line rounded-xl max-h-72 overflow-y-auto">
+const Ledger = ({ title, empty, rows, money, onAdd, onRemove }) => (
+  <Card title={title} action={<button type="button" onClick={onAdd} className="btn-line btn-sm"><Plus className="w-4 h-4" /> Add</button>}>
+    {!rows.length ? <p className="text-body text-mute">{empty}</p> : (
+      <ul className="divide-y divide-line -my-2.5 max-h-96 overflow-y-auto">
         {rows.map((r) => (
-          <li key={r.id} className="group px-3 py-2 flex items-center gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="text-[12.5px] text-ink truncate">{r.label}</div>
-              <div className="text-[11px] text-mute truncate">{nice(r.date)}{r.sub ? ` · ${r.sub}` : ''}</div>
-            </div>
-            <span className={`num text-[12.5px] font-semibold ${tone}`}>{formatMoney(r.amount, currency)}</span>
-            <button onClick={() => onRemove(r)} aria-label={`Remove ${r.label}`} className="p-1 rounded text-red-600 hover:bg-red-50 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100">
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+          <li key={r.id} className="py-2.5 flex items-center gap-3">
+            <span className="min-w-0 flex-1"><span className="block truncate text-body font-semibold first-letter:uppercase">{r.label}</span><span className="block truncate text-small text-mute">{nice(r.date)}{r.sub ? `, ${r.sub}` : ''}</span></span>
+            <span className="num text-body font-semibold">{money(r.amount)}</span>
+            <button type="button" onClick={() => onRemove(r)} aria-label={`Remove ${r.label}, ${money(r.amount)}`} className="btn-icon -mr-2"><Trash2 className="w-4 h-4" /></button>
           </li>
         ))}
       </ul>
     )}
-  </div>
+  </Card>
 );
 
-const BillingForm = ({ kind, sub, currency, onCancel, onSubmit }) => {
-  const [v, setV] = useState(() => sub ? {
+const BillingDialog = ({ kind, sub, currency, onClose, onSubmit }) => {
+  const [v, setV] = useState(() => (sub ? {
     planName: sub.planName, amount: String(sub.amount), billingCycle: sub.billingCycle, startDate: sub.startDate,
     nextBillingDate: sub.nextBillingDate || '', status: sub.status
   } : kind === 'subscription'
     ? { planName: '', amount: '', billingCycle: 'monthly', startDate: today() }
     : kind === 'payment'
       ? { amount: '', paidOn: today(), method: '', note: '' }
-      : { description: '', amount: '', category: 'freelancer', spentOn: today() });
+      : { description: '', amount: '', category: 'freelancer', spentOn: today() }));
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
-  const field = (id, label, input) => (
-    <div>
-      <label htmlFor={id} className="eyebrow block mb-1">{label}</label>
-      {input}
-    </div>
-  );
+  const submit = async (e) => { e.preventDefault(); setBusy(true); await onSubmit(v); setBusy(false); };
   const symbol = currency === 'INR' ? '₹' : currency;
-
-  const submit = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    await onSubmit(v);
-    setBusy(false);
-  };
+  const amount = <Field id="b-amount" label={`Amount in ${symbol}`}><input id="b-amount" required inputMode="decimal" value={v.amount} onChange={set('amount')} className="field num" /></Field>;
 
   return (
-    <form onSubmit={submit} className="rounded-xl border border-ink/20 bg-paper-2/40 p-4 space-y-3 text-xs">
-      <div className="flex items-center justify-between">
-        <h3 className="text-[13px] font-semibold text-ink">
-          {sub ? 'Edit subscription' : kind === 'subscription' ? 'New subscription' : kind === 'payment' ? 'Record a payment' : 'Add a cost'}
-        </h3>
-        <button type="button" onClick={onCancel} aria-label="Close" className="p-1 rounded text-mute hover:bg-paper-2"><X className="w-4 h-4" /></button>
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {kind === 'subscription' && <>
-          {field('b-plan', 'Plan', <input id="b-plan" required value={v.planName} onChange={set('planName')} placeholder="e.g. 12 reels a month" className={inputClass} />)}
-          {field('b-amount', `Amount (${symbol})`, <input id="b-amount" required inputMode="decimal" value={v.amount} onChange={set('amount')} className={`${inputClass} num`} />)}
-          {field('b-cycle', 'Billed', (
-            <select id="b-cycle" value={v.billingCycle} onChange={set('billingCycle')} className={inputClass}>
-              {Object.entries(CYCLES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-          ))}
-          {field('b-start', 'Starts', <input id="b-start" type="date" required value={v.startDate} onChange={set('startDate')} className={inputClass} />)}
-          {sub && field('b-next', 'Next bill', <input id="b-next" type="date" value={v.nextBillingDate} onChange={set('nextBillingDate')} className={inputClass} />)}
-          {sub && field('b-status', 'Status', (
-            <select id="b-status" value={v.status} onChange={set('status')} className={inputClass}>
-              <option value="active">Active</option><option value="paused">Paused</option><option value="cancelled">Cancelled</option>
-            </select>
-          ))}
-        </>}
-        {kind === 'payment' && <>
-          {field('b-amount', `Amount (${symbol})`, <input id="b-amount" required inputMode="decimal" value={v.amount} onChange={set('amount')} className={`${inputClass} num`} />)}
-          {field('b-paid', 'Received on', <input id="b-paid" type="date" required value={v.paidOn} onChange={set('paidOn')} className={inputClass} />)}
-          {field('b-method', 'How (optional)', <input id="b-method" value={v.method} onChange={set('method')} placeholder="UPI, bank transfer…" className={inputClass} />)}
-          {field('b-note', 'Note (optional)', <input id="b-note" value={v.note} onChange={set('note')} className={inputClass} />)}
-        </>}
-        {kind === 'cost' && <>
-          {field('b-desc', 'What for', <input id="b-desc" required value={v.description} onChange={set('description')} placeholder="e.g. Drone operator, 1 day" className={inputClass} />)}
-          {field('b-amount', `Amount (${symbol})`, <input id="b-amount" required inputMode="decimal" value={v.amount} onChange={set('amount')} className={`${inputClass} num`} />)}
-          {field('b-cat', 'Category', (
-            <select id="b-cat" value={v.category} onChange={set('category')} className={inputClass}>
-              {Object.entries(COST_CATEGORIES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-          ))}
-          {field('b-spent', 'Date', <input id="b-spent" type="date" required value={v.spentOn} onChange={set('spentOn')} className={inputClass} />)}
-        </>}
-      </div>
-      <div className="flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="btn-line">Cancel</button>
-        <button type="submit" disabled={busy} className="btn-ink">{busy ? 'Saving…' : 'Save'}</button>
-      </div>
-    </form>
+    <Dialog title={sub ? 'Edit subscription' : kind === 'subscription' ? 'New subscription' : kind === 'payment' ? 'Record a payment' : 'Add a cost'} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        {kind === 'subscription' && (
+          <>
+            <Field id="b-plan" label="Plan"><input id="b-plan" data-autofocus required value={v.planName} onChange={set('planName')} placeholder="12 reels a month" className="field" /></Field>
+            <div className="grid grid-cols-2 gap-4">
+              {amount}
+              <Field id="b-cycle" label="Billed"><select id="b-cycle" value={v.billingCycle} onChange={set('billingCycle')} className="field">{Object.entries(CYCLES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+              <Field id="b-start" label="Starts"><input id="b-start" type="date" required value={v.startDate} onChange={set('startDate')} className="field" /></Field>
+              {sub && <Field id="b-next" label="Next bill"><input id="b-next" type="date" value={v.nextBillingDate} onChange={set('nextBillingDate')} className="field" /></Field>}
+              {sub && <Field id="b-status" label="Status"><select id="b-status" value={v.status} onChange={set('status')} className="field"><option value="active">Active</option><option value="paused">Paused</option><option value="cancelled">Cancelled</option></select></Field>}
+            </div>
+          </>
+        )}
+        {kind === 'payment' && (
+          <>
+            <div className="grid grid-cols-2 gap-4">{amount}<Field id="b-paid" label="Received on"><input id="b-paid" type="date" required value={v.paidOn} onChange={set('paidOn')} className="field" /></Field></div>
+            <Field id="b-method" label="How" optional><input id="b-method" value={v.method} onChange={set('method')} placeholder="UPI, bank transfer" className="field" /></Field>
+            <Field id="b-note" label="Note" optional><input id="b-note" value={v.note} onChange={set('note')} className="field" /></Field>
+          </>
+        )}
+        {kind === 'cost' && (
+          <>
+            <Field id="b-desc" label="What for"><input id="b-desc" data-autofocus required value={v.description} onChange={set('description')} placeholder="Drone operator, 1 day" className="field" /></Field>
+            <div className="grid grid-cols-2 gap-4">{amount}<Field id="b-spent" label="Date"><input id="b-spent" type="date" required value={v.spentOn} onChange={set('spentOn')} className="field" /></Field></div>
+            <Field id="b-cat" label="Kind"><select id="b-cat" value={v.category} onChange={set('category')} className="field">{Object.entries(COST_CATEGORIES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+          </>
+        )}
+        <div className="pt-2 flex justify-end gap-2"><button type="button" onClick={onClose} className="btn-line">Cancel</button><button type="submit" disabled={busy} className="btn-ink">{busy ? 'Saving…' : 'Save'}</button></div>
+      </form>
+    </Dialog>
   );
 };
 

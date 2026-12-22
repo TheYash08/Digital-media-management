@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { format } from 'date-fns';
+import { AlertCircle } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { useNotifications } from '../../context/NotificationContext';
 import ProfitAndLoss from './ProfitAndLoss';
 import ExpensesPanel from './ExpensesPanel';
-import { format } from 'date-fns';
-import { ChevronLeft, ChevronRight, AlertCircle } from 'lucide-react';
-import PageHeader from '../../components/common/PageHeader';
-import { billingService, formatMoney, monthKey, shiftMonth, monthLabel } from '../../services/peopleService';
+import { Card, MonthNav, Problem, Waiting } from '../../components/common/kit';
+import { ClientMark } from '../../components/clients/clientUtils';
+import { billingService, formatMoney, monthKey } from '../../services/peopleService';
 import { CYCLES } from '../../components/clients/ClientBilling';
 import { formatMinutes } from '../../services/timeService';
 
@@ -15,137 +17,122 @@ import { formatMinutes } from '../../services/timeService';
 
 export const FinancePage = () => {
   const { showToast } = useNotifications();
-  const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'expenses' ? 'expenses' : 'overview';
+  const [params] = useSearchParams();
+  const expenses = params.get('tab') === 'expenses';
   const [month, setMonth] = useState(monthKey());
+  return (
+    <div className="space-y-6 max-w-[1280px]">
+      {expenses ? <ExpensesPanel month={month} onMonth={setMonth} toast={showToast} /> : <Overview month={month} onMonth={setMonth} />}
+    </div>
+  );
+};
+
+const Overview = ({ month, onMonth }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-
   const load = useCallback(async () => {
     setError('');
     try {
-      setData(await billingService.overview(month));
+      setData({ ...(await billingService.overview(month)), forMonth: month });
     } catch (err) {
-      setError(err.message || 'Could not load the overview.');
+      setError(err.message || 'The overview did not load.');
     }
   }, [month]);
   useEffect(() => { load(); }, [load]);
 
-  const cur = data?.currency || 'INR';
-  const t = data?.totals;
+  const shown = data?.forMonth === month ? data : null;
+  const money = (n) => formatMoney(n, shown?.currency || 'INR');
+  const t = shown?.totals;
+  const out = t && [
+    ['Client costs', t.clientCosts, 'bg-purple-bright', null],
+    ['Payroll', t.payroll, 'bg-purple', t.payroll ? `${money(t.payrollPaid)} paid so far` : 'Not made yet'],
+    ['Agency expenses', t.agencyExpenses, 'bg-[#4C3A86]', null]
+  ];
+  const scale = t && Math.max(t.received, out.reduce((n, r) => n + r[1], 0), 1);
 
   return (
-    <div className="space-y-5">
-      <PageHeader
-        eyebrow="Finance"
-        title="Money"
-        note="Subscriptions, payments and costs come from each client's page; salaries from Payroll; the agency's own costs from Expenses. Only you can see this."
-      />
-
-      <div className="flex gap-1 border-b border-line" role="tablist">
-        {[['overview', 'Overview'], ['expenses', 'Agency expenses']].map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={tab === id} onClick={() => setParams(id === 'overview' ? {} : { tab: id }, { replace: true })}
-            className={`px-3 py-2 text-[13px] font-medium border-b-2 -mb-px ${tab === id ? 'border-ink text-ink' : 'border-transparent text-mute hover:text-ink'}`}>
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <div className="flex items-center gap-1">
-        <button onClick={() => setMonth(shiftMonth(month, -1))} className="p-1.5 rounded-md hover:bg-paper-2" aria-label="Previous month"><ChevronLeft className="w-4 h-4" /></button>
-        <h2 className="font-display text-[18px] font-semibold text-ink min-w-[150px] text-center">{monthLabel(month)}</h2>
-        <button onClick={() => setMonth(shiftMonth(month, 1))} disabled={month >= monthKey()} className="p-1.5 rounded-md hover:bg-paper-2 disabled:opacity-30" aria-label="Next month"><ChevronRight className="w-4 h-4" /></button>
-      </div>
-
-      {tab === 'expenses' && <ExpensesPanel month={month} toast={showToast} />}
-
-      {tab === 'overview' && error && <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex gap-2"><AlertCircle className="w-3.5 h-3.5" />{error}</div>}
-      {tab === 'overview' && !data && !error && <div className="eyebrow p-6 text-center">Loading</div>}
-
-      {tab === 'overview' && data && (
+    <>
+      <MonthNav month={month} onChange={onMonth} />
+      {error && <Problem message={error} onRetry={load} />}
+      {!shown && !error && <Waiting />}
+      {shown && (
         <>
-          <div className="panel overflow-hidden grid grid-cols-2 lg:grid-cols-6">
-            {[
-              ['Monthly recurring', t.mrr, 'From active subscriptions'],
-              ['Received', t.received, 'Payments this month'],
-              ['Client costs', t.clientCosts, 'Spent on clients'],
-              ['Payroll', t.payroll, t.payroll ? `${formatMoney(t.payrollPaid, cur)} paid so far` : 'Not made yet'],
-              ['Agency expenses', t.agencyExpenses, 'Rent, software and the like'],
-              ['Profit', t.profit, 'Received − all costs']
-            ].map(([label, value, hint]) => (
-              <div key={label} className="px-4 py-3 border-line border-b lg:border-b-0 lg:border-r lg:last:border-r-0 odd:border-r">
-                <div className="eyebrow">{label}</div>
-                <div className={`font-display text-[22px] leading-none mt-2 font-semibold num ${label === 'Profit' && value < 0 ? 'text-signal-600' : 'text-ink'}`}>{formatMoney(value, cur)}</div>
-                <div className="text-[11px] text-mute mt-1">{hint}</div>
+          <div className="grid lg:grid-cols-[1.7fr_1fr] gap-4 sm:gap-6">
+            <Card>
+              <h2 className="text-body font-normal tracking-normal text-mute">{t.profit < 0 ? 'Loss this month' : 'Profit this month'}</h2>
+              <p className={cn('num mt-1 text-[44px] sm:text-[56px] leading-none font-semibold tracking-[-0.04em]', t.profit < 0 && 'text-bad')}>{money(t.profit)}</p>
+              {/* Money in above money out, on one scale. */}
+              <div className="mt-7 space-y-2" aria-hidden="true">
+                <div className="h-3 rounded-full bg-ink-3"><div className="h-full rounded-full bg-ink/90" style={{ width: `${(t.received / scale) * 100}%` }} /></div>
+                <div className="h-3 rounded-full bg-ink-3 flex gap-0.5 overflow-hidden">{out.map(([l, v, c]) => v > 0 && <div key={l} className={c} style={{ width: `${(v / scale) * 100}%` }} />)}</div>
               </div>
-            ))}
-          </div>
-
-          <ProfitAndLoss month={month} />
-
-          <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-            <section className="xl:col-span-2 panel overflow-x-auto">
-              <h2 className="font-display text-[16px] font-semibold text-ink px-4 pt-4 pb-2">By client</h2>
-              <table className="w-full text-[12.5px]">
-                <thead className="bg-paper-2/70 text-left">
-                  <tr>
-                    <th className="px-4 py-2 font-semibold">Client</th>
-                    <th className="px-3 py-2 font-semibold text-right">Monthly value</th>
-                    <th className="px-3 py-2 font-semibold text-right">Received</th>
-                    <th className="px-3 py-2 font-semibold text-right">Costs</th>
-                    <th className="px-3 py-2 font-semibold text-right">Profit</th>
-                    <th className="px-3 py-2 font-semibold text-right" title="Hours on their tasks × hourly cost, plus freelance pieces">Team cost</th>
-                    <th className="px-4 py-2 font-semibold text-right">True profit</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {data.clients.map((c) => (
-                    <tr key={c.id}>
-                      <td className="px-4 py-2"><Link to={`/clients/${c.id}`} className="font-medium text-ink hover:underline">{c.name}</Link></td>
-                      <td className="px-3 text-right num">{c.mrr ? formatMoney(c.mrr, cur) : '—'}</td>
-                      <td className="px-3 text-right num text-emerald-700">{c.received ? formatMoney(c.received, cur) : '—'}</td>
-                      <td className="px-3 text-right num text-signal-700">{c.costs ? formatMoney(c.costs, cur) : '—'}</td>
-                      <td className={`px-3 text-right num ${c.profit < 0 ? 'text-signal-600' : 'text-ink'}`}>{formatMoney(c.profit, cur)}</td>
-                      <td className="px-3 text-right num text-signal-700 whitespace-nowrap">{c.teamCost ? `−${formatMoney(c.teamCost, cur)}` : '—'}{c.teamMinutes ? <span className="block text-[10.5px] text-mute">{formatMinutes(c.teamMinutes)}</span> : null}</td>
-                      <td className={`px-4 text-right num font-semibold ${c.trueProfit < 0 ? 'text-signal-600' : 'text-ink'}`}>{formatMoney(c.trueProfit, cur)}</td>
-                    </tr>
-                  ))}
-                  {data.clients.length === 0 && (
-                    <tr><td colSpan={7} className="px-4 py-6 text-center text-mute">No clients yet.</td></tr>
-                  )}
-                </tbody>
-              </table>
-            </section>
-
-            <section className="panel p-4">
-              <h2 className="font-display text-[16px] font-semibold text-ink">Bills coming due</h2>
-              <p className="text-[11.5px] text-mute mb-3">Active subscriptions due in the next two weeks, or overdue.</p>
-              {data.upcoming.length === 0 ? <p className="text-[12px] text-mute">Nothing due.</p> : (
-                <ul className="space-y-2">
-                  {data.upcoming.map((s) => (
+              <dl className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-4">
+                {[['Received', t.received, 'bg-ink/90', null], ...out].map(([l, v, c, hint]) => (
+                  <div key={l}>
+                    <dt className="flex items-center gap-2 text-body text-mute"><span className={cn('w-2.5 h-2.5 rounded-[3px] shrink-0', c)} aria-hidden="true" />{l}</dt>
+                    <dd className="num mt-1 text-section font-semibold">{money(v)}</dd>
+                    {hint && <dd className="num text-small text-mute">{hint}</dd>}
+                  </div>
+                ))}
+              </dl>
+            </Card>
+            <Card title="Due soon">
+              {!shown.upcoming.length ? <p className="text-body text-mute">No bills due in the next two weeks.</p> : (
+                <ul className="-mx-2 -mt-1">
+                  {shown.upcoming.map((s) => (
                     <li key={s.id}>
-                      <Link to={`/clients/${s.clientId}`} className="block p-2.5 rounded-lg border border-line hover:border-ink/40">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[12.5px] font-medium text-ink truncate">{s.clientName}</span>
-                          <span className="num text-[12.5px] font-semibold">{formatMoney(s.amount, cur)}</span>
-                        </div>
-                        <div className="text-[11px] text-mute">
-                          {s.planName} · {CYCLES[s.billingCycle]} ·{' '}
-                          <span className={s.overdue ? 'text-signal-600 font-semibold' : ''}>
-                            {s.overdue ? 'overdue since' : 'due'} {format(new Date(`${s.nextBillingDate}T00:00:00`), 'd MMM')}
+                      <Link to={`/clients/${s.clientId}`} className="flex items-center gap-3 px-2 py-2.5 rounded-xl hover:bg-mist transition-colors">
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-read font-semibold truncate">{s.clientName}</span>
+                          <span className={cn('text-body flex items-center gap-1.5', s.overdue ? 'text-bad font-semibold' : 'text-mute')}>
+                            {s.overdue && <AlertCircle className="w-3.5 h-3.5" aria-hidden="true" />}{s.overdue ? 'Overdue since' : 'Due'} {format(new Date(`${s.nextBillingDate}T00:00:00`), 'd MMM')}
                           </span>
-                        </div>
+                        </span>
+                        <span className="num text-right"><span className="block text-read font-semibold">{money(s.amount)}</span><span className="block text-small text-mute">{CYCLES[s.billingCycle]}</span></span>
                       </Link>
                     </li>
                   ))}
                 </ul>
               )}
-            </section>
+              <p className="mt-3 pt-4 border-t border-line text-body text-mute flex justify-between gap-3">Subscriptions a month <span className="num text-ink font-semibold">{money(t.mrr)}</span></p>
+            </Card>
           </div>
+
+          <Card title="By client" note="Left over is what remains after costs and the team’s time on their work.">
+            {!shown.clients.length ? <p className="text-body text-mute">No clients yet.</p> : (
+              <>
+                <table className="hidden md:table w-full text-body">
+                  <thead><tr className="text-small text-mute">{['Client', 'Per month', 'Received', 'Costs', 'Team time', 'Left over'].map((h, i) => <th key={h} scope="col" className={cn('font-normal pb-2.5', i ? 'text-right pl-4' : 'text-left')}>{h}</th>)}</tr></thead>
+                  <tbody>
+                    {shown.clients.map((c) => (
+                      <tr key={c.id} className="group">
+                        <th scope="row" className="border-t border-line py-2.5 text-left font-semibold"><Link to={`/clients/${c.id}`} className="flex items-center gap-3 text-read group-hover:text-purple-deep"><ClientMark client={c} size={32} />{c.name}</Link></th>
+                        <Amount v={c.mrr} f={money} /><Amount v={c.received} f={money} /><Amount v={c.costs} f={money} />
+                        <td className="num border-t border-line text-right pl-4">{c.teamCost ? money(c.teamCost) : <span className="text-mute">None</span>}{c.teamMinutes ? <span className="block text-small text-mute">{formatMinutes(c.teamMinutes)}</span> : null}</td>
+                        <td className={cn('num border-t border-line text-right pl-4 text-read font-semibold', c.trueProfit < 0 && 'text-bad')}>{money(c.trueProfit)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <ul className="md:hidden divide-y divide-line -my-3">
+                  {shown.clients.map((c) => (
+                    <li key={c.id}><Link to={`/clients/${c.id}`} className="py-3 flex items-center gap-3">
+                      <ClientMark client={c} size={36} />
+                      <span className="min-w-0 flex-1"><span className="block text-read font-semibold truncate">{c.name}</span><span className="num block text-small text-mute">{money(c.received)} received, {money(c.costs + c.teamCost)} spent</span></span>
+                      <span className={cn('num text-read font-semibold', c.trueProfit < 0 && 'text-bad')}>{money(c.trueProfit)}</span>
+                    </Link></li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </Card>
+          <ProfitAndLoss month={month} />
         </>
       )}
-    </div>
+    </>
   );
 };
+
+const Amount = ({ v, f }) => <td className="num border-t border-line text-right pl-4">{v ? f(v) : <span className="text-mute">None</span>}</td>;
 
 export default FinancePage;

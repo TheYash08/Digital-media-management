@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { motion, useInView, useReducedMotion } from 'framer-motion';
+import { motion, useInView, useReducedMotion } from 'motion/react';
 
 // Fades a block in once, the first time it scrolls into view.
 // Used sparingly: for content that arrives after a pinned scene, not on every section.

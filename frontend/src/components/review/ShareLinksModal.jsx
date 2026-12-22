@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { format, formatDistanceToNowStrict } from 'date-fns';
-import { X, Link2, Copy, Check, Lock, CalendarClock, Download, AlertCircle } from 'lucide-react';
+import { CalendarClock, Check, Copy, Download, Link2, Link2Off, Lock } from 'lucide-react';
+import { Dialog, confirmDialog } from '../ui/dialog';
+import { DropMenu } from '../ui/menu';
+import { Field } from '../common/kit';
 import reviewService from '../../services/reviewService';
-
-const inputClass =
-  'w-full text-[13px] px-2.5 py-2 rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-ink';
 
 export const reviewUrl = (token) => `${window.location.origin}/r/${token}`;
 
@@ -19,15 +19,10 @@ const BLURB = {
 export const ShareLinksModal = ({ target, title, links, onClose, onChanged }) => {
   const kind = target.itemId ? 'item' : target.folderId ? 'folder' : 'project';
   const [form, setForm] = useState({ password: '', expiresInDays: '', allowDownload: false });
+  const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(null);
-
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
 
   const copy = async (link) => {
     try {
@@ -68,7 +63,7 @@ export const ShareLinksModal = ({ target, title, links, onClose, onChanged }) =>
   };
 
   const revoke = async (link) => {
-    if (!window.confirm('Turn this link off? Anyone who has it will no longer be able to open the review.')) return;
+    if (!(await confirmDialog({ title: 'Turn this link off?', body: 'Anyone who has it can’t open the review any more. Their comments stay.', action: 'Turn off', danger: true }))) return;
     try {
       await reviewService.revokeLink(link.id);
       await onChanged();
@@ -78,75 +73,53 @@ export const ShareLinksModal = ({ target, title, links, onClose, onChanged }) =>
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-[2px]">
-      <div className="bg-card rounded-2xl w-full max-w-lg shadow-modal max-h-[92vh] flex flex-col" role="dialog" aria-modal="true" aria-labelledby="share-title">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-line">
-          <div className="min-w-0">
-            <h3 id="share-title" className="font-display text-[19px] font-semibold text-ink">Share with the client</h3>
-            <p className="text-[11px] text-mute mt-0.5">{BLURB[kind]}</p>
-          </div>
-          <button onClick={onClose} aria-label="Close" className="p-1.5 rounded text-mute hover:bg-paper-2"><X className="w-4 h-4" /></button>
-        </div>
+    <Dialog title="Share with the client" onClose={onClose} width="max-w-lg">
+      <p className="-mt-1 mb-5 text-body text-mute">{BLURB[kind]}</p>
+      {error && <p role="alert" className="mb-4 rounded-xl bg-bad-soft px-4 py-3 text-body">{error}</p>}
 
-        <div className="px-5 py-4 space-y-4 overflow-y-auto text-xs">
-          {error && (
-            <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded flex items-center gap-2">
-              <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /><span>{error}</span>
-            </div>
-          )}
-
-          {links.length > 0 && (
-            <ul className="space-y-2">
-              {links.map((l) => (
-                <li key={l.id} className="border border-line rounded-xl p-3">
-                  <div className="flex items-center gap-2">
-                    <Link2 className="w-3.5 h-3.5 text-mute shrink-0" />
-                    <code data-link={l.id} className="flex-1 truncate font-mono text-[11.5px] text-ink select-all">{reviewUrl(l.token)}</code>
-                    <button onClick={() => copy(l)} className="btn-ink !px-2.5 !py-1.5 shrink-0">
-                      {copied === l.id ? <><Check className="w-3.5 h-3.5" /> Copied</> : <><Copy className="w-3.5 h-3.5" /> Copy</>}
-                    </button>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-mute pl-5">
-                    {l.hasPassword && <span className="inline-flex items-center gap-1"><Lock className="w-3 h-3" />Password</span>}
-                    <span className="inline-flex items-center gap-1"><CalendarClock className="w-3 h-3" />{l.expiresAt ? `Expires ${format(new Date(l.expiresAt), 'd MMM')}` : 'No expiry'}</span>
-                    {l.allowDownload && <span className="inline-flex items-center gap-1"><Download className="w-3 h-3" />Downloads on</span>}
+      {links.length > 0 && (
+        <ul className="mb-6 space-y-2">
+          {links.map((l) => (
+            <li key={l.id} className="rounded-xl border border-line-strong p-3 pl-4">
+              <div className="flex items-center gap-2">
+                <span className="min-w-0 flex-1">
+                  <span data-link={l.id} className="block truncate text-body font-semibold select-all">{reviewUrl(l.token).replace(/^https?:\/\//, '')}</span>
+                  <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-small text-mute">
                     <span>{l.lastOpenedAt ? `Opened ${formatDistanceToNowStrict(new Date(l.lastOpenedAt), { addSuffix: true })}` : 'Not opened yet'}</span>
-                    <button onClick={() => revoke(l)} className="ml-auto text-signal-600 hover:underline font-medium">Turn off</button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+                    {l.hasPassword && <span className="inline-flex items-center gap-1"><Lock className="w-3.5 h-3.5" aria-hidden="true" />Password</span>}
+                    {l.expiresAt && <span className="inline-flex items-center gap-1"><CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />Until {format(new Date(l.expiresAt), 'd MMM')}</span>}
+                    {l.allowDownload && <span className="inline-flex items-center gap-1"><Download className="w-3.5 h-3.5" aria-hidden="true" />Can download</span>}
+                  </span>
+                </span>
+                <button type="button" onClick={() => copy(l)} className="btn-line btn-sm">{copied === l.id ? <><Check className="w-4 h-4 text-ok" /> Copied</> : <><Copy className="w-4 h-4" /> Copy</>}</button>
+                <DropMenu label="More for this link" width="w-44" items={[{ label: 'Turn off', icon: Link2Off, danger: true, onClick: () => revoke(l) }]} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
 
-          <form onSubmit={create} className="space-y-3 rounded-xl bg-paper-2/60 border border-line p-3">
-            <div className="eyebrow">{links.length ? 'Another link' : 'New link'}</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="sl-pass" className="block eyebrow mb-1.5">Password <span className="normal-case tracking-normal">(optional)</span></label>
-                <input id="sl-pass" type="text" autoComplete="off" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} placeholder="Leave empty for none" className={inputClass} maxLength={64} />
-              </div>
-              <div>
-                <label htmlFor="sl-exp" className="block eyebrow mb-1.5">Expires</label>
-                <select id="sl-exp" value={form.expiresInDays} onChange={(e) => setForm((f) => ({ ...f, expiresInDays: e.target.value }))} className={inputClass}>
-                  <option value="">Never</option>
-                  <option value="3">In 3 days</option>
-                  <option value="7">In 7 days</option>
-                  <option value="30">In 30 days</option>
+      <form onSubmit={create}>
+        {more ? (
+          <div className="mb-5 space-y-4">
+            <div className="grid sm:grid-cols-2 gap-4">
+              <Field id="sl-pass" label="Password" optional><input id="sl-pass" autoComplete="off" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} className="field" maxLength={64} /></Field>
+              <Field id="sl-exp" label="Stops working">
+                <select id="sl-exp" value={form.expiresInDays} onChange={(e) => setForm((f) => ({ ...f, expiresInDays: e.target.value }))} className="field">
+                  <option value="">Never</option><option value="3">In 3 days</option><option value="7">In 7 days</option><option value="30">In 30 days</option>
                 </select>
-              </div>
+              </Field>
             </div>
-            <label className="flex items-center gap-2 text-[12px] text-ink cursor-pointer">
-              <input type="checkbox" checked={form.allowDownload} onChange={(e) => setForm((f) => ({ ...f, allowDownload: e.target.checked }))} className="accent-[#E5461C]" />
+            <label className="flex items-center gap-3 min-h-11 text-body cursor-pointer">
+              <input type="checkbox" checked={form.allowDownload} onChange={(e) => setForm((f) => ({ ...f, allowDownload: e.target.checked }))} className="w-[18px] h-[18px] accent-purple" />
               Let the client download {kind === 'item' ? 'the video' : 'the videos'}
             </label>
-            <button type="submit" disabled={busy} className="btn-ink w-full">{busy ? 'Creating…' : 'Create link and copy'}</button>
-          </form>
-          <p className="text-[11px] text-mute">
-            Links are for “{title}”. {kind === 'item' ? 'Each new version shows up on the same link.' : 'Videos added here later show up on the same link.'}
-          </p>
-        </div>
-      </div>
-    </div>
+          </div>
+        ) : <button type="button" onClick={() => setMore(true)} className="btn-quiet !px-3 -ml-3 mb-3">Password, end date and downloads</button>}
+        <button type="submit" disabled={busy} className={`${links.length ? 'btn-line' : 'btn-ink'} w-full`}><Link2 className="w-4 h-4" /> {busy ? 'Making the link…' : links.length ? 'Make another link' : 'Make a link and copy it'}</button>
+      </form>
+      <p className="mt-3 text-small text-mute">{kind === 'item' ? 'New versions show up on the same link.' : 'Videos you add later show up on the same link.'}</p>
+    </Dialog>
   );
 };
 

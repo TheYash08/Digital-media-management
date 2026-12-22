@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
+import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
 import { AlertCircle, Download, Monitor, Smartphone } from 'lucide-react';
 import MarketingLayout from '../MarketingLayout';
 import { useAuth, DEMO_ACCOUNTS } from '../../context/AuthContext';
@@ -39,17 +39,17 @@ const DemoPicker = () => {
             disabled={!!busy}
             className="group text-left rounded-2xl border border-white/15 hover:border-white/60 p-5 transition-colors disabled:opacity-60"
           >
-            <div className="text-white text-[18px] font-medium capitalize">{acc.role}</div>
-            <div className="text-white/50 text-[14px] mt-0.5">as {acc.name}</div>
-            <p className="text-white/70 text-[15px] leading-snug mt-4">{DEMO_INTRO[acc.role]}</p>
-            <div className="mt-5 text-[14.5px] font-medium text-signal-300 group-hover:text-white transition-colors">
+            <div className="text-white text-[18px] font-semibold capitalize">{acc.role}</div>
+            <div className="text-white/50 text-body mt-0.5">as {acc.name}</div>
+            <p className="text-white/70 text-read leading-snug mt-4">{DEMO_INTRO[acc.role]}</p>
+            <div className="mt-5 text-body font-semibold text-purple-bright group-hover:text-white transition-colors">
               {busy === acc.id ? 'Opening the studio…' : `Open as ${acc.role}`}
             </div>
           </button>
         ))}
       </div>
       {error && (
-        <p role="alert" className="mt-4 flex items-start gap-2 text-[14.5px] text-signal-200">
+        <p role="alert" className="mt-4 flex items-start gap-2 text-body text-purple-bright">
           <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" /> {error}
         </p>
       )}
@@ -93,13 +93,13 @@ const InstallBlock = () => {
         </p>
         <div className="mt-7">
           {installed ? (
-            <p className="text-go font-medium">Velnox is installed. Open it from your home screen or dock.</p>
+            <p className="text-ok font-semibold">Velnox is installed. Open it from your home screen or dock.</p>
           ) : prompt ? (
             <button type="button" onClick={install} className="mk-btn mk-btn-ink">
               <Download className="w-4 h-4" /> Install Velnox
             </button>
           ) : (
-            <p className="text-[15px] text-mute">Your browser hasn't offered an install here yet. Follow the steps for your device.</p>
+            <p className="text-read text-mute">Your browser hasn't offered an install here yet. Follow the steps for your device.</p>
           )}
         </div>
       </div>
@@ -107,22 +107,22 @@ const InstallBlock = () => {
         <div className="flex gap-4">
           <Smartphone className="w-6 h-6 shrink-0 mt-0.5" aria-hidden="true" />
           <div>
-            <dt className="font-medium">iPhone and iPad</dt>
-            <dd className="text-mute text-[15.5px] mt-1">Open Velnox in Safari, tap Share, then Add to Home Screen.</dd>
+            <dt className="font-semibold">iPhone and iPad</dt>
+            <dd className="text-mute text-read mt-1">Open Velnox in Safari, tap Share, then Add to Home Screen.</dd>
           </div>
         </div>
         <div className="flex gap-4">
           <Smartphone className="w-6 h-6 shrink-0 mt-0.5" aria-hidden="true" />
           <div>
-            <dt className="font-medium">Android</dt>
-            <dd className="text-mute text-[15.5px] mt-1">Open Velnox in Chrome, tap the menu, then Install app.</dd>
+            <dt className="font-semibold">Android</dt>
+            <dd className="text-mute text-read mt-1">Open Velnox in Chrome, tap the menu, then Install app.</dd>
           </div>
         </div>
         <div className="flex gap-4">
           <Monitor className="w-6 h-6 shrink-0 mt-0.5" aria-hidden="true" />
           <div>
-            <dt className="font-medium">Windows and Mac</dt>
-            <dd className="text-mute text-[15.5px] mt-1">In Chrome or Edge, click the install icon at the right of the address bar.</dd>
+            <dt className="font-semibold">Windows and Mac</dt>
+            <dd className="text-mute text-read mt-1">In Chrome or Edge, click the install icon at the right of the address bar.</dd>
           </div>
         </div>
       </dl>
@@ -165,10 +165,10 @@ const SetupRail = () => {
           key={s.title}
           className={`${reduce ? '' : 'w-[78vw] sm:w-[46vw] lg:w-[34vw] max-w-[480px]'} shrink-0 rounded-[24px] bg-white text-ink p-7 sm:p-9 min-h-[300px] flex flex-col`}
         >
-          <div className="mk-display text-[72px] sm:text-[96px] text-signal-500 leading-none">{i + 1}</div>
+          <div className="mk-display text-[72px] sm:text-[96px] text-purple leading-none">{i + 1}</div>
           <h3 className="mk-h3 mt-auto pt-10">{s.title}</h3>
-          <p className="text-mute text-[15.5px] leading-relaxed mt-2">{s.body}</p>
-          <div className="text-[13.5px] text-faint mt-4">About {s.time}</div>
+          <p className="text-mute text-read leading-relaxed mt-2">{s.body}</p>
+          <div className="text-small text-faint mt-4">About {s.time}</div>
         </li>
       ))}
     </ol>
@@ -176,7 +176,7 @@ const SetupRail = () => {
 
   if (reduce) {
     return (
-      <section data-nav-dark className="bg-suite py-24">
+      <section data-nav-dark className="bg-ink py-24">
         <div className="mx-auto max-w-[1240px] px-5 sm:px-8">
           <h2 className="mk-h2 text-white max-w-[14ch] mb-10">Ten minutes from sign-up to first review.</h2>
           {cards}
@@ -186,12 +186,12 @@ const SetupRail = () => {
   }
 
   return (
-    <section ref={ref} data-nav-dark className="relative bg-suite h-[300vh]">
+    <section ref={ref} data-nav-dark className="relative bg-ink h-[300vh]">
       <div className="sticky top-0 h-[100svh] overflow-hidden flex flex-col justify-center gap-10">
         <div className="mx-auto max-w-[1240px] w-full px-5 sm:px-8 flex items-end justify-between gap-6">
           <h2 className="mk-h2 text-white max-w-[14ch]">Ten minutes from sign-up to first review.</h2>
           <div className="hidden sm:block w-48 h-[3px] rounded-full bg-white/15 overflow-hidden mb-3" aria-hidden="true">
-            <motion.div style={{ width: fill }} className="h-full bg-signal-500" />
+            <motion.div style={{ width: fill }} className="h-full bg-purple" />
           </div>
         </div>
         <motion.div ref={trackRef} style={{ x }} className="w-max pl-5 sm:pl-8 lg:pl-[max(2rem,calc((100vw-1240px)/2+2rem))]">
@@ -227,7 +227,7 @@ export const GetProductPage = () => {
 
       <SetupRail />
 
-      <section id="demo" data-nav-dark className="bg-suite-2 py-24 sm:py-32 scroll-mt-16">
+      <section id="demo" data-nav-dark className="bg-ink-2 py-24 sm:py-32 scroll-mt-16">
         <div className="mx-auto max-w-[1240px] px-5 sm:px-8">
           <h2 className="mk-h2 text-white max-w-[15ch]">Look around a studio that's already busy.</h2>
           <p className="mk-body text-white/60 mt-5 mb-10">

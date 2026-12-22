@@ -1,19 +1,20 @@
 import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 
+const TAG = '#[\\p{L}\\p{N}_-]{2,40}';
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // Ids of the people whose "@Full Name" appears in the text.
 export const mentionIds = (text, people = []) =>
   people.filter((p) => text.includes(`@${p.name}`)).map((p) => p.id);
 
-// Comment text with "@Name" mentions highlighted.
+// Comment text with "@Name" mentions and #hashtags highlighted.
 export const renderBody = (body, mentions = []) => {
   const names = [...new Set((mentions || []).map((m) => m.name).filter(Boolean))].sort((a, b) => b.length - a.length);
-  if (!names.length) return body;
-  const re = new RegExp(`(@(?:${names.map(escapeRe).join('|')}))`, 'g');
+  if (!names.length && !body.includes('#')) return body;
+  const re = new RegExp(`(${names.length ? `@(?:${names.map(escapeRe).join('|')})|` : ''}${TAG})`, 'gu');
   return body.split(re).map((part, i) => (
     i % 2 === 1
-      ? <span key={i} className="text-signal-700 font-medium bg-signal-50 rounded px-0.5">{part}</span>
+      ? <span key={i} className="font-semibold text-purple-deep dark:text-purple-bright">{part}</span>
       : <React.Fragment key={i}>{part}</React.Fragment>
   ));
 };
@@ -56,16 +57,16 @@ export const MentionTextarea = forwardRef(({ value, onChange, people = [], onKey
     <div className="relative">
       {open && (
         <ul role="listbox" aria-label="Mention someone"
-          className="absolute bottom-full left-0 mb-1 z-30 w-64 max-w-full bg-card border border-line rounded-lg shadow-lg py-1 text-[12.5px]">
+          className="absolute bottom-full left-0 mb-1 z-30 w-64 max-w-full menu text-body">
           {matches.map((p, i) => (
             <li key={p.id} role="option" aria-selected={i === index}>
               <button type="button" onMouseDown={(e) => { e.preventDefault(); pick(p); }}
-                className={`w-full text-left px-2.5 py-1.5 flex items-center gap-2 ${i === index ? 'bg-paper-2' : 'hover:bg-paper-2'}`}>
+                className={`w-full text-left px-2.5 min-h-10 rounded-lg flex items-center gap-2 ${i === index ? 'bg-purple-soft' : 'hover:bg-mist'}`}>
                 {p.avatarUrl
                   ? <img src={p.avatarUrl} alt="" className="w-5 h-5 rounded-full object-cover" />
-                  : <span className="w-5 h-5 rounded-full bg-ink text-card text-[9px] font-semibold flex items-center justify-center">{initials(p.name)}</span>}
+                  : <span className="w-5 h-5 rounded-full bg-purple text-white text-tiny font-semibold flex items-center justify-center">{initials(p.name)}</span>}
                 <span className="truncate text-ink">{p.name}</span>
-                <span className="ml-auto text-[10.5px] text-faint capitalize">{p.title || p.role}</span>
+                <span className="ml-auto text-tiny text-faint ">{p.title || { owner: 'Owner', manager: 'Project Leader', employee: 'Team member' }[p.role] || ''}</span>
               </button>
             </li>
           ))}

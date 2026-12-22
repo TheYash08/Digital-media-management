@@ -22,14 +22,14 @@
     "@aws-sdk/client-s3": "^3.1189.0",
     "@aws-sdk/s3-request-presigner": "^3.1189.0",
     "@sentry/node": "^11.28.0",
-    "@vercel/blob": "^1.1.1",
+    "@vercel/blob": "^3.0.1",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.1",
-    "node-pg-migrate": "^7.9.1",
+    "node-pg-migrate": "^9.0.1",
     "pg": "^8.23.1"
   },
   "devDependencies": {

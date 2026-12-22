@@ -35,7 +35,7 @@ export const fileService = {
   deleteFolder: (id) => api.delete(`/files/folders/${id}`),
 
   // Uploads one file (raw bytes). clientId / taskId say where it belongs.
-  async upload(file, { clientId, folderId, taskId, category } = {}) {
+  async upload(file, { clientId, folderId, taskId, category, onProgress } = {}) {
     const status = await this.status().catch(() => null);
     const max = status?.maxBytes || MAX_UPLOAD_BYTES;
     if (file.size > max) {
@@ -47,15 +47,24 @@ export const fileService = {
     if (taskId) params.set('taskId', taskId);
     if (category) params.set('category', category);
     const query = params.toString() ? `?${params}` : '';
-    const res = await fetch(`/api/files${query}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), ...authHeader() },
-      body: file
+    // XMLHttpRequest, because fetch can't report how much has been sent.
+    const { status: code, data } = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/files${query}`);
+      Object.entries({ 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), ...authHeader() })
+        .forEach(([k, v]) => xhr.setRequestHeader(k, v));
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
+      xhr.onload = () => {
+        let body = {};
+        try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+        resolve({ status: xhr.status, data: body });
+      };
+      xhr.onerror = () => reject(new Error(`${file.name} did not upload. Check your connection and try again.`));
+      xhr.send(file);
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const error = new Error(data.message || (res.status === 413 ? `${file.name} is too large to upload.` : `Upload failed (${res.status}).`));
-      error.status = res.status;
+    if (code < 200 || code >= 300) {
+      const error = new Error(data.message || (code === 413 ? `${file.name} is too large to upload.` : `Upload failed (${code}).`));
+      error.status = code;
       throw error;
     }
     return data;

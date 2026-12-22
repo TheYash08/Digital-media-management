@@ -1,17 +1,9 @@
-const db = require('../services/db');
-
-// Whether a user may act on a task. Owners see everything, employees only
-// their own tasks, and managers tasks they manage, created, or that are
-// assigned to someone they manage.
+// Whether a user may act on a task. Owners and Project Leaders (stored as
+// 'manager') run the work, so they can open every task in their workspace;
+// team members (employees) only the tasks assigned to them.
 const canAccessTask = async (user, task) => {
-  if (user.role === 'owner') return true;
-  if (user.role === 'employee') return task.assignedTo === user.id;
-  if (user.role === 'manager') {
-    if (task.managerId === user.id || task.createdBy === user.id) return true;
-    const assignee = task.assignedTo ? await db.getUserById(task.assignedTo) : null;
-    return !!assignee && assignee.managerId === user.id;
-  }
-  return false;
+  if (user.role === 'owner' || user.role === 'manager') return true;
+  return user.role === 'employee' && task.assignedTo === user.id;
 };
 
 module.exports = { canAccessTask };

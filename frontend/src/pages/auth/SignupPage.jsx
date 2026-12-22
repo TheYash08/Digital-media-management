@@ -49,8 +49,8 @@ export const SignupPage = () => {
   return (
     <AuthShell aside="Brief it, cut it, get it signed off.">
       <h1 className="mk-display text-[clamp(40px,5vw,56px)]">Create your studio</h1>
-      <p className="text-mute text-[16px] mt-3">
-        Free while pricing is being set. Already have an account? <Link to="/login" className="text-ink underline underline-offset-4 decoration-signal-500 decoration-2">Sign in</Link>
+      <p className="text-mute text-base mt-3">
+        Free while pricing is being set. Already have an account? <Link to="/login" className="text-ink underline underline-offset-4 decoration-purple decoration-2">Sign in</Link>
       </p>
 
       <div className="mt-8 space-y-4">
@@ -89,20 +89,20 @@ export const SignupPage = () => {
                   onClick={() => setForm((f) => ({ ...f, accountType: value }))}
                   className={`text-left rounded-xl border p-3.5 transition-colors ${form.accountType === value ? 'border-ink bg-ink text-white' : 'border-line hover:border-ink/50'}`}
                 >
-                  <div className="text-[15px] font-medium">{label}</div>
-                  <div className={`text-[13px] leading-snug mt-0.5 ${form.accountType === value ? 'text-white/65' : 'text-mute'}`}>{hint}</div>
+                  <div className="text-read font-semibold">{label}</div>
+                  <div className={`text-small leading-snug mt-0.5 ${form.accountType === value ? 'text-white/65' : 'text-mute'}`}>{hint}</div>
                 </button>
               ))}
             </div>
-            <p className="text-[13px] text-mute mt-2">
+            <p className="text-small text-mute mt-2">
               Joining someone's team? Ask them for your invite link.
             </p>
           </fieldset>
 
-          <button type="submit" disabled={isLoading} className="mk-btn mk-btn-ink w-full !h-12 !text-[16px] disabled:opacity-60">
+          <button type="submit" disabled={isLoading} className="mk-btn mk-btn-ink w-full !h-12 !text-base disabled:opacity-60">
             {isLoading ? 'Creating your studio…' : 'Create studio'}
           </button>
-          <p className="text-[13.5px] text-mute">
+          <p className="text-small text-mute">
             You're signed in right after. To see the owner's view first, use the owner demo on the <Link to="/login" className="underline underline-offset-2">sign-in page</Link>.
           </p>
         </form>

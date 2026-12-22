@@ -3,7 +3,9 @@ import { useSearchParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import { Link2, RefreshCw, Download, Unplug, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useNotifications } from '../../context/NotificationContext';
-import PageHeader from '../../components/common/PageHeader';
+import { Card, Problem, Tag, Waiting } from '../../components/common/kit';
+import { DropMenu } from '../../components/ui/menu';
+import { confirmDialog } from '../../components/ui/dialog';
 import api from '../../services/api';
 
 // Owner only. Connect Zoho Books so invoices (with GST) are made there:
@@ -30,7 +32,7 @@ export const IntegrationsPage = () => {
       setZoho((await api.get('/integrations/zoho')).zoho);
       setError('');
     } catch (err) {
-      setError(err.message || 'Could not load integrations.');
+      setError(err.message || 'Integrations did not load.');
     }
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -68,75 +70,55 @@ export const IntegrationsPage = () => {
     }
   };
 
-  return (
-    <div className="space-y-5 max-w-3xl">
-      <PageHeader eyebrow="Settings" title="Integrations" note="Connect the tools you already use. Only you can see this page." />
-      {error && <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex gap-2"><AlertCircle className="w-3.5 h-3.5" />{error}</div>}
-      {!zoho && !error && <div className="eyebrow p-6 text-center">Loading</div>}
+  const disconnect = async () => {
+    if (await confirmDialog({ title: 'Disconnect Zoho Books?', body: 'Velnox stops sending clients and bills to Zoho. Invoices already read stay on client pages.', action: 'Disconnect', danger: true })) run('disconnect', () => api.delete('/integrations/zoho'));
+  };
 
+  return (
+    <div className="max-w-2xl mx-auto space-y-4">
+      <header className="pb-2"><h1 className="page-title">Integrations</h1><p className="text-read text-mute">Connect the tools you already use. Only you can see this page.</p></header>
+      {error && <Problem message={error} onRetry={load} />}
+      {!zoho && !error && <Waiting rows={1} />}
       {zoho && (
-        <section className="panel p-5 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="font-display text-[18px] font-semibold text-ink">Zoho Books</h2>
-              <p className="text-[12.5px] text-mute max-w-lg">
-                Make GST invoices in Zoho Books. Velnox creates a Zoho customer for each client, sends subscriptions over
-                as recurring invoices, and shows each invoice's status on the client's page.
-              </p>
-            </div>
-            {zoho.connected
-              ? <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-emerald-700"><CheckCircle2 className="w-4 h-4" /> Connected</span>
-              : <span className="text-[12px] text-mute">Not connected</span>}
+        <Card>
+          <div className="flex items-start justify-between gap-3">
+            <h2 className="text-section font-semibold">Zoho Books</h2>
+            {zoho.connected ? <Tag tone="ok" icon={CheckCircle2}>Connected</Tag> : <Tag>Not connected</Tag>}
           </div>
+          <p className="mt-1.5 text-body text-mute max-w-[58ch]">Make GST invoices in Zoho. Velnox adds each client there, sends their subscription as a repeating invoice, and shows on the client’s page whether it’s paid.</p>
 
           {!zoho.configured && (
-            <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-[12.5px]">
-              {zoho.connected
-                ? "The Zoho keys are missing from this server's settings, so syncing won't work until they're added back."
-                : <>Zoho Books isn't set up on this server yet. It needs a Zoho app's Client ID and Secret, the redirect address and
-                  an encryption key in the server's settings (see <code>backend/.env.example</code>).</>}
-            </div>
+            <p className="mt-5 flex gap-3 rounded-xl bg-warn-soft px-4 py-3 text-body">
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-warn" aria-hidden="true" />
+              <span>{zoho.connected ? 'The Zoho keys are missing from the server, so nothing syncs until they’re added back.'
+                : <>This server isn’t set up for Zoho yet. Add a Zoho app’s Client ID and Secret, the redirect address and an encryption key to the server’s settings. The names are in <code className="font-sans font-semibold">backend/.env.example</code>.</>}</span>
+            </p>
           )}
 
           {zoho.connected ? (
             <>
-              <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[12.5px]">
-                <div><dt className="eyebrow">Organisation</dt><dd className="text-ink">{zoho.organizationName || 'Not picked yet'}</dd></div>
-                <div><dt className="eyebrow">Connected</dt><dd className="text-ink">{zoho.connectedAt ? format(new Date(zoho.connectedAt), 'd MMM yyyy') : '—'}</dd></div>
-                <div><dt className="eyebrow">Last sync</dt><dd className="text-ink">{zoho.lastSyncAt ? format(new Date(zoho.lastSyncAt), 'd MMM, h:mm a') : 'Not yet'}</dd></div>
+              <dl className="mt-5 divide-y divide-line border-y border-line text-body">
+                {[['Organisation', zoho.organizationName || 'Not picked yet'], ['Connected', zoho.connectedAt ? format(new Date(zoho.connectedAt), 'd MMM yyyy') : 'Unknown'], ['Last sync', zoho.lastSyncAt ? format(new Date(zoho.lastSyncAt), 'd MMM, h:mm a') : 'Not yet']].map(([k, v]) => (
+                  <div key={k} className="py-3 flex gap-4"><dt className="w-28 shrink-0 text-mute">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>
+                ))}
               </dl>
-              {zoho.lastError && <p className="text-[12px] text-signal-700">Last problem: {zoho.lastError}</p>}
-
+              {zoho.lastError && <p className="mt-3 text-body text-bad">Last problem: {zoho.lastError}</p>}
               {!zoho.organizationId && zoho.organizations.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-[12.5px] text-ink">Your Zoho account has more than one organisation. Which one should Velnox use?</p>
-                  <div className="flex flex-wrap gap-2">
-                    {zoho.organizations.map((o) => (
-                      <button key={o.id} disabled={!!busy} onClick={() => run('org', () => api.put('/integrations/zoho/organization', { organizationId: o.id }))} className="btn-line">{o.name}</button>
-                    ))}
-                  </div>
+                <div className="mt-5"><p className="text-body font-semibold">Which organisation should Velnox use?</p>
+                  <div className="mt-2.5 flex flex-wrap gap-2">{zoho.organizations.map((o) => <button key={o.id} type="button" disabled={!!busy} onClick={() => run('org', () => api.put('/integrations/zoho/organization', { organizationId: o.id }))} className="btn-line">{o.name}</button>)}</div>
                 </div>
               )}
-
-              <div className="flex flex-wrap gap-2">
-                <button disabled={!!busy || !zoho.organizationId} onClick={() => run('sync', () => api.post('/integrations/zoho/sync-clients', {}))} className="btn-ink">
-                  <RefreshCw className={`w-3.5 h-3.5 ${busy === 'sync' ? 'animate-spin' : ''}`} /> Sync clients to Zoho
-                </button>
-                <button disabled={!!busy || !zoho.organizationId} onClick={() => run('pull', () => api.post('/integrations/zoho/pull', {}))} className="btn-line">
-                  <Download className="w-3.5 h-3.5" /> Get invoice status
-                </button>
-                <button disabled={!!busy} onClick={() => window.confirm('Disconnect Zoho Books? Invoices already read stay on client pages.') && run('disconnect', () => api.delete('/integrations/zoho'))} className="btn-line !text-signal-700">
-                  <Unplug className="w-3.5 h-3.5" /> Disconnect
-                </button>
+              <div className="mt-5 flex flex-wrap items-center gap-2">
+                <button type="button" disabled={!!busy || !zoho.organizationId} onClick={() => run('sync', () => api.post('/integrations/zoho/sync-clients', {}))} className="btn-ink"><RefreshCw className={`w-4 h-4 ${busy === 'sync' ? 'animate-spin' : ''}`} /> Send clients to Zoho</button>
+                <button type="button" disabled={!!busy || !zoho.organizationId} onClick={() => run('pull', () => api.post('/integrations/zoho/pull', {}))} className="btn-line"><Download className="w-4 h-4" /> Check invoices</button>
+                <DropMenu label="More for Zoho Books" items={[{ label: 'Disconnect', icon: Unplug, danger: true, disabled: !!busy, onClick: disconnect }]} width="w-44" />
               </div>
-              <p className="text-[11.5px] text-mute">To send a subscription as a recurring invoice, open the client and press “Send to Zoho” next to it.</p>
+              <p className="mt-4 text-small text-mute">To send one subscription as a repeating invoice, open the client’s Billing tab.</p>
             </>
           ) : (
-            <button disabled={!zoho.configured || busy === 'connect'} onClick={connect} className="btn-ink">
-              <Link2 className="w-3.5 h-3.5" /> {busy === 'connect' ? 'Opening Zoho…' : 'Connect Zoho Books'}
-            </button>
+            <button type="button" disabled={!zoho.configured || busy === 'connect'} onClick={connect} className="btn-ink mt-5"><Link2 className="w-4 h-4" /> {busy === 'connect' ? 'Opening Zoho…' : 'Connect Zoho Books'}</button>
           )}
-        </section>
+        </Card>
       )}
     </div>
   );

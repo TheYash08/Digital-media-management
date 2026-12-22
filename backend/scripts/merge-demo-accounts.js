@@ -11,7 +11,7 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
-const { pool, withTransaction } = require('../src/db/pool');
+const { pool, withTransaction, asSystem } = require('../src/db/pool');
 
 const MERGES = [
   ['emp123', 'user_emp_01'],
@@ -32,7 +32,7 @@ const REFERENCES = [
 
 (async () => {
   try {
-    await withTransaction(async (client) => {
+    await asSystem(() => withTransaction(async (client) => {
       for (const [demoId, realId] of MERGES) {
         const { rows } = await client.query('SELECT id FROM users WHERE id = ANY($1)', [[demoId, realId]]);
         const found = rows.map((r) => r.id);
@@ -55,7 +55,7 @@ const REFERENCES = [
         await client.query('DELETE FROM users WHERE id = $1', [demoId]);
         console.log(`${demoId} -> ${realId}: moved ${moved.join(', ') || 'nothing'}; removed the copy.`);
       }
-    });
+    }));
     console.log('Done.');
   } catch (err) {
     console.error('Merge failed, nothing was changed:', err.message);

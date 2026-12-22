@@ -151,6 +151,20 @@ const playbackUrl = async (key, { assetId, download = false, fileName = 'draft.m
   return `/api/review-media/${encodeURIComponent(assetId)}?d=${d}&exp=${exp}&sig=${sign(`media:${assetId}:${d}:${exp}`)}`;
 };
 
+// A short-lived link to a file or voice note on a comment.
+const fileUrl = async (key, { id, name, mimeType, download = false, ttlSeconds = 4 * 3600 }) => {
+  if (mode() === 'r2') {
+    const { GetObjectCommand } = require('@aws-sdk/client-s3');
+    return presign(new GetObjectCommand({
+      Bucket: process.env.R2_BUCKET, Key: key, ResponseContentType: mimeType,
+      ...(download ? { ResponseContentDisposition: `attachment; filename="${name.replace(/[^\w.\- ]+/g, '_')}"` } : {})
+    }), ttlSeconds);
+  }
+  const exp = Date.now() + ttlSeconds * 1000;
+  const d = download ? 1 : 0;
+  return `/api/review-media/files/${encodeURIComponent(id)}?d=${d}&exp=${exp}&sig=${sign(`file:${id}:${d}:${exp}`)}`;
+};
+
 // Where FFmpeg reads the original from: a file on disk, or a signed R2 link
 // (FFmpeg reads over HTTPS with range requests, so nothing is downloaded twice).
 const sourceFor = async (key) => {
@@ -200,6 +214,6 @@ const remove = async ({ key, uploadId, status }) => {
 };
 
 module.exports = {
-  mode, maxBytes, startUpload, writeLocalPart, completeUpload, storedSize, playbackUrl, remove, removeWithRenditions,
+  mode, maxBytes, startUpload, writeLocalPart, completeUpload, storedSize, playbackUrl, fileUrl, remove, removeWithRenditions,
   localPath, partSizeFor, sourceFor, putFile, renditionKey, RENDITION_KINDS, VideoStorageUnavailableError
 };

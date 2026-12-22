@@ -1,9 +1,9 @@
 import React from 'react';
 
-// Warm, distinct backgrounds so people are easy to tell apart at a glance.
+// Black, white and purple steps, so people stay easy to tell apart.
 const SWATCHES = [
-  ['#FCE6DB', '#A8300F'], ['#E4ECFA', '#1F4AA8'], ['#E2F0E6', '#22663E'],
-  ['#FBEFD5', '#8A5A08'], ['#EEE9DE', '#3D372D'], ['#F1E4F4', '#6E2C7E']
+  ['#E4D9FF', '#4C1D95'], ['#221F2E', '#FFFFFF'], ['#7C3AED', '#FFFFFF'],
+  ['#E6E4EE', '#221F2E'], ['#C4B0FB', '#2E1065'], ['#5B21B6', '#FFFFFF']
 ];
 
 const hash = (s = '') => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
@@ -15,7 +15,7 @@ export const initialsOf = (name = '') =>
 export const Avatar = ({ name = '', src, size = 24, className = '', ring = false }) => {
   const [bg, fg] = SWATCHES[hash(name) % SWATCHES.length];
   const style = { width: size, height: size, fontSize: Math.max(9, Math.round(size * 0.38)) };
-  const ringClass = ring ? 'ring-2 ring-card' : '';
+  const ringClass = ring ? 'ring-2 ring-white in-[.app]:ring-ink-2' : '';
   if (src) {
     return <img src={src} alt="" style={style} className={`rounded-full object-cover shrink-0 ${ringClass} ${className}`} />;
   }

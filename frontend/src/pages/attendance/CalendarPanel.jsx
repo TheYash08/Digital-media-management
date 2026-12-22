@@ -1,7 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { format } from 'date-fns';
-import { Trash2, Lock, Unlock, AlertCircle } from 'lucide-react';
+import { Lock, Plus, Trash2, Unlock } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { useAuth } from '../../context/AuthContext';
+import { Dialog, confirmDialog } from '../../components/ui/dialog';
+import { DropMenu } from '../../components/ui/menu';
+import { Card, Field, Problem, Tag, Waiting } from '../../components/common/kit';
 import { leaveService, monthKey, monthLabel } from '../../services/peopleService';
 import { timeService } from '../../services/timeService';
 
@@ -9,25 +13,23 @@ import { timeService } from '../../services/timeService';
 // allowances (owner), and the month lock (owner).
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const inputClass = 'w-full text-[13px] px-2.5 py-1.5 rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-ink';
+const at = (d) => new Date(`${d}T00:00:00`);
 
 export const CalendarPanel = ({ toast }) => {
   const { isOwner, isManager } = useAuth();
+  const canEdit = isOwner || isManager;
   const year = new Date().getFullYear();
-  const [holidays, setHolidays] = useState(null);
-  const [settings, setSettings] = useState(null);
-  const [locks, setLocks] = useState(null);
+  const [data, setData] = useState(null); // { holidays, settings, locks }
   const [error, setError] = useState('');
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [h, s, l] = await Promise.all([leaveService.holidays(year), leaveService.settings(), leaveService.locks()]);
-      setHolidays(h.holidays);
-      setSettings(s);
-      setLocks(l.locks);
+      const [h, settings, l] = await Promise.all([leaveService.holidays(year), leaveService.settings(), leaveService.locks()]);
+      setData({ holidays: h.holidays, settings, locks: l.locks || [] });
       setError('');
     } catch (err) {
-      setError(err.message || 'Could not load the calendar.');
+      setError(err.message || 'The calendar did not load.');
     }
   }, [year]);
   useEffect(() => { load(); }, [load]);
@@ -44,175 +46,127 @@ export const CalendarPanel = ({ toast }) => {
     }
   };
 
-  if (error) return <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex gap-2"><AlertCircle className="w-3.5 h-3.5" />{error}</div>;
-  if (!holidays || !settings) return <div className="eyebrow p-6 text-center">Loading</div>;
-
+  const today = format(new Date(), 'yyyy-MM-dd');
+  const next = data?.holidays.find((h) => h.day >= today);
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-      <HolidaysCard year={year} holidays={holidays} run={run} canEdit={isOwner || isManager} />
-      {!isOwner && <WeeklyOffsNote settings={settings} />}
-      {isOwner && <MonthLockCard locks={locks || []} run={run} />}
-      {isOwner && <SettingsCard settings={settings} run={run} />}
-      {isOwner && <HoursCard run={run} />}
+    <div className="space-y-6">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="page-title">Holidays</h1>
+        {canEdit && <button type="button" onClick={() => setAdding(true)} disabled={!data} className="btn-ink"><Plus className="w-4 h-4" /> Add holiday</button>}
+      </div>
+      {error && <Problem message={error} onRetry={load} />}
+      {!data && !error && <Waiting />}
+      {data && (
+        <div className={cn('grid gap-6 items-start', 'xl:grid-cols-2')}>
+          <Card title={`${year}`} note="A holiday isn’t a working day and doesn’t use up anyone’s leave.">
+            {!data.holidays.length ? <p className="text-body text-mute">{canEdit ? 'No holidays yet. Add Diwali, Holi or your agency’s own days.' : 'No holidays added yet.'}</p> : (
+              <ul className="space-y-1 -mx-2">
+                {data.holidays.map((h) => (
+                  <li key={h.id} className={cn('flex items-center gap-4 px-2 py-2 rounded-xl', h.day < today && 'opacity-60')}>
+                    <span className="w-12 h-12 shrink-0 rounded-xl bg-purple-soft text-purple-deep flex flex-col items-center justify-center"><span className="num text-section font-semibold leading-5">{format(at(h.day), 'd')}</span><span className="text-tiny">{format(at(h.day), 'MMM')}</span></span>
+                    <span className="min-w-0 flex-1"><span className="block text-read font-semibold break-words">{h.name}</span><span className="block text-body text-mute">{format(at(h.day), 'EEEE')}</span></span>
+                    {h.id === next?.id && <Tag tone="purple">Next</Tag>}
+                    {canEdit && <DropMenu label={`More for ${h.name}`} width="w-40" items={[{ label: 'Remove', icon: Trash2, danger: true, onClick: async () => { if (await confirmDialog({ title: `Remove ${h.name}?`, body: `${format(at(h.day), 'd MMMM')} becomes a normal day again.`, action: 'Remove', danger: true })) run(() => leaveService.removeHoliday(h.id)); } }]} />}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+          <div className="space-y-6">
+            {isOwner ? <MonthLocks locks={data.locks} run={run} /> : (
+              <Card title="Weekly off and allowance">
+                <p className="text-body">Weekly off: {data.settings.weeklyOffs.map((n) => WEEKDAYS[n]).join(', ') || 'none'}.</p>
+                <p className="mt-1 text-body text-mute">Each year: {data.settings.allowances.casual} casual, {data.settings.allowances.sick} sick and {data.settings.allowances.paid} paid leave days.</p>
+              </Card>
+            )}
+            {isOwner && <WorkRules settings={data.settings} run={run} />}
+          </div>
+        </div>
+      )}
+      {adding && <HolidayDialog onClose={() => setAdding(false)} onSave={async (v) => { if (await run(() => leaveService.addHoliday(v))) setAdding(false); }} />}
     </div>
   );
 };
 
-const WeeklyOffsNote = ({ settings }) => (
-  <section className="panel p-4">
-    <h2 className="font-display text-[16px] font-semibold text-ink">Weekly off and leave allowance</h2>
-    <p className="text-[13px] text-ink mt-1">
-      Weekly off: {settings.weeklyOffs.length ? settings.weeklyOffs.map((n) => WEEKDAYS[n]).join(', ') : 'none'}.
-    </p>
-    <p className="text-[13px] text-ink">
-      Each year: {settings.allowances.casual} casual, {settings.allowances.sick} sick and {settings.allowances.paid} paid leave days.
-    </p>
-  </section>
-);
-
-const HolidaysCard = ({ year, holidays, run, canEdit }) => {
-  const [day, setDay] = useState('');
-  const [name, setName] = useState('');
-  const add = async (e) => {
-    e.preventDefault();
-    if (await run(() => leaveService.addHoliday({ day, name }))) { setDay(''); setName(''); }
-  };
+const HolidayDialog = ({ onClose, onSave }) => {
+  const [v, setV] = useState({ day: '', name: '' });
   return (
-    <section className="panel p-4">
-      <h2 className="font-display text-[16px] font-semibold text-ink">Holidays in {year}</h2>
-      <p className="text-[12px] text-mute">Shown as Holiday for everyone and not counted as working days or leave.</p>
-      {canEdit && <form onSubmit={add} className="mt-3 grid grid-cols-1 sm:grid-cols-[150px_1fr_auto] gap-2 items-end text-xs">
-        <div>
-          <label htmlFor="hol-day" className="eyebrow block mb-1">Date</label>
-          <input id="hol-day" type="date" required value={day} onChange={(e) => setDay(e.target.value)} className={inputClass} />
-        </div>
-        <div>
-          <label htmlFor="hol-name" className="eyebrow block mb-1">Name</label>
-          <input id="hol-name" required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Diwali" className={inputClass} />
-        </div>
-        <button type="submit" className="btn-ink">Add</button>
-      </form>}
-      {holidays.length === 0 ? <p className="text-[12px] text-mute mt-3">No holidays added yet.</p> : (
-        <ul className="mt-3 divide-y divide-line border border-line rounded-xl">
-          {holidays.map((h) => (
-            <li key={h.id} className="group px-3 py-2 flex items-center gap-3">
-              <span className="num text-[12px] text-mute w-24">{format(new Date(`${h.day}T00:00:00`), 'EEE d MMM')}</span>
-              <span className="text-[13px] text-ink flex-1">{h.name}</span>
-              {canEdit && (
-                <button onClick={() => window.confirm(`Remove ${h.name}?`) && run(() => leaveService.removeHoliday(h.id))} aria-label={`Remove ${h.name}`} className="p-1 rounded text-red-600 hover:bg-red-50">
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+    <Dialog title="Add holiday" onClose={onClose} width="max-w-sm">
+      <form onSubmit={(e) => { e.preventDefault(); onSave(v); }} className="space-y-4">
+        <Field id="hol-name" label="Name"><input id="hol-name" data-autofocus required maxLength={120} value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} placeholder="Diwali" className="field" /></Field>
+        <Field id="hol-day" label="Date"><input id="hol-day" type="date" required value={v.day} onChange={(e) => setV({ ...v, day: e.target.value })} className="field" /></Field>
+        <div className="pt-2 flex justify-end gap-2"><button type="button" onClick={onClose} className="btn-line">Cancel</button><button type="submit" className="btn-ink">Add</button></div>
+      </form>
+    </Dialog>
   );
 };
 
-// The last 6 months with a lock/unlock button each.
-const MonthLockCard = ({ locks, run }) => {
+// The last 6 months with a lock or unlock button each.
+const MonthLocks = ({ locks, run }) => {
   const months = Array.from({ length: 6 }, (_, i) => {
     const d = new Date();
     d.setDate(1);
     d.setMonth(d.getMonth() - i);
     return monthKey(d);
   });
-  const lockedBy = new Map(locks.map((l) => [l.month, l]));
+  const by = new Map(locks.map((l) => [l.month, l]));
+  const flip = async (m, l) => {
+    const ok = await confirmDialog(l
+      ? { title: `Unlock ${monthLabel(m)}?`, body: 'Its attendance and leave can be changed again.', action: 'Unlock' }
+      : { title: `Lock ${monthLabel(m)}?`, body: 'Its attendance and leave can’t change after this, and payroll can be paid. You can unlock it later.', action: 'Lock month' });
+    if (ok) run(() => (l ? leaveService.unlock(m) : leaveService.lock(m)));
+  };
   return (
-    <section className="panel p-4">
-      <h2 className="font-display text-[16px] font-semibold text-ink">Lock months</h2>
-      <p className="text-[12px] text-mute">
-        When a month's attendance and leave are right, lock it. Nobody can change it after that, and payroll can be paid.
-        Leave still waiting must be decided first.
-      </p>
-      <ul className="mt-3 divide-y divide-line border border-line rounded-xl">
-        {months.map((m) => {
-          const l = lockedBy.get(m);
-          const current = m === months[0];
+    <Card title="Lock a month" note="Lock it once attendance and leave are right. Then payroll can be paid.">
+      <ul className="divide-y divide-line -my-2">
+        {months.map((m, i) => {
+          const l = by.get(m);
           return (
-            <li key={m} className="px-3 py-2 flex items-center gap-3">
-              <span className="text-[13px] text-ink flex-1">{monthLabel(m)}</span>
-              {l ? (
-                <>
-                  <span className="text-[11px] text-mute hidden sm:inline">Locked by {l.lockedByName || 'owner'} · {format(new Date(l.lockedAt), 'd MMM')}</span>
-                  <button onClick={() => window.confirm(`Unlock ${monthLabel(m)}? Its attendance and leave can be changed again.`) && run(() => leaveService.unlock(m))} className="btn-line"><Unlock className="w-3.5 h-3.5" /> Unlock</button>
-                </>
-              ) : current ? (
-                <span className="text-[11.5px] text-mute">Can be locked once the month is over</span>
-              ) : (
-                <button onClick={() => window.confirm(`Lock ${monthLabel(m)}? Attendance and leave for it can't change after this.`) && run(() => leaveService.lock(m))} className="btn-ink"><Lock className="w-3.5 h-3.5" /> Lock</button>
-              )}
+            <li key={m} className="min-h-14 py-2 flex items-center gap-3">
+              <span className="min-w-0 flex-1"><span className="block text-read font-semibold">{monthLabel(m)}</span>{(l || i === 0) && <span className="block text-small text-mute">{l ? `Locked by ${l.lockedByName || 'the owner'}, ${format(new Date(l.lockedAt), 'd MMM')}` : 'Can be locked once the month is over'}</span>}</span>
+              {l ? <button type="button" onClick={() => flip(m, l)} className="btn-quiet btn-sm"><Unlock className="w-4 h-4" /> Unlock</button>
+                : i > 0 && <button type="button" onClick={() => flip(m)} className="btn-line btn-sm"><Lock className="w-4 h-4" /> Lock</button>}
             </li>
           );
         })}
       </ul>
-    </section>
+    </Card>
   );
 };
 
-const HoursCard = ({ run }) => {
-  const [hours, setHours] = useState(null);
-  useEffect(() => { timeService.settings().then((r) => setHours(String(r.hoursPerDay))).catch(() => setHours('8')); }, []);
-  if (hours === null) return null;
-  return (
-    <form onSubmit={(e) => { e.preventDefault(); run(() => timeService.saveSettings({ hoursPerDay: Number(hours) })); }} className="panel p-4 space-y-3 text-xs">
-      <div>
-        <h2 className="font-display text-[16px] font-semibold text-ink">Hours in a working day</h2>
-        <p className="text-[12px] text-mute">Turns a monthly salary into an hourly cost: salary ÷ (working days × these hours). Used for the team cost of each client.</p>
-      </div>
-      <div className="flex items-end gap-2">
-        <div className="w-28">
-          <label htmlFor="hours-day" className="eyebrow block mb-1">Hours</label>
-          <input id="hours-day" inputMode="decimal" value={hours} onChange={(e) => setHours(e.target.value)} className={`${inputClass} num`} />
-        </div>
-        <button type="submit" className="btn-ink">Save</button>
-      </div>
-    </form>
-  );
-};
-
-const SettingsCard = ({ settings, run }) => {
+// Weekly offs, allowances and the length of a working day.
+const WorkRules = ({ settings, run }) => {
   const [offs, setOffs] = useState(settings.weeklyOffs);
-  const [allow, setAllow] = useState({
-    casual: String(settings.allowances.casual), sick: String(settings.allowances.sick), paid: String(settings.allowances.paid)
-  });
-  const toggle = (n) => setOffs((o) => (o.includes(n) ? o.filter((x) => x !== n) : [...o, n]));
-  const save = (e) => {
-    e.preventDefault();
-    run(() => leaveService.saveSettings({
-      weeklyOffs: offs,
-      allowances: Object.fromEntries(Object.entries(allow).map(([k, v]) => [k, Number(v)]))
-    }));
-  };
+  const [allow, setAllow] = useState(() => Object.fromEntries(['casual', 'sick', 'paid'].map((k) => [k, String(settings.allowances[k])])));
+  const [hours, setHours] = useState('');
+  useEffect(() => { timeService.settings().then((r) => setHours(String(r.hoursPerDay))).catch(() => setHours('8')); }, []);
   return (
-    <form onSubmit={save} className="panel p-4 space-y-4 text-xs">
-      <div>
-        <h2 className="font-display text-[16px] font-semibold text-ink">Weekly offs and leave allowances</h2>
-        <p className="text-[12px] text-mute">Weekly off days aren't working days. Allowances are days per person per year.</p>
-      </div>
-      <fieldset>
-        <legend className="eyebrow mb-1.5">Weekly off</legend>
-        <div className="flex flex-wrap gap-1.5">
-          {WEEKDAYS.map((d, i) => (
-            <label key={d} className={`px-2.5 py-1.5 rounded-lg border cursor-pointer text-[12.5px] ${offs.includes(i) ? 'bg-ink text-[#FFFDF8] border-ink' : 'border-line hover:border-ink/40'}`}>
-              <input type="checkbox" className="sr-only" checked={offs.includes(i)} onChange={() => toggle(i)} />
-              {d.slice(0, 3)}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <div className="grid grid-cols-3 gap-3">
-        {[['casual', 'Casual'], ['sick', 'Sick'], ['paid', 'Paid']].map(([k, l]) => (
-          <div key={k}>
-            <label htmlFor={`allow-${k}`} className="eyebrow block mb-1">{l} days</label>
-            <input id={`allow-${k}`} inputMode="decimal" value={allow[k]} onChange={(e) => setAllow((a) => ({ ...a, [k]: e.target.value }))} className={`${inputClass} num`} />
+    <>
+      <Card title="Weekly off and allowance" note="Allowances are days per person, per year.">
+        <form onSubmit={(e) => { e.preventDefault(); run(() => leaveService.saveSettings({ weeklyOffs: offs, allowances: Object.fromEntries(Object.entries(allow).map(([k, v]) => [k, Number(v)])) })); }}>
+          <fieldset>
+            <legend className="text-body font-semibold mb-1.5">Weekly off</legend>
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAYS.map((d, i) => (
+                <label key={d} className={cn('h-10 pointer-coarse:h-11 px-3.5 rounded-full border cursor-pointer text-body font-semibold flex items-center transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-purple-bright', offs.includes(i) ? 'bg-purple border-purple text-white' : 'border-line-strong text-mute hover:text-ink')}>
+                  <input type="checkbox" className="sr-only" checked={offs.includes(i)} onChange={() => setOffs((o) => (o.includes(i) ? o.filter((x) => x !== i) : [...o, i]))} />{d.slice(0, 3)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <div className="mt-5 grid grid-cols-3 gap-3">
+            {[['casual', 'Casual'], ['sick', 'Sick'], ['paid', 'Paid']].map(([k, l]) => <Field key={k} id={`allow-${k}`} label={l}><input id={`allow-${k}`} inputMode="decimal" value={allow[k]} onChange={(e) => setAllow((a) => ({ ...a, [k]: e.target.value }))} className="field num" /></Field>)}
           </div>
-        ))}
-      </div>
-      <div className="flex justify-end"><button type="submit" className="btn-ink">Save</button></div>
-    </form>
+          <div className="mt-5 flex justify-end"><button type="submit" className="btn-line">Save</button></div>
+        </form>
+      </Card>
+      <Card title="Hours in a working day" note="Used to work out what each hour of a salaried person’s time costs.">
+        <form onSubmit={(e) => { e.preventDefault(); run(() => timeService.saveSettings({ hoursPerDay: Number(hours) })); }} className="flex items-end gap-3">
+          <input aria-label="Hours in a working day" inputMode="decimal" value={hours} onChange={(e) => setHours(e.target.value)} className="field num !w-28" />
+          <button type="submit" className="btn-line">Save</button>
+        </form>
+      </Card>
+    </>
   );
 };
 

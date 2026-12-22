@@ -1,106 +1,75 @@
-import React from 'react';
-import { useNotifications } from '../../context/NotificationContext';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  Bell, 
-  CheckCheck, 
-  CheckCircle2, 
-  AlertCircle 
-} from 'lucide-react';
-import { format, formatDistanceToNow } from 'date-fns';
-import EmptyState from '../../components/common/EmptyState';
+import { format, formatDistanceToNowStrict, isToday, isYesterday } from 'date-fns';
+import { AtSign, Bell, BellOff, CheckCheck, CircleCheckBig, MessageSquare, RotateCcw, Upload } from 'lucide-react';
+import { useNotifications } from '../../context/NotificationContext';
+import SlideTabs from '../../components/ui/tabs';
+
+const markOf = (n) => {
+  const type = n.type || '';
+  if (/CHANGES/.test(type)) return [RotateCcw, 'bg-bad-soft text-bad'];
+  if (/APPROVED/.test(type)) return [CircleCheckBig, 'bg-ok-soft text-ok'];
+  if (/MENTION/.test(type)) return [AtSign, 'bg-purple-soft text-purple-deep'];
+  if (/COMMENT/.test(type)) return [MessageSquare, 'bg-purple-soft text-purple-deep'];
+  if (/SUBMIT|UPLOAD|SHARED/.test(type)) return [Upload, 'bg-purple-soft text-purple-deep'];
+  return [Bell, 'bg-purple-soft text-purple-deep'];
+};
+const dayOf = (d) => (isToday(d) ? 'Today' : isYesterday(d) ? 'Yesterday' : format(d, 'd MMMM'));
+const plain = (t = '') => t.replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').trim();
 
 export const NotificationsPage = () => {
   const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
   const navigate = useNavigate();
+  const [show, setShow] = useState('all');
 
-  const handleNotificationClick = (notif) => {
-    markAsRead(notif.id);
-    // Review notifications open the video; task ones open the task.
-    if (notif.link && notif.link.startsWith('/')) {
-      navigate(notif.link);
-    } else if (notif.taskId) {
-      navigate(`/tasks?taskId=${notif.taskId}`);
-    }
+  // Review news opens the video; task news opens the task.
+  const open = (n) => {
+    markAsRead(n.id);
+    if (n.link?.startsWith('/')) navigate(n.link);
+    else if (n.taskId) navigate(`/tasks?taskId=${n.taskId}`);
   };
+  const days = [];
+  notifications.filter((n) => show === 'all' || !n.read).forEach((n) => {
+    const label = n.createdAt ? dayOf(new Date(n.createdAt)) : 'Earlier';
+    if (days.at(-1)?.label !== label) days.push({ label, items: [] });
+    days.at(-1).items.push(n);
+  });
 
   return (
-    <div className="space-y-4 max-w-4xl">
-      
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5">
-        <div>
-          <h1 className="page-title">Notifications</h1>
-          <p className="text-xs text-[#6F6758] mt-0.5">
-            Real-time updates regarding task submissions, approvals, and review feedback
-          </p>
-        </div>
-
-        {unreadCount > 0 && (
-          <button
-            onClick={markAllAsRead}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-card border border-[#E3DCCD] hover:bg-gray-50 text-[#17140F] text-xs font-medium rounded transition"
-          >
-            <CheckCheck className="w-3.5 h-3.5 text-brand-dark" />
-            <span>Mark all as read</span>
-          </button>
-        )}
-      </div>
-
-      {/* Notification Stream */}
-      {notifications.length === 0 ? (
-        <div className="bg-card border border-[#E3DCCD] rounded-md p-8 text-center">
-          <EmptyState
-            title="No new notifications"
-            description="You are all caught up with your latest project updates."
-          />
-        </div>
-      ) : (
-        <div className="bg-card rounded-xl border border-line divide-y divide-[#E3DCCD]">
-          {notifications.map((notif) => (
-            <div
-              key={notif.id}
-              onClick={() => handleNotificationClick(notif)}
-              className={`p-3.5 transition cursor-pointer flex items-start gap-3 hover:bg-[#F7F6F3] ${
-                !notif.read ? 'bg-purple-50/40' : ''
-              }`}
-            >
-              <div className={`w-7 h-7 rounded flex items-center justify-center flex-shrink-0 mt-0.5 ${
-                notif.type === 'CHANGES_REQUESTED' ? 'bg-red-100 text-red-700' :
-                notif.type === 'TASK_APPROVED' ? 'bg-emerald-100 text-emerald-700' :
-                'bg-[#F0EADF] text-brand-dark'
-              }`}>
-                {notif.type === 'CHANGES_REQUESTED' ? <AlertCircle className="w-4 h-4" /> :
-                 notif.type === 'TASK_APPROVED' ? <CheckCircle2 className="w-4 h-4" /> :
-                 <Bell className="w-4 h-4" />}
-              </div>
-
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between gap-2 mb-0.5">
-                  <h4 className={`text-xs ${!notif.read ? 'font-bold text-[#17140F]' : 'font-semibold text-[#17140F]'}`}>
-                    {notif.title}
-                  </h4>
-                  <span className="text-[11px] text-[#6F6758] flex-shrink-0">
-                    {notif.createdAt ? formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true }) : ''}
-                  </span>
-                </div>
-                <p className="text-xs text-[#6F6758] leading-relaxed mb-1.5">
-                  {notif.message}
-                </p>
-                <div className="flex items-center gap-3 text-[11px] text-[#6F6758]">
-                  <span>{notif.createdAt ? format(new Date(notif.createdAt), 'dd MMM yyyy, HH:mm') : ''}</span>
-                  {(notif.link || notif.taskId) && (
-                    <span className="text-brand-dark font-medium hover:underline">
-                      {notif.link ? 'Open video →' : 'View Task Details →'}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+    <div className="max-w-3xl mx-auto">
+      <header className="flex items-center justify-between gap-3 min-h-11">
+        <h1 className="page-title">Notifications</h1>
+        {unreadCount > 0 && <button type="button" onClick={markAllAsRead} className="btn-line"><CheckCheck className="w-4 h-4" /> Mark all read</button>}
+      </header>
+      <SlideTabs label="Show" className="mt-3" value={show} onChange={setShow} tabs={[{ id: 'all', label: 'All' }, { id: 'unread', label: 'Unread', count: unreadCount }]} />
+      {!days.length && (
+        <div className="py-20 text-center"><BellOff className="w-8 h-8 mx-auto text-purple-deep" strokeWidth={1.5} aria-hidden="true" /><p className="mt-4 text-section font-semibold">You’re up to date</p><p className="mt-1 text-body text-mute">Comments, approvals and new tasks show up here.</p></div>
       )}
-
+      {days.map((day) => (
+        <section key={day.label} className="mt-6">
+          <h2 className="text-body font-semibold text-mute mb-1">{day.label}</h2>
+          <ul>
+            {day.items.map((n) => {
+              const [Icon, tone] = markOf(n);
+              return (
+                <li key={n.id}>
+                  <button type="button" onClick={() => open(n)} className="w-full text-left flex items-start gap-3.5 px-3 -mx-3 w-[calc(100%+24px)] py-3 rounded-xl hover:bg-mist transition-colors">
+                    <span className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${tone}`}><Icon className="w-4 h-4" aria-hidden="true" /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className={`block text-body break-words ${n.read ? 'text-mute' : 'font-semibold text-ink'}`}>{plain(n.title)}</span>
+                      <span className="block text-body text-mute break-words">{plain(n.message)}</span>
+                    </span>
+                    <span className="shrink-0 flex items-center gap-2 pt-0.5 text-small text-mute whitespace-nowrap">
+                      {n.createdAt && formatDistanceToNowStrict(new Date(n.createdAt)).replace(/ (second|minute|hour|day)s?/, (_, u) => (u === 'day' ? ' d' : u === 'hour' ? ' h' : u === 'minute' ? ' min' : ' s'))}
+                      <span className={`w-2 h-2 rounded-full ${n.read ? '' : 'bg-purple-bright'}`}>{!n.read && <span className="sr-only">Unread</span>}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
     </div>
   );
 };

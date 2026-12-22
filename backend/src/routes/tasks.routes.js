@@ -1,26 +1,23 @@
 const router = require("../utils/asyncRouter")();
 const db = require('../services/db');
 const { authenticateToken, requireRole } = require('../middleware/auth');
+const { canAccessTask } = require('../utils/taskAccess');
 
 // All task routes require authentication
 router.use(authenticateToken);
 
-// Whether a user may act on a task. Owners and Project Leaders (stored as the
-// 'manager' role) run the work, so they can open every task; team members
-// (employees) only the tasks assigned to them.
-const canAccessTask = async (user, task) => {
-  if (user.role === 'owner' || user.role === 'manager') return true;
-  if (user.role === 'employee') return task.assignedTo === user.id;
-  return false;
-};
+// Free text from a form: anything that isn't text counts as empty.
+const MAX_TEXT = 5000;
+const text = (v) => (typeof v === 'string' ? v.trim().slice(0, MAX_TEXT) : '');
 
 const denyTaskAccess = (res) =>
   res.status(403).json({ success: false, message: 'You do not have access to this task.' });
 
-// An employee who can receive work: exists, is an employee, and hasn't been removed.
-const getAssignableEmployee = async (id) => {
+// Someone who can receive work: anyone active in this workspace. Owners count
+// too, so a freelancer working alone can plan their own work.
+const getAssignee = async (id) => {
   const user = await db.getUserById(id);
-  return user && user.role === 'employee' && user.isActive ? user : null;
+  return user && user.isActive ? user : null;
 };
 
 // A task's client must exist; archived clients can't get new work.
@@ -42,6 +39,12 @@ const validateTaskFields = (fields) => {
   if (fields.title !== undefined && (typeof fields.title !== 'string' || !fields.title.trim())) {
     return 'Title cannot be empty.';
   }
+  if (fields.title !== undefined && fields.title.length > 200) return 'Title is too long (max 200 characters).';
+  if (fields.description !== undefined && fields.description !== null
+    && (typeof fields.description !== 'string' || fields.description.length > 20000)) {
+    return 'Description must be text of up to 20,000 characters.';
+  }
+  if (fields.assignedTo !== undefined && typeof fields.assignedTo !== 'string') return 'Choose who to assign this to.';
   if (fields.type !== undefined && !TASK_TYPES.includes(fields.type)) {
     return `Type must be one of: ${TASK_TYPES.join(', ')}.`;
   }
@@ -59,7 +62,10 @@ const validateTaskFields = (fields) => {
 // (GET /api/tasks/:id has those). Pass limit/offset for one page; the reply
 // then also has the total and per-status counts for the page's tabs.
 router.get('/', async (req, res) => {
-  const { status, urgency, type, assignedTo, managerId, search, clientId, dateBy } = req.query;
+  // ?status=a&status=b arrives as a list; only single values count.
+  const { status, urgency, type, assignedTo, managerId, search, clientId, dateBy } = Object.fromEntries(
+    Object.entries(req.query).filter(([, v]) => typeof v === 'string')
+  );
   const isoOrNull = (v) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
   const filter = {
     role: req.user.role,
@@ -119,7 +125,7 @@ router.post('/', requireRole(['owner', 'manager']), async (req, res) => {
     });
   }
 
-  const invalid = validateTaskFields({ title, type, deadline, urgency: urgency || 'medium' });
+  const invalid = validateTaskFields({ title, description, type, assignedTo, deadline, urgency: urgency || 'medium' });
   if (invalid) {
     return res.status(400).json({ success: false, message: invalid });
   }
@@ -130,9 +136,9 @@ router.post('/', requireRole(['owner', 'manager']), async (req, res) => {
     return res.status(400).json({ success: false, message: clientError });
   }
 
-  const employee = await getAssignableEmployee(assignedTo);
+  const employee = await getAssignee(assignedTo);
   if (!employee) {
-    return res.status(400).json({ success: false, message: 'Choose an active employee to assign this task to.' });
+    return res.status(400).json({ success: false, message: 'Choose someone on your team to assign this task to.' });
   }
 
   const newTask = await db.createTask({
@@ -181,9 +187,9 @@ router.post('/bulk', requireRole(['owner', 'manager']), async (req, res) => {
     const invalid = validateTaskFields({ title, type: row.type, deadline: row.deadline, urgency: row.urgency || 'medium' });
     if (invalid) return fail(invalid);
 
-    if (!employees.has(row.assignedTo)) employees.set(row.assignedTo, await getAssignableEmployee(row.assignedTo));
+    if (!employees.has(row.assignedTo)) employees.set(row.assignedTo, await getAssignee(row.assignedTo));
     const employee = employees.get(row.assignedTo);
-    if (!employee) return fail('Choose an active employee to assign this task to.');
+    if (!employee) return fail('Choose someone on your team to assign this task to.');
 
     const clientId = row.clientId || null;
     if (clientId) {
@@ -258,9 +264,9 @@ router.patch('/:id', requireRole(['owner', 'manager']), async (req, res) => {
   }
   let newAssignee = null;
   if (allowedUpdates.assignedTo !== undefined && allowedUpdates.assignedTo !== task.assignedTo) {
-    newAssignee = await getAssignableEmployee(allowedUpdates.assignedTo);
+    newAssignee = await getAssignee(allowedUpdates.assignedTo);
     if (!newAssignee) {
-      return res.status(400).json({ success: false, message: 'Choose an active employee to assign this task to.' });
+      return res.status(400).json({ success: false, message: 'Choose someone on your team to assign this task to.' });
     }
   }
 
@@ -271,7 +277,7 @@ router.patch('/:id', requireRole(['owner', 'manager']), async (req, res) => {
       : `${req.user.name} updated task specifications.`
   });
 
-  if (newAssignee) {
+  if (newAssignee && newAssignee.id !== req.user.id) {
     await db.createNotification({
       recipientId: newAssignee.id,
       type: 'TASK_ASSIGNED',
@@ -359,11 +365,12 @@ router.post('/:id/submit', async (req, res) => {
   }
 
   const now = new Date().toISOString();
-  const submissionNote = req.body.note || 'Work completed and submitted for review.';
+  const note = text(req.body?.note);
+  const submissionNote = note || 'Work completed and submitted for review.';
 
   // Add optional comment if employee provided note
-  if (req.body.note) {
-    await db.addComment(task.id, { content: req.body.note }, req.user);
+  if (note) {
+    await db.addComment(task.id, { content: note }, req.user);
   }
 
   const updatedTask = await db.updateTask(task.id, {
@@ -376,7 +383,7 @@ router.post('/:id/submit', async (req, res) => {
 
   // Notify manager
   const reviewerId = task.managerId || task.createdBy;
-  if (reviewerId) {
+  if (reviewerId && reviewerId !== req.user.id) {
     await db.createNotification({
       recipientId: reviewerId,
       type: 'TASK_SUBMITTED',
@@ -408,8 +415,8 @@ router.post('/:id/request-changes', requireRole(['owner', 'manager']), async (re
     });
   }
 
-  const { reason } = req.body;
-  if (!reason || !reason.trim()) {
+  const reason = text(req.body?.reason);
+  if (!reason) {
     return res.status(400).json({
       success: false,
       message: 'A clear reason/comment is strictly required when requesting changes.'
@@ -418,7 +425,7 @@ router.post('/:id/request-changes', requireRole(['owner', 'manager']), async (re
 
   // Add change request comment
   await db.addComment(task.id, {
-    content: reason.trim(),
+    content: reason,
     isChangeRequest: true
   }, req.user);
 
@@ -426,16 +433,16 @@ router.post('/:id/request-changes', requireRole(['owner', 'manager']), async (re
     status: 'changes_requested'
   }, req.user, {
     action: 'CHANGES_REQUESTED',
-    message: `${req.user.name} requested changes: "${reason.trim()}"`
+    message: `${req.user.name} requested changes: "${reason}"`
   });
 
   // Notify employee
-  if (task.assignedTo) {
+  if (task.assignedTo && task.assignedTo !== req.user.id) {
     await db.createNotification({
       recipientId: task.assignedTo,
       type: 'CHANGES_REQUESTED',
       title: 'Changes Requested',
-      message: `${req.user.name} requested changes on "${task.title}": "${reason.trim()}"`,
+      message: `${req.user.name} requested changes on "${task.title}": "${reason}"`,
       taskId: task.id
     });
   }
@@ -463,7 +470,7 @@ router.post('/:id/approve', requireRole(['owner', 'manager']), async (req, res) 
   }
 
   const now = new Date().toISOString();
-  const approvalComment = req.body.comment || 'Approved!';
+  const approvalComment = text(req.body?.comment) || 'Approved!';
 
   await db.addComment(task.id, {
     content: `Approval Note: ${approvalComment}`,
@@ -480,7 +487,7 @@ router.post('/:id/approve', requireRole(['owner', 'manager']), async (req, res) 
   });
 
   // Notify assigned employee
-  if (task.assignedTo) {
+  if (task.assignedTo && task.assignedTo !== req.user.id) {
     await db.createNotification({
       recipientId: task.assignedTo,
       type: 'TASK_APPROVED',
@@ -499,8 +506,8 @@ router.post('/:id/approve', requireRole(['owner', 'manager']), async (req, res) 
 
 // POST /api/tasks/:id/comments
 router.post('/:id/comments', async (req, res) => {
-  const { content } = req.body;
-  if (!content || !content.trim()) {
+  const content = text(req.body?.content);
+  if (!content) {
     return res.status(400).json({ success: false, message: 'Comment content cannot be empty.' });
   }
 
@@ -510,7 +517,7 @@ router.post('/:id/comments', async (req, res) => {
   }
   if (!(await canAccessTask(req.user, task))) return denyTaskAccess(res);
 
-  const comment = await db.addComment(req.params.id, { content: content.trim() }, req.user);
+  const comment = await db.addComment(req.params.id, { content }, req.user);
   if (!comment) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
@@ -520,7 +527,8 @@ router.post('/:id/comments', async (req, res) => {
 
 // POST /api/tasks/:id/attachments
 router.post('/:id/attachments', async (req, res) => {
-  const { name, size, type, url } = req.body;
+  const { url } = req.body || {};
+  const [name, size, type] = ['name', 'size', 'type'].map((k) => text(req.body?.[k]).slice(0, 200));
   if (!name) {
     return res.status(400).json({ success: false, message: 'File name is required.' });
   }

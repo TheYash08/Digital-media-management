@@ -138,7 +138,7 @@ router.put('/settings', requireRole(['owner']), async (req, res) => {
   }
   await query(
     `INSERT INTO agency_settings (key, value, updated_by) VALUES ('work_hours_per_day', $1::jsonb, $2)
-     ON CONFLICT (key) DO UPDATE SET value = $1::jsonb, updated_by = $2, updated_at = NOW()`,
+     ON CONFLICT (workspace_id, key) DO UPDATE SET value = $1::jsonb, updated_by = $2, updated_at = NOW()`,
     [JSON.stringify(n), req.user.id]
   );
   return res.json({ success: true, message: 'Saved.', hoursPerDay: n });

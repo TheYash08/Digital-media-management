@@ -1,85 +1,71 @@
 import React, { useEffect, useState } from 'react';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, ReferenceLine } from 'recharts';
-import { billingService, formatMoney, monthLabel } from '../../services/peopleService';
+import { cn } from '@/lib/utils';
+import { Card, Problem, Waiting } from '../../components/common/kit';
+import { billingService, formatMoney } from '../../services/peopleService';
 
 // Monthly profit and loss for the 6 months up to the chosen month:
 // received − client costs − payroll − agency expenses = profit.
 
 const short = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'short' });
+const LINES = [['Received', 'received'], ['Client costs', 'clientCosts'], ['Payroll', 'payroll'], ['Agency expenses', 'agencyExpenses']];
 
 export const ProfitAndLoss = ({ month }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-
   useEffect(() => {
+    let on = true;
     setData(null);
-    billingService.pnl(month, 6).then(setData).catch((err) => setError(err.message || 'Could not load the profit and loss.'));
+    setError('');
+    billingService.pnl(month, 6).then((r) => on && setData(r)).catch((err) => on && setError(err.message || 'Profit and loss did not load.'));
+    return () => { on = false; };
   }, [month]);
 
-  if (error) return <section className="panel p-4 text-xs text-red-700">{error}</section>;
-  if (!data) return <section className="panel p-4"><div className="eyebrow">Loading profit and loss</div></section>;
-
-  const cur = data.currency;
+  if (error) return <Problem message={error} />;
+  if (!data) return <Waiting rows={1} />;
   const rows = data.months;
-  const latest = rows[rows.length - 1];
-  const money = (n) => formatMoney(n, cur);
-  const lines = [
-    ['Received from clients', 'received', 'text-emerald-700', ''],
-    ['Client costs', 'clientCosts', 'text-signal-700', '−'],
-    ['Payroll', 'payroll', 'text-signal-700', '−'],
-    ['Agency expenses', 'agencyExpenses', 'text-signal-700', '−']
-  ];
+  const money = (n) => formatMoney(n, data.currency);
+  const spent = (r) => r.clientCosts + r.payroll + r.agencyExpenses;
+  const top = Math.max(1, ...rows.map((r) => Math.max(r.received, spent(r))));
+  const sign = (key, v) => (key !== 'received' && v ? '−' : '');
 
   return (
-    <section className="panel overflow-hidden">
-      <div className="px-4 pt-4">
-        <h2 className="font-display text-[16px] font-semibold text-ink">Profit and loss</h2>
-        <p className="text-[12px] text-mute">Money received, minus client costs, payroll and agency expenses. The last 6 months to {monthLabel(month)}.</p>
-      </div>
+    <Card title="The last 6 months">
+      <ul className="flex gap-2 sm:gap-6">
+        {rows.map((r) => (
+          <li key={r.month} title={`${short(r.month)}: ${money(r.received)} received, ${money(spent(r))} spent`} className="flex-1 min-w-0 text-center">
+            <div className="h-36 flex items-end justify-center gap-1 border-b border-line" aria-hidden="true">
+              <div className="w-1/3 max-w-9 rounded-t-md bg-ink/90" style={{ height: `${(r.received / top) * 100}%` }} />
+              <div className="w-1/3 max-w-9 rounded-t-md bg-purple" style={{ height: `${(spent(r) / top) * 100}%` }} />
+            </div>
+            <p className={cn('mt-2 text-body', r.month === month ? 'font-semibold' : 'text-mute')}>{short(r.month)}</p>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 flex gap-5 text-body text-mute" aria-hidden="true">
+        <span className="inline-flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-[3px] bg-ink/90" />Received</span>
+        <span className="inline-flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-[3px] bg-purple" />Spent</span>
+      </p>
 
-      <div className="h-56 px-2 pt-3" aria-hidden="true">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={rows.map((r) => ({ ...r, label: short(r.month) }))} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-            <CartesianGrid vertical={false} stroke="#EEE9DE" />
-            <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} />
-            <YAxis tickLine={false} axisLine={false} fontSize={11} width={64}
-              tickFormatter={(v) => (Math.abs(v) >= 100000 ? `${(v / 100000).toFixed(1)}L` : Math.abs(v) >= 1000 ? `${Math.round(v / 1000)}k` : v)} />
-            <Tooltip formatter={(v, name) => [money(v), { received: 'Received', profit: 'Profit' }[name] || name]} labelFormatter={(l) => l} />
-            <ReferenceLine y={0} stroke="#A29A89" />
-            <Bar dataKey="received" fill="#CFE7D8" radius={[3, 3, 0, 0]} />
-            <Bar dataKey="profit" fill="#17140F" radius={[3, 3, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
-      <p className="px-4 text-[11px] text-mute"><span className="inline-block w-2.5 h-2.5 rounded-sm bg-[#CFE7D8] align-middle" /> Received <span className="inline-block w-2.5 h-2.5 rounded-sm bg-ink align-middle ml-3" /> Profit</p>
-
-      <div className="overflow-x-auto mt-3">
-        <table className="w-full text-[12.5px]">
-          <caption className="sr-only">Profit and loss by month</caption>
-          <thead className="bg-paper-2/70">
-            <tr>
-              <th scope="col" className="px-4 py-2 text-left font-semibold">&nbsp;</th>
-              {rows.map((r) => <th key={r.month} scope="col" className={`px-3 py-2 text-right font-semibold ${r.month === latest.month ? 'text-ink' : 'text-mute'}`}>{short(r.month)}</th>)}
-              <th scope="col" className="px-4 py-2 text-right font-semibold">6 months</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {lines.map(([label, key, tone, sign]) => (
-              <tr key={key}>
-                <th scope="row" className="px-4 py-2 text-left font-normal text-ink whitespace-nowrap">{label}</th>
-                {rows.map((r) => <td key={r.month} className={`px-3 text-right num whitespace-nowrap ${r[key] ? tone : 'text-faint'}`}>{r[key] ? `${sign}${money(r[key])}` : '—'}</td>)}
-                <td className={`px-4 text-right num whitespace-nowrap ${data.total[key] ? tone : 'text-faint'}`}>{data.total[key] ? `${sign}${money(data.total[key])}` : '—'}</td>
-              </tr>
-            ))}
-            <tr className="bg-paper-2/40">
-              <th scope="row" className="px-4 py-2 text-left font-semibold text-ink">Profit</th>
-              {rows.map((r) => <td key={r.month} className={`px-3 text-right num whitespace-nowrap font-semibold ${r.profit < 0 ? 'text-signal-600' : 'text-ink'}`}>{money(r.profit)}</td>)}
-              <td className={`px-4 text-right num whitespace-nowrap font-semibold ${data.total.profit < 0 ? 'text-signal-600' : 'text-ink'}`}>{money(data.total.profit)}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+      <table className="hidden lg:table w-full mt-6 text-body">
+        <caption className="sr-only">Profit and loss by month</caption>
+        <thead><tr className="text-small text-mute"><td />{rows.map((r) => <th key={r.month} scope="col" className="font-normal text-right pb-2 pl-3">{short(r.month)}</th>)}<th scope="col" className="font-normal text-right pb-2 pl-3">6 months</th></tr></thead>
+        <tbody>
+          {[...LINES, ['Profit', 'profit']].map(([label, key]) => {
+            const last = key === 'profit';
+            const cell = (v, k) => <td key={k} className={cn('num border-t border-line py-2.5 pl-3 text-right whitespace-nowrap', last && 'font-semibold text-read', last && v < 0 && 'text-bad', !v && !last && 'text-mute')}>{sign(last ? 'received' : key, v)}{money(v)}</td>;
+            return <tr key={key}><th scope="row" className={cn('border-t border-line text-left whitespace-nowrap', last ? 'font-semibold text-read' : 'font-normal text-mute')}>{label}</th>{rows.map((r) => cell(r[key], r.month))}{cell(data.total[key], 'total')}</tr>;
+          })}
+        </tbody>
+      </table>
+      <ul className="lg:hidden mt-5 divide-y divide-line">
+        {[...rows].reverse().map((r) => (
+          <li key={r.month} className="py-3 flex justify-between gap-3">
+            <span><span className="block text-read font-semibold">{short(r.month)}</span><span className="num block text-small text-mute">{money(r.received)} received, {money(spent(r))} spent</span></span>
+            <span className={cn('num text-read font-semibold whitespace-nowrap', r.profit < 0 && 'text-bad')}>{money(r.profit)}</span>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 };
 

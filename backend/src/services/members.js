@@ -61,7 +61,6 @@ const defaultManagerFor = async (role, department) => {
 };
 
 const defaultTitle = (member) => {
-  if (member.role === 'owner') return ACCOUNT_TYPES[member.accountType] || 'Owner';
   const dept = DEPARTMENT_LABELS[member.department];
   if (member.role === 'manager') return dept ? `${dept} Project Leader` : 'Project Leader';
   return dept ? `${dept} Specialist` : 'Team member';
@@ -133,12 +132,28 @@ const checkReportsTo = async (role, managerId) => {
   return null;
 };
 
-// Creates the account. Returns { user } or { status, error }.
+// Public sign-up: the account and its own new workspace. Returns { user } or { status, error }.
+const createOwner = async (member) => {
+  try {
+    const user = await db.createWorkspaceOwner({
+      name: member.name,
+      email: member.email,
+      passwordHash: await hashPassword(member.password),
+      avatarUrl: initialsAvatar(member.name),
+      title: ACCOUNT_TYPES[member.accountType],
+      accountType: member.accountType
+    });
+    return { user };
+  } catch (err) {
+    if (err.code === 'EMAIL_TAKEN') return { status: 409, error: err.message };
+    throw err;
+  }
+};
+
+// Adds someone to the current workspace. Returns { user } or { status, error }.
 const createMember = async (member) => {
   let managerId = member.managerId || null;
-  if (member.role === 'owner') {
-    managerId = null;
-  } else if (managerId) {
+  if (managerId) {
     const manager = await db.getUserById(managerId);
     // Employees can report to a manager or straight to an owner; managers report to an owner.
     const allowed = member.role === 'employee' ? ['manager', 'owner'] : ['owner'];
@@ -159,7 +174,7 @@ const createMember = async (member) => {
       managerId,
       avatarUrl: initialsAvatar(member.name),
       title: member.title || defaultTitle(member),
-      accountType: member.accountType || null
+      restore: member.restore
     });
     return { user };
   } catch (err) {
@@ -169,6 +184,6 @@ const createMember = async (member) => {
 };
 
 module.exports = {
-  validateMember, validateSignup, validateInvite, validateProfile, checkReportsTo, createMember,
+  validateMember, validateSignup, validateInvite, validateProfile, checkReportsTo, createMember, createOwner,
   initialsAvatar, DEPARTMENTS, ACCOUNT_TYPES
 };

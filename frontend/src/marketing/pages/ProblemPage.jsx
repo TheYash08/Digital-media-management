@@ -8,10 +8,10 @@ import { Reveal } from '../motion';
 // Small artefacts from a normal week, drawn as the things they are.
 const Chat = ({ from, text, time, mine }) => (
   <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-    <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-[15px] leading-snug ${mine ? 'bg-ink text-white rounded-br-md' : 'bg-paper-2 text-ink rounded-bl-md'}`}>
-      {!mine && <div className="text-[12.5px] text-mute mb-0.5">{from}</div>}
+    <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-read leading-snug ${mine ? 'bg-ink text-white rounded-br-md' : 'bg-mist text-ink rounded-bl-md'}`}>
+      {!mine && <div className="text-small text-mute mb-0.5">{from}</div>}
       {text}
-      <div className={`text-[11.5px] mt-1 text-right ${mine ? 'text-white/50' : 'text-faint'}`}>{time}</div>
+      <div className={`text-tiny mt-1 text-right ${mine ? 'text-white/50' : 'text-faint'}`}>{time}</div>
     </div>
   </div>
 );
@@ -29,7 +29,7 @@ const WEEK = [
   {
     day: 'Monday',
     title: 'The brief arrives in a group chat.',
-    body: 'Forty messages later, the actual ask is somewhere between a meme and a voice note. Your manager screenshots it and forwards it to the editor.',
+    body: 'Forty messages later, the actual ask is somewhere between a meme and a voice note. Your Project Leader screenshots it and forwards it to the editor.',
     art: (
       <div className="space-y-2">
         <Chat from="Meera, Brew & Co." text="Hey! Need the Saturday reel by Thursday pls 🙏 same vibe as last time but warmer" time="9:12" />
@@ -44,8 +44,8 @@ const WEEK = [
     body: 'Nobody marked it as taken, so it got picked up twice. One of them finds out at lunch.',
     art: (
       <Artefact icon={MessageCircle}>
-        <p className="text-[15px]"><span className="font-medium">Rahul:</span> wait are you also on the Brew reel?</p>
-        <p className="text-[15px] mt-1"><span className="font-medium">Jay:</span> since 10am yeah 😐</p>
+        <p className="text-read"><span className="font-semibold">Rahul:</span> wait are you also on the Brew reel?</p>
+        <p className="text-read mt-1"><span className="font-semibold">Jay:</span> since 10am yeah 😐</p>
       </Artefact>
     )
   },
@@ -55,8 +55,8 @@ const WEEK = [
     body: 'The client watches it on their phone between meetings. The link expires on Friday. Nobody knows which version they actually watched.',
     art: (
       <Artefact icon={FileVideo}>
-        <p className="font-mono text-[14px] break-all">saturday_spot_FINAL.mp4</p>
-        <p className="text-[13.5px] text-mute mt-1">48 MB, expires in 2 days</p>
+        <p className="text-body break-all">saturday_spot_FINAL.mp4</p>
+        <p className="text-small text-mute mt-1">48 MB, expires in 2 days</p>
       </Artefact>
     )
   },
@@ -73,11 +73,11 @@ const WEEK = [
                 <span key={i} className="w-[3px] rounded-full bg-ink/35" style={{ height: h }} />
               ))}
             </div>
-            <span className="text-[13px] text-mute tabular-nums">1:47</span>
+            <span className="text-small text-mute tabular-nums">1:47</span>
           </div>
         </Artefact>
         <Artefact icon={Mail}>
-          <p className="text-[15px]">"Can the bit near the start be shorter? And the colour feels off."</p>
+          <p className="text-read">"Can the bit near the start be shorter? And the colour feels off."</p>
         </Artefact>
       </div>
     )
@@ -88,9 +88,9 @@ const WEEK = [
     body: 'The contract said two rounds. Nobody counted, so nobody billed. Multiply by every client, every month.',
     art: (
       <Artefact icon={Receipt}>
-        <div className="flex justify-between text-[15px]"><span>Included revisions</span><span className="tabular-nums">2</span></div>
-        <div className="flex justify-between text-[15px] mt-1"><span>Revisions delivered</span><span className="tabular-nums">5</span></div>
-        <div className="flex justify-between text-[15px] mt-2 pt-2 border-t border-line font-medium"><span>Billed for the extra three</span><span className="text-signal-600 tabular-nums">₹0</span></div>
+        <div className="flex justify-between text-read"><span>Included revisions</span><span className="tabular-nums">2</span></div>
+        <div className="flex justify-between text-read mt-1"><span>Revisions delivered</span><span className="tabular-nums">5</span></div>
+        <div className="flex justify-between text-read mt-2 pt-2 border-t border-line font-semibold"><span>Billed for the extra three</span><span className="text-bad tabular-nums">₹0</span></div>
       </Artefact>
     )
   }
@@ -116,7 +116,7 @@ export const ProblemPage = () => (
             {WEEK.map((d) => (
               <li key={d.day} className="grid md:grid-cols-[1fr_1fr] gap-6 md:gap-12 items-start">
                 <div>
-                  <div className="text-[15px] font-medium text-signal-600">{d.day}</div>
+                  <div className="text-read font-semibold text-bad">{d.day}</div>
                   <h2 className="mk-h3 mt-2 text-[clamp(26px,3vw,36px)]">{d.title}</h2>
                   <p className="mk-body text-mute mt-3">{d.body}</p>
                 </div>
@@ -128,7 +128,7 @@ export const ProblemPage = () => (
       </div>
     </section>
 
-    <section data-nav-dark className="bg-suite text-white py-24 sm:py-36">
+    <section data-nav-dark className="bg-ink text-white py-24 sm:py-36">
       <div className="mx-auto max-w-[1240px] px-5 sm:px-8 grid lg:grid-cols-[1.1fr_1fr] gap-12 lg:gap-20 items-end">
         <Reveal>
           <h2 className="mk-h2 max-w-[13ch]">None of it is anyone's fault. It's the setup.</h2>

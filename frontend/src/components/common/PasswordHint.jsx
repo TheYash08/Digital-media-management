@@ -21,9 +21,9 @@ export const passwordChecks = (password = '', { name = '', email = '' } = {}) =>
 export const passwordIsOk = (password, who) => passwordChecks(password, who).every((c) => c.ok);
 
 const PasswordHint = ({ password, name, email }) => (
-  <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px]" aria-live="polite">
+  <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-small" aria-live="polite">
     {passwordChecks(password, { name, email }).map((c) => (
-      <li key={c.label} className={`inline-flex items-center gap-1 ${c.ok ? 'text-emerald-700' : 'text-gray-500'}`}>
+      <li key={c.label} className={`inline-flex items-center gap-1 ${c.ok ? 'text-ok' : 'text-gray-500'}`}>
         <Check className={`w-3.5 h-3.5 ${c.ok ? 'opacity-100' : 'opacity-30'}`} aria-hidden="true" />
         <span>{c.label}</span>
         <span className="sr-only">{c.ok ? '(done)' : '(not yet)'}</span>

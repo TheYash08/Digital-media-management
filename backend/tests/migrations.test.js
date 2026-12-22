@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Client } = require('pg');
-const { runner } = require('node-pg-migrate');
+const { execFileSync } = require('child_process');
 
 const baseUrl = new URL(process.env.DATABASE_URL);
 const urlFor = (db) => { const u = new URL(baseUrl); u.pathname = `/${db}`; return u.toString(); };
@@ -20,9 +20,9 @@ afterAll(async () => {
   await admin.end();
 });
 
-const run = async (client, direction = 'up') => runner({
-  dbClient: client, dir: path.join(__dirname, '..', 'migrations'), migrationsTable: 'pgmigrations',
-  direction, count: Infinity, log: () => {}, logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
+// The real command, as run against live (its package can't be loaded inside Jest).
+const run = (...args) => execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'migrate.js'), ...args], {
+  env: { ...process.env, DATABASE_URL: urlFor(DB) }, encoding: 'utf8'
 });
 
 test('the baseline applies on a database that already has the tables, and keeps its data', async () => {
@@ -36,14 +36,16 @@ test('the baseline applies on a database that already has the tables, and keeps 
     // Every migration runs once, in order, starting with the baseline.
     const all = fs.readdirSync(path.join(__dirname, '..', 'migrations'))
       .filter((f) => f.endsWith('.js')).map((f) => f.replace(/\.js$/, '')).sort();
-    const first = await run(client);
-    expect(first.map((m) => m.name)).toEqual(all);
     expect(all[0]).toBe('1797600000000_baseline');
-    const again = await run(client);
-    expect(again).toEqual([]); // recorded, so it doesn't run twice
+    expect(run()).toContain('Would run'); // a dry run changes nothing
+    expect((await client.query("SELECT to_regclass('workspaces') AS t")).rows[0].t).toBeNull();
+    run('--apply');
+    expect(run('--apply')).toContain('Already up to date'); // recorded, so it doesn't run twice
 
     const { rows } = await client.query("SELECT name FROM users WHERE id = 'u1'");
     expect(rows[0].name).toBe('Kept');
+    // Everything that was there stays together, in the main workspace.
+    expect((await client.query("SELECT workspace_id FROM users WHERE id = 'u1'")).rows[0].workspace_id).toBe('ws_main');
     const history = await client.query('SELECT name FROM pgmigrations');
     expect(history.rows.map((r) => r.name)).toEqual(all);
   } finally {

@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, UploadCloud, Link2, Check, AlertCircle, Loader2 } from 'lucide-react';
+import { X, UploadCloud, Link2, Check, Loader2 } from 'lucide-react';
+import { Dialog } from '../ui/dialog';
+import SlideTabs from '../ui/tabs';
+import { Field } from '../common/kit';
 import fileService, { formatFileSize } from '../../services/fileService';
 import { FILE_CATEGORIES, ACCEPT_ATTR, FileTile, guessCategory, linkProvider } from './fileUtils';
-
-const inputClass =
-  'w-full text-[13px] px-2.5 py-2 rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-ink';
 
 // Add files to the library: upload from the computer, or add a link to a file
 // kept elsewhere (raw footage on Drive, a Frame.io review...).
@@ -29,12 +29,6 @@ export const AddFilesModal = ({
   useEffect(() => {
     fileService.status().then((s) => setMaxBytes(s.maxBytes)).catch(() => {});
   }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e) => { if (e.key === 'Escape' && !busy) onClose(); };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, busy]);
 
   const addToQueue = (fileList) => {
     const files = Array.from(fileList || []);
@@ -98,166 +92,66 @@ export const AddFilesModal = ({
   const tooBig = (file) => maxBytes && file.size > maxBytes;
   const readyCount = queue.filter((it) => it.state === 'ready' || it.state === 'error').length;
 
+  const categories = FILE_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>);
+  const place = taskId ? `on ${taskTitle || 'this task'}` : fixedPlace ? `to ${placeLabel}` : '';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-[2px]">
-      <div className="bg-card rounded-2xl w-full max-w-xl shadow-modal max-h-[92vh] flex flex-col" role="dialog" aria-modal="true" aria-labelledby="add-files-title">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-line">
-          <div className="min-w-0">
-            <h3 id="add-files-title" className="font-display text-[19px] font-semibold text-ink">Add files</h3>
-            <p className="text-[11px] text-mute mt-0.5 truncate">
-              {taskId ? <>On task <span className="text-ink font-medium">{taskTitle || 'this task'}</span></>
-                : fixedPlace ? <>Into <span className="text-ink font-medium">{placeLabel}</span></>
-                : 'Upload from your computer, or link a file kept elsewhere'}
-            </p>
-          </div>
-          <button onClick={onClose} disabled={busy} aria-label="Close" className="p-1.5 rounded text-mute hover:bg-paper-2">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+    <Dialog title={`Add files ${place}`.trim()} onClose={() => { if (!busy) onClose(); }} width="max-w-lg" footer={(
+      <>
+        <button type="button" onClick={onClose} disabled={busy} className="btn-line">Cancel</button>
+        {mode === 'upload'
+          ? <button type="button" onClick={startUpload} disabled={busy || readyCount === 0} className="btn-ink">{busy ? 'Uploading…' : readyCount > 1 ? `Upload ${readyCount} files` : 'Upload'}</button>
+          : <button type="submit" form="af-link-form" disabled={busy} className="btn-ink">{busy ? 'Saving…' : 'Add link'}</button>}
+      </>
+    )}>
+      <div className="space-y-4">
+        <SlideTabs look="pill" label="How" value={mode} onChange={(m) => { setMode(m); setError(''); }} tabs={[{ id: 'upload', label: 'Upload', icon: UploadCloud }, { id: 'link', label: 'Add a link', icon: Link2 }]} />
+        {error && <p role="alert" className="rounded-lg bg-bad-soft text-bad px-3 py-2.5 text-body">{error}</p>}
 
-        <div className="px-5 pt-4">
-          <div className="inline-flex p-0.5 rounded-lg bg-paper-2 border border-line text-[12px]" role="tablist">
-            {[['upload', 'Upload', UploadCloud], ['link', 'Add a link', Link2]].map(([value, label, Icon]) => (
-              <button
-                key={value}
-                role="tab"
-                aria-selected={mode === value}
-                onClick={() => { setMode(value); setError(''); }}
-                className={`px-3 py-1.5 rounded-md flex items-center gap-1.5 font-medium transition ${mode === value ? 'bg-card text-ink shadow-sm' : 'text-mute hover:text-ink'}`}
-              >
-                <Icon className="w-3.5 h-3.5" /> {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="px-5 py-4 space-y-4 overflow-y-auto text-xs">
-          {error && (
-            <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded flex items-center gap-2">
-              <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          {!taskId && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {!fixedPlace && <div>
-                <label htmlFor="af-client" className="block eyebrow mb-1.5">Client</label>
-                <select id="af-client" value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass}>
-                  <option value="">General (no client)</option>
-                  {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </div>}
-              {mode === 'upload' && (
-                <div>
-                  <label htmlFor="af-cat" className="block eyebrow mb-1.5">Category</label>
-                  <select id="af-cat" value={category} onChange={(e) => setCategory(e.target.value)} className={inputClass}>
-                    <option value="auto">Pick by file type</option>
-                    {FILE_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-                  </select>
-                </div>
-              )}
-            </div>
-          )}
-          {taskId && mode === 'upload' && (
-            <div className="sm:w-1/2">
-              <label htmlFor="af-cat" className="block eyebrow mb-1.5">Category</label>
-              <select id="af-cat" value={category} onChange={(e) => setCategory(e.target.value)} className={inputClass}>
-                <option value="auto">Pick by file type</option>
-                {FILE_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-              </select>
-            </div>
-          )}
-
-          {mode === 'upload' ? (
-            <>
-              <button
-                type="button"
-                onClick={() => inputRef.current?.click()}
-                onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={(e) => { e.preventDefault(); setDragging(false); addToQueue(e.dataTransfer.files); }}
-                className={`w-full rounded-xl border-2 border-dashed px-4 py-6 text-center transition ${dragging ? 'border-signal-500 bg-signal-50' : 'border-line-strong hover:border-ink/40 bg-paper-2/50'}`}
-              >
-                <UploadCloud className="w-5 h-5 mx-auto text-mute" />
-                <p className="mt-2 text-[13px] font-medium text-ink">Drop files here, or click to choose</p>
-                <p className="mt-1 text-[11px] text-mute">
-                  PDF, images, PSD, MP4/MOV, audio, Office files, ZIP, SRT
-                  {maxBytes ? ` · up to ${formatFileSize(maxBytes)} each` : ''}
-                </p>
-              </button>
-              <input ref={inputRef} type="file" multiple accept={ACCEPT_ATTR} className="hidden"
-                onChange={(e) => { addToQueue(e.target.files); e.target.value = ''; }} />
-
-              {queue.length > 0 && (
-                <ul className="divide-y divide-line border border-line rounded-xl">
-                  {queue.map((it) => (
-                    <li key={it.key} className="flex items-center gap-3 px-3 py-2">
-                      <FileTile file={{ name: it.file.name, kind: 'upload' }} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12.5px] text-ink">{it.file.name}</p>
-                        <p className={`text-[11px] ${it.state === 'error' || tooBig(it.file) ? 'text-signal-600' : 'text-mute'}`}>
-                          {it.state === 'error' ? it.message
-                            : tooBig(it.file) ? `${formatFileSize(it.file.size)}: too big to upload. Add it as a link instead.`
-                            : formatFileSize(it.file.size)}
-                        </p>
-                      </div>
-                      {it.state === 'uploading' && <Loader2 className="w-4 h-4 animate-spin text-mute" aria-label="Uploading" />}
-                      {it.state === 'done' && <Check className="w-4 h-4 text-[#1E7A44]" aria-label="Uploaded" />}
-                      {(it.state === 'ready' || it.state === 'error') && !busy && (
-                        <button onClick={() => setQueue((q) => q.filter((x) => x.key !== it.key))} aria-label={`Remove ${it.file.name}`} className="p-1 rounded text-mute hover:bg-paper-2">
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <p className="text-[11px] text-mute">
-                Raw footage or a final master too big to upload? Switch to <button type="button" className="underline text-ink" onClick={() => setMode('link')}>Add a link</button> and paste its Drive, Frame.io or Dropbox link.
-              </p>
-            </>
-          ) : (
-            <form id="af-link-form" onSubmit={saveLink} className="space-y-3">
-              <div>
-                <label htmlFor="af-url" className="block eyebrow mb-1.5">Link</label>
-                <input id="af-url" value={link.url} onChange={(e) => setLink((l) => ({ ...l, url: e.target.value }))}
-                  placeholder="https://drive.google.com/…" className={inputClass} autoFocus inputMode="url" />
-                {/^https?:\/\/\S+\.\S+/i.test(link.url.trim()) && (
-                  <p className="mt-1 text-[11px] text-mute">Opens in {linkProvider(link.url.trim())}</p>
-                )}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="af-name" className="block eyebrow mb-1.5">Name <span className="normal-case tracking-normal">(optional)</span></label>
-                  <input id="af-name" value={link.name} onChange={(e) => setLink((l) => ({ ...l, name: e.target.value }))}
-                    placeholder="e.g. Shoot day 2 — raw" className={inputClass} maxLength={160} />
-                </div>
-                <div>
-                  <label htmlFor="af-link-cat" className="block eyebrow mb-1.5">Category</label>
-                  <select id="af-link-cat" value={link.category} onChange={(e) => setLink((l) => ({ ...l, category: e.target.value }))} className={inputClass}>
-                    {FILE_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-                  </select>
-                </div>
-              </div>
-            </form>
-          )}
-        </div>
-
-        <div className="px-5 py-3 border-t border-line flex justify-end gap-2">
-          <button onClick={onClose} disabled={busy} className="btn-line">Cancel</button>
-          {mode === 'upload' ? (
-            <button onClick={startUpload} disabled={busy || readyCount === 0} className="btn-ink disabled:opacity-50">
-              {busy ? 'Uploading…' : readyCount > 1 ? `Upload ${readyCount} files` : 'Upload'}
+        {mode === 'upload' ? (
+          <>
+            <button type="button" onClick={() => inputRef.current?.click()} onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
+              onDrop={(e) => { e.preventDefault(); setDragging(false); addToQueue(e.dataTransfer.files); }}
+              className={`w-full rounded-2xl border-2 border-dashed px-4 py-8 text-center transition-colors ${dragging ? 'border-purple bg-purple-soft' : 'border-line-strong hover:border-purple'}`}>
+              <UploadCloud className="w-6 h-6 mx-auto text-purple-deep" aria-hidden="true" />
+              <span className="mt-2 block text-read font-semibold">Drop files here, or choose them</span>
+              <span className="mt-0.5 block text-small text-mute">Pictures, video, sound, PDF, Office, PSD, ZIP{maxBytes ? `. Up to ${formatFileSize(maxBytes)} each` : ''}</span>
             </button>
-          ) : (
-            <button type="submit" form="af-link-form" disabled={busy} className="btn-ink disabled:opacity-50">
-              {busy ? 'Saving…' : 'Add link'}
-            </button>
-          )}
-        </div>
+            <input ref={inputRef} type="file" multiple accept={ACCEPT_ATTR} className="hidden" onChange={(e) => { addToQueue(e.target.files); e.target.value = ''; }} />
+            {queue.length > 0 && (
+              <ul className="space-y-1">
+                {queue.map((it) => (
+                  <li key={it.key} className="flex items-center gap-3 min-h-12">
+                    <FileTile file={{ name: it.file.name, kind: 'upload' }} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-body font-semibold">{it.file.name}</p>
+                      <p className={`text-small ${it.state === 'error' || tooBig(it.file) ? 'text-bad' : 'text-mute'}`}>{it.state === 'error' ? it.message : tooBig(it.file) ? `${formatFileSize(it.file.size)} is too big. Add it as a link.` : formatFileSize(it.file.size)}</p>
+                    </div>
+                    {it.state === 'uploading' && <Loader2 className="w-4 h-4 mr-2 animate-spin text-purple-deep" aria-label="Uploading" />}
+                    {it.state === 'done' && <Check className="w-4 h-4 mr-2 text-ok" aria-label="Uploaded" />}
+                    {(it.state === 'ready' || it.state === 'error') && !busy && <button type="button" onClick={() => setQueue((q) => q.filter((x) => x.key !== it.key))} aria-label={`Leave out ${it.file.name}`} className="btn-icon"><X className="w-4 h-4" /></button>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="grid sm:grid-cols-2 gap-4">
+              {!taskId && !fixedPlace && <Field id="af-client" label="Client"><select id="af-client" value={clientId} onChange={(e) => setClientId(e.target.value)} className="field"><option value="">General, no client</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>}
+              <Field id="af-cat" label="Category"><select id="af-cat" value={category} onChange={(e) => setCategory(e.target.value)} className="field"><option value="auto">Pick by file type</option>{categories}</select></Field>
+            </div>
+            <p className="text-small text-mute">Raw footage too big to upload? <button type="button" className="font-semibold text-purple-deep hover:underline" onClick={() => setMode('link')}>Add its Drive or Dropbox link</button> instead.</p>
+          </>
+        ) : (
+          <form id="af-link-form" onSubmit={saveLink} className="space-y-4">
+            <Field id="af-url" label="Link" hint={/^https?:\/\/\S+\.\S+/i.test(link.url.trim()) ? `Opens in ${linkProvider(link.url.trim())}` : undefined}><input id="af-url" data-autofocus value={link.url} onChange={(e) => setLink((l) => ({ ...l, url: e.target.value }))} placeholder="https://drive.google.com/" className="field" inputMode="url" /></Field>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <Field id="af-name" label="Name" optional><input id="af-name" value={link.name} onChange={(e) => setLink((l) => ({ ...l, name: e.target.value }))} placeholder="Shoot day 2, raw" className="field" maxLength={160} /></Field>
+              <Field id="af-link-cat" label="Category"><select id="af-link-cat" value={link.category} onChange={(e) => setLink((l) => ({ ...l, category: e.target.value }))} className="field">{categories}</select></Field>
+              {!taskId && !fixedPlace && <Field id="af-client2" label="Client"><select id="af-client2" value={clientId} onChange={(e) => setClientId(e.target.value)} className="field"><option value="">General, no client</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>}
+            </div>
+          </form>
+        )}
       </div>
-    </div>
+    </Dialog>
   );
 };
 

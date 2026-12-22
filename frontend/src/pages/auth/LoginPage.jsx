@@ -47,8 +47,8 @@ export const LoginPage = () => {
   return (
     <AuthShell aside="Your board is where you left it.">
       <h1 className="mk-display text-[clamp(40px,5vw,56px)]">Sign in</h1>
-      <p className="text-mute text-[16px] mt-3">
-        New to Velnox? <Link to="/signup" className="text-ink underline underline-offset-4 decoration-signal-500 decoration-2">Create your studio</Link>
+      <p className="text-mute text-base mt-3">
+        New to Velnox? <Link to="/signup" className="text-ink underline underline-offset-4 decoration-purple decoration-2">Create your studio</Link>
       </p>
 
       <div className="mt-8 space-y-4">
@@ -84,14 +84,14 @@ export const LoginPage = () => {
             />
           </div>
 
-          <button type="submit" disabled={isLoading} className="mk-btn mk-btn-ink w-full !h-12 !text-[16px] disabled:opacity-60">
+          <button type="submit" disabled={isLoading} className="mk-btn mk-btn-ink w-full !h-12 !text-base disabled:opacity-60">
             {isLoading && !demoBusy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
 
         <div className="pt-6 mt-2 border-t border-line">
-          <h2 className="text-[15px] font-medium">Or open the demo studio</h2>
-          <p className="text-[14px] text-mute mt-0.5">Shared demo data, no sign-up.</p>
+          <h2 className="text-read font-semibold">Or open the demo studio</h2>
+          <p className="text-body text-mute mt-0.5">Shared demo data, no sign-up.</p>
           <div className="mt-3 grid grid-cols-3 gap-2">
             {DEMO_ACCOUNTS.slice(0, 3).map((acc) => (
               <button
@@ -101,8 +101,8 @@ export const LoginPage = () => {
                 disabled={isLoading}
                 className="text-left rounded-xl border border-line hover:border-ink p-3 transition-colors disabled:opacity-60"
               >
-                <div className="text-[14.5px] font-medium capitalize">{demoBusy === acc.id ? 'Opening…' : roleLabel(acc.role)}</div>
-                <div className="text-[13px] text-mute truncate">{acc.name.split(' ')[0]}</div>
+                <div className="text-body font-semibold capitalize">{demoBusy === acc.id ? 'Opening…' : roleLabel(acc.role)}</div>
+                <div className="text-small text-mute truncate">{acc.name.split(' ')[0]}</div>
               </button>
             ))}
           </div>

@@ -72,12 +72,13 @@ export const NotificationProvider = ({ children }) => {
     }
   };
 
-  const showToast = (message, type = 'info') => {
-    setToastMessage({ message, type, id: Date.now() });
-    setTimeout(() => {
-      setToastMessage(null);
-    }, 4000);
+  // showToast('3 files moved', 'success', { label: 'Undo', onClick }) adds a button.
+  const showToast = (message, type = 'info', action = null) => {
+    const id = Date.now() + Math.random();
+    setToastMessage({ message, type, action, id });
+    setTimeout(() => setToastMessage((cur) => (cur?.id === id ? null : cur)), action ? 7000 : 4000);
   };
+  const hideToast = () => setToastMessage(null);
 
   const value = {
     notifications,
@@ -86,7 +87,8 @@ export const NotificationProvider = ({ children }) => {
     markAsRead,
     markAllAsRead,
     toastMessage,
-    showToast
+    showToast,
+    hideToast
   };
 
   return <NotificationContext.Provider value={value}>{children}</NotificationContext.Provider>;

@@ -1,31 +1,15 @@
 import React from 'react';
 import { Inbox, Plus } from 'lucide-react';
 
-export const EmptyState = ({
-  icon: Icon = Inbox,
-  title = 'No tasks found',
-  description = 'Tasks matching your filters will appear here.',
-  actionLabel,
-  onAction
-}) => {
-  return (
-    <div className="flex flex-col items-center justify-center py-12 px-4 text-center bg-card rounded-md border border-dashed border-[#E3DCCD]">
-      <div className="w-10 h-10 rounded bg-[#F0EADF] flex items-center justify-center mb-3 text-brand-dark">
-        <Icon className="w-5 h-5" />
-      </div>
-      <h3 className="text-xs font-semibold text-[#17140F] mb-1">{title}</h3>
-      <p className="text-xs text-[#6F6758] max-w-sm mb-4">{description}</p>
-      {actionLabel && onAction && (
-        <button
-          onClick={onAction}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-dark hover:bg-brand-darker text-white text-xs font-medium rounded transition"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>{actionLabel}</span>
-        </button>
-      )}
-    </div>
-  );
-};
+export const EmptyState = ({ icon: Icon = Inbox, title = 'No tasks found', description, actionLabel, onAction }) => (
+  <div className="flex flex-col items-center justify-center py-14 px-6 text-center">
+    <Icon className="w-7 h-7 text-purple" strokeWidth={1.6} aria-hidden="true" />
+    <h3 className="mt-3 text-section font-semibold text-ink">{title}</h3>
+    {description && <p className="mt-1 text-body text-mute max-w-sm">{description}</p>}
+    {actionLabel && onAction && (
+      <button type="button" onClick={onAction} className="btn-ink mt-5"><Plus className="w-4 h-4" /> {actionLabel}</button>
+    )}
+  </div>
+);
 
 export default EmptyState;

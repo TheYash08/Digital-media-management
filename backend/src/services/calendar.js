@@ -26,7 +26,7 @@ const getWeeklyOffs = async (q = { query }) => {
 
 const getAllowances = async () => {
   const { rows } = await query('SELECT leave_type, days_per_year FROM leave_allowances');
-  const out = { casual: 0, sick: 0, paid: 0 };
+  const out = { casual: 12, sick: 12, paid: 15 }; // until the owner sets their own
   rows.forEach((r) => { out[r.leave_type] = Number(r.days_per_year); });
   return out;
 };

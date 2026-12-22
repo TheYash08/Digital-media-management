@@ -1,11 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, UploadCloud, Film, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
+import { AlertCircle, Check, Film, UploadCloud, X } from 'lucide-react';
+import { Dialog, confirmDialog } from '../ui/dialog';
+import { Field } from '../common/kit';
 import { uploadDraft } from '../../services/reviewService';
 import { formatFileSize } from '../../services/fileService';
 import { FPS_OPTIONS, readVideoMeta, shortTime } from './reviewUtils';
-
-const inputClass =
-  'w-full text-[13px] px-2.5 py-2 rounded-lg border border-line focus:outline-none focus:border-ink/50 bg-card text-ink';
 
 const VIDEO_RE = /\.(mp4|m4v|mov|webm)$/i;
 let nextKey = 1;
@@ -53,18 +52,12 @@ export const UploadDraftModal = ({
 
   useEffect(() => { if (initialFiles.length) add(initialFiles); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const close = () => {
-    if (running && !window.confirm('Stop uploading? Finished videos are kept.')) return;
+  const close = async () => {
+    if (abortRef.current && running && !(await confirmDialog({ title: 'Stop uploading?', body: 'Videos that already finished are kept.', action: 'Stop', cancel: 'Keep going', danger: true }))) return;
     abortRef.current?.abort();
     if (rows.some((r) => r.done)) onDone?.();
     onClose();
   };
-
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') close(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
 
   // Warn before leaving the page mid-upload.
   useEffect(() => {
@@ -107,90 +100,53 @@ export const UploadDraftModal = ({
   };
 
   const totalReady = ready.length;
-  const title = single ? `Upload v${nextVersion}` : 'Upload videos';
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-[2px]">
-      <div className="bg-card rounded-2xl w-full max-w-lg shadow-modal max-h-[92vh] flex flex-col" role="dialog" aria-modal="true" aria-labelledby="ud-title">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-line">
-          <div className="min-w-0">
-            <h3 id="ud-title" className="font-display text-[19px] font-semibold text-ink">{title}</h3>
-            {where && <p className="text-[11px] text-mute mt-0.5 truncate">To {where}</p>}
-          </div>
-          <button onClick={close} aria-label="Close" className="p-1.5 rounded text-mute hover:bg-paper-2"><X className="w-4 h-4" /></button>
-        </div>
-        <div className="px-5 py-4 space-y-3 text-xs overflow-y-auto">
-          {(!single || rows.length === 0) && !running && (
-            <button
-              type="button"
-              onClick={() => inputRef.current?.click()}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => { e.preventDefault(); add(e.dataTransfer.files); }}
-              className="w-full rounded-xl border-2 border-dashed border-line-strong hover:border-ink/40 bg-paper-2/50 px-4 py-7 text-center"
-            >
-              <UploadCloud className="w-6 h-6 mx-auto text-mute" />
-              <p className="mt-2 text-[13px] font-medium text-ink">
-                {single ? 'Drop the new version here, or click to choose' : 'Drop videos here, or click to choose'}
-              </p>
-              <p className="mt-1 text-[11px] text-mute">MP4 (H.264) works everywhere · MOV and WebM if the browser can play them{maxBytes ? ` · up to ${formatFileSize(maxBytes)} each` : ''}</p>
-            </button>
-          )}
-          <input ref={inputRef} type="file" multiple={!single} accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm" className="hidden"
-            onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
+    <Dialog title={single ? `Upload version ${nextVersion}` : 'Upload videos'} onClose={close} width="max-w-lg">
+      {where && <p className="-mt-1 mb-4 text-body text-mute truncate">To {where}</p>}
+      {(!single || rows.length === 0) && !running && (
+        <button type="button" onClick={() => inputRef.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); add(e.dataTransfer.files); }}
+          className="w-full rounded-2xl border border-dashed border-line-strong hover:border-purple-bright hover:bg-purple-soft/40 transition-colors px-4 py-9 text-center">
+          <UploadCloud className="w-7 h-7 mx-auto text-purple-deep" strokeWidth={1.5} aria-hidden="true" />
+          <span className="block mt-3 text-read font-semibold">{single ? 'Drop the new cut here, or click to choose' : 'Drop videos here, or click to choose'}</span>
+          <span className="block mt-1 text-small text-mute">MP4 plays everywhere{maxBytes ? `. Up to ${formatFileSize(maxBytes)} each` : ''}</span>
+        </button>
+      )}
+      <input ref={inputRef} type="file" multiple={!single} accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm" className="hidden" aria-label="Choose videos"
+        onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
 
-          {rows.length > 0 && (
-            <ul className="space-y-2">
-              {rows.map((r) => (
-                <li key={r.key} className="border border-line rounded-xl p-2.5">
-                  <div className="flex items-center gap-3">
-                    <span className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${r.done ? 'bg-[#E3F2E8] text-[#1E7A44]' : 'bg-ink text-white'}`}>
-                      {r.done ? <CheckCircle2 className="w-4 h-4" /> : <Film className="w-4 h-4" />}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[12.5px] font-medium text-ink">{r.file.name}</p>
-                      <p className="text-[11px] text-mute">
-                        {formatFileSize(r.file.size)}
-                        {r.meta ? ` · ${r.meta.width}×${r.meta.height} · ${shortTime(r.meta.durationMs)}` : r.error ? '' : ' · checking…'}
-                      </p>
-                    </div>
-                    {!running && !r.done && (
-                      <button onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))} className="p-1 text-faint hover:text-ink" aria-label={`Remove ${r.file.name}`}>
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  {r.progress !== null && !r.done && (
-                    <div className="mt-2 h-1.5 rounded-full bg-paper-2 overflow-hidden" role="progressbar" aria-valuenow={Math.round(r.progress * 100)} aria-valuemin={0} aria-valuemax={100}>
-                      <div className="h-full bg-signal-500 transition-[width] duration-200" style={{ width: `${Math.round(r.progress * 100)}%` }} />
-                    </div>
-                  )}
-                  {r.error && (
-                    <p className="mt-1.5 flex items-start gap-1.5 text-[11.5px] text-red-700"><AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" />{r.error}</p>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {rows.some((r) => r.meta) && (
-            <div>
-              <label htmlFor="ud-fps" className="block eyebrow mb-1.5">Frame rate</label>
-              <select id="ud-fps" value={fps} onChange={(e) => setFps(Number(e.target.value))} disabled={running} className={inputClass}>
-                {FPS_OPTIONS.map((f) => <option key={f} value={f}>{f} fps</option>)}
-              </select>
-              <p className="mt-1 text-[11px] text-mute">Used for frame-accurate timecodes in comments. Most reels are 30 or 25.</p>
-            </div>
-          )}
-          {running && <p className="text-[11px] text-mute">Keep this tab open. A dropped connection retries by itself.</p>}
-        </div>
-        <div className="px-5 py-3 border-t border-line flex justify-end gap-2">
-          <button onClick={close} className="btn-line">{running ? 'Stop' : 'Cancel'}</button>
-          <button onClick={start} disabled={!totalReady || running} className="btn-ink">
-            {running ? 'Uploading…' : single ? `Upload v${nextVersion}` : `Upload ${totalReady || ''} video${totalReady === 1 ? '' : 's'}`.replace('  ', ' ')}
-          </button>
-        </div>
+      {rows.length > 0 && (
+        <ul className="mt-3 space-y-2">
+          {rows.map((r) => (
+            <li key={r.key} className="rounded-xl bg-ink-3 p-3">
+              <div className="flex items-center gap-3">
+                <span className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${r.done ? 'bg-ok-soft text-ok' : 'bg-ink-4 text-ink'}`}>{r.done ? <Check className="w-5 h-5" /> : <Film className="w-5 h-5" />}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-body font-semibold">{r.file.name}</span>
+                  <span className="num block text-small text-mute">{r.progress !== null && !r.done ? `${Math.round(r.progress * 100)}% uploaded` : [formatFileSize(r.file.size), r.meta ? shortTime(r.meta.durationMs) : !r.error && 'checking…'].filter(Boolean).join(', ')}</span>
+                </span>
+                {!running && !r.done && <button type="button" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))} className="btn-icon" aria-label={`Remove ${r.file.name}`}><X className="w-[18px] h-[18px]" /></button>}
+              </div>
+              {r.progress !== null && !r.done && (
+                <div className="mt-2.5 h-1.5 rounded-full bg-ink-4 overflow-hidden" role="progressbar" aria-label={`Uploading ${r.file.name}`} aria-valuenow={Math.round(r.progress * 100)} aria-valuemin={0} aria-valuemax={100}>
+                  <div className="h-full rounded-full bg-purple-bright origin-left transition-transform duration-200" style={{ transform: `scaleX(${r.progress})` }} />
+                </div>
+              )}
+              {r.error && <p role="alert" className="mt-2 flex items-start gap-2 text-body text-bad"><AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />{r.error}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {rows.some((r) => r.meta) && !running && (
+        <Field id="ud-fps" label="Frame rate" hint="Keeps comments on the exact frame. Most reels are 30 or 25." className="mt-4">
+          <select id="ud-fps" value={fps} onChange={(e) => setFps(Number(e.target.value))} className="field">{FPS_OPTIONS.map((f) => <option key={f} value={f}>{f} frames a second</option>)}</select>
+        </Field>
+      )}
+      {running && <p className="mt-3 text-body text-mute">Keep this tab open. If the connection drops, it carries on by itself.</p>}
+      <div className="mt-6 flex justify-end gap-2">
+        <button type="button" onClick={close} className="btn-line">{running ? 'Stop' : 'Cancel'}</button>
+        <button type="button" onClick={start} disabled={!totalReady || running} className="btn-ink">{running ? 'Uploading…' : totalReady > 1 ? `Upload ${totalReady} videos` : 'Upload'}</button>
       </div>
-    </div>
+    </Dialog>
   );
 };
 
