@@ -32,3 +32,6 @@ Thumbs.db
 
 # Files uploaded while running locally (production uses Vercel Blob)
 backend/uploads/
+
+# Local database made by npm run dev:local
+backend/.localdb/

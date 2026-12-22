@@ -11,8 +11,10 @@ const inputClass =
 // With `taskId` the files go on that task (and its client).
 export const AddFilesModal = ({
   onClose, onAdded, clients = [], defaultClientId = '', taskId = null, taskTitle = '',
-  initialFiles = [], initialMode = 'upload'
+  initialFiles = [], initialMode = 'upload', folderId = null, placeLabel = ''
 }) => {
+  // With folderId (or placeLabel) the place is already chosen: no client picker.
+  const fixedPlace = !!(folderId || placeLabel);
   const [mode, setMode] = useState(initialMode);
   const [clientId, setClientId] = useState(defaultClientId || '');
   const [category, setCategory] = useState('auto');
@@ -54,6 +56,7 @@ export const AddFilesModal = ({
       try {
         const res = await fileService.upload(it.file, {
           clientId: taskId ? undefined : clientId || undefined,
+          folderId: taskId ? undefined : folderId || undefined,
           taskId: taskId || undefined,
           category: category === 'auto' ? guessCategory(it.file.name) : category
         });
@@ -80,7 +83,8 @@ export const AddFilesModal = ({
     try {
       const res = await fileService.addLink({
         url: link.url.trim(), name: link.name.trim(), category: link.category,
-        clientId: taskId ? undefined : clientId || undefined, taskId: taskId || undefined
+        clientId: taskId ? undefined : clientId || undefined, taskId: taskId || undefined,
+        folderId: taskId ? undefined : folderId || undefined
       });
       onAdded?.([res.file]);
       onClose();
@@ -101,7 +105,9 @@ export const AddFilesModal = ({
           <div className="min-w-0">
             <h3 id="add-files-title" className="font-display text-[19px] font-semibold text-ink">Add files</h3>
             <p className="text-[11px] text-mute mt-0.5 truncate">
-              {taskId ? <>On task <span className="text-ink font-medium">{taskTitle || 'this task'}</span></> : 'Upload from your computer, or link a file kept elsewhere'}
+              {taskId ? <>On task <span className="text-ink font-medium">{taskTitle || 'this task'}</span></>
+                : fixedPlace ? <>Into <span className="text-ink font-medium">{placeLabel}</span></>
+                : 'Upload from your computer, or link a file kept elsewhere'}
             </p>
           </div>
           <button onClick={onClose} disabled={busy} aria-label="Close" className="p-1.5 rounded text-mute hover:bg-paper-2">
@@ -135,13 +141,13 @@ export const AddFilesModal = ({
 
           {!taskId && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
+              {!fixedPlace && <div>
                 <label htmlFor="af-client" className="block eyebrow mb-1.5">Client</label>
                 <select id="af-client" value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass}>
-                  <option value="">Agency (no client)</option>
+                  <option value="">General (no client)</option>
                   {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
-              </div>
+              </div>}
               {mode === 'upload' && (
                 <div>
                   <label htmlFor="af-cat" className="block eyebrow mb-1.5">Category</label>

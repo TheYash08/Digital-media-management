@@ -157,7 +157,7 @@ export const ReviewsPage = () => {
               ? 'Try another search or client.'
               : data.can.create
                 ? 'Create a project for a client or a campaign, then add folders and upload videos for review.'
-                : 'Your owner or manager hasn’t created a review project yet.'}
+                : 'Your owner or Project Leader hasn’t created a review project yet.'}
             actionLabel={!data.projects.length && data.can.create ? 'New project' : undefined}
             onAction={!data.projects.length && data.can.create ? () => setCreating(true) : undefined}
           />

@@ -26,9 +26,16 @@ export const fileService = {
   update: (id, changes) => api.patch(`/files/${id}`, changes),
   deleteFile: (id) => api.delete(`/files/${id}`),
   addLink: (data) => api.post('/files/link', data),
+  // Client cards and folders
+  spaces: () => api.get('/files/spaces'),
+  browse: ({ clientId, folderId }) => api.get('/files/browse', { clientId: clientId || 'none', folderId }),
+  tree: (clientId) => api.get('/files/tree', { clientId: clientId || 'none' }),
+  createFolder: (data) => api.post('/files/folders', data),
+  updateFolder: (id, changes) => api.patch(`/files/folders/${id}`, changes),
+  deleteFolder: (id) => api.delete(`/files/folders/${id}`),
 
   // Uploads one file (raw bytes). clientId / taskId say where it belongs.
-  async upload(file, { clientId, taskId, category } = {}) {
+  async upload(file, { clientId, folderId, taskId, category } = {}) {
     const status = await this.status().catch(() => null);
     const max = status?.maxBytes || MAX_UPLOAD_BYTES;
     if (file.size > max) {
@@ -36,6 +43,7 @@ export const fileService = {
     }
     const params = new URLSearchParams();
     if (clientId) params.set('clientId', clientId);
+    if (folderId) params.set('folderId', folderId);
     if (taskId) params.set('taskId', taskId);
     if (category) params.set('category', category);
     const query = params.toString() ? `?${params}` : '';

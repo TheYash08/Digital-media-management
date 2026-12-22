@@ -19,9 +19,18 @@ describe('login', () => {
     expect(res.body.token).toBeUndefined();
   });
 
-  test('the wrong "Login as" role is refused', async () => {
+  test('a missing account and a wrong password get the same answer', async () => {
+    const missing = await request(app).post('/api/auth/login').send({ id: 'nobody@example.test', password: 'whatever-123' });
+    const wrong = await request(app).post('/api/auth/login').send({ id: USERS.manager, password: 'whatever-123' });
+    expect(missing.status).toBe(401);
+    expect(wrong.status).toBe(401);
+    expect(missing.body.message).toBe(wrong.body.message);
+  });
+
+  test('the role comes from the account, not the old "Login as" choice', async () => {
     const res = await request(app).post('/api/auth/login').send({ id: USERS.employee, password: 'password123', role: 'owner' });
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(200);
+    expect(res.body.user.role).toBe('employee');
   });
 
   test('requests without a valid token are refused', async () => {

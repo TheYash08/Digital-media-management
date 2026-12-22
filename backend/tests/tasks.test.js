@@ -45,3 +45,16 @@ describe('tasks', () => {
     expect(typeof res.body.total).toBe('number');
   });
 });
+
+describe('task search', () => {
+  test('finds tasks by the assignee\'s name', async () => {
+    const owner = await as('owner');
+    const emp = (await owner.get(`/api/users/${USERS.employee}`)).body.user
+      || (await owner.get('/api/users')).body.users.find((u) => u.id === USERS.employee);
+    const first = emp.name.split(' ')[0];
+    const res = await owner.get('/api/tasks').query({ search: first.toLowerCase() });
+    expect(res.status).toBe(200);
+    expect(res.body.tasks.length).toBeGreaterThan(0);
+    expect(res.body.tasks.some((t) => t.assignedTo === USERS.employee)).toBe(true);
+  });
+});

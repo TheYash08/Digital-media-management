@@ -26,7 +26,7 @@ const seedUsers = [
     department: 'video_editing',
     managerId: 'user_owner_01',
     avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
-    title: 'Lead Post-Production Manager',
+    title: 'Post-Production Project Leader',
     isActive: true,
     createdAt: '2026-01-15T11:00:00.000Z'
   },
@@ -256,7 +256,7 @@ const seedTasks = [
         userId: 'user_emp_03',
         userName: 'Priya Shah',
         action: 'TASK_SUBMITTED',
-        message: 'Priya Shah submitted the task for manager review.',
+        message: 'Priya Shah submitted the task for review.',
         timestamp: '2026-09-16T15:30:00.000Z'
       }
     ]

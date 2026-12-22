@@ -62,9 +62,17 @@ const pool = new Pool({
   max: Number(process.env.PG_POOL_MAX || 5),
   // Keep connections across requests on a warm instance; reconnecting to Neon
   // costs a TLS handshake each time.
-  idleTimeoutMillis: 60000,
-  connectionTimeoutMillis: 15000,
-  keepAlive: true
+  // Off Vercel (your own Wi-Fi), routers silently drop idle connections, so
+  // keep idle ones briefly there.
+  idleTimeoutMillis: process.env.VERCEL ? 60000 : 15000,
+  connectionTimeoutMillis: 10000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
+  // A connection that died without closing would otherwise hang its query (and
+  // every request queued behind it) forever. After this long the query fails,
+  // the pool throws that connection away, and reads are retried on a fresh one.
+  query_timeout: Number(process.env.PG_QUERY_TIMEOUT_MS || 12000),
+  statement_timeout: 10000
 });
 
 pool.on('error', (err) => {
@@ -76,12 +84,14 @@ pool.on('error', (err) => {
 const TRANSIENT_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', '57P01', '57P03']);
 const isTransient = (err) =>
   TRANSIENT_CODES.has(err.code) || /Connection terminated|timeout exceeded when trying to connect/i.test(err.message);
+// A timed-out query may still have run, so only reads are retried after one.
+const isReadTimeout = (err, text) => /Query read timeout/i.test(err.message) && /^\s*(SELECT|WITH)\b/i.test(text);
 
 const query = async (text, params) => {
   try {
     return await pool.query(text, params);
   } catch (err) {
-    if (!isTransient(err)) throw err;
+    if (!isTransient(err) && !isReadTimeout(err, text)) throw err;
     console.warn('Retrying query after transient database error:', err.code || err.message);
     await new Promise((resolve) => setTimeout(resolve, 300));
     return pool.query(text, params);

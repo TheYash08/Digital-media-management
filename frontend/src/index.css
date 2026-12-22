@@ -85,3 +85,77 @@ input, select, textarea {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- Public site ---------- */
+.mk {
+  font-size: 16px;
+}
+.mk-display {
+  font-family: 'Bricolage Grotesque', Geist, system-ui, sans-serif;
+  font-variation-settings: 'opsz' 96;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  line-height: 0.92;
+}
+.mk-h2 {
+  font-family: 'Bricolage Grotesque', Geist, system-ui, sans-serif;
+  font-variation-settings: 'opsz' 72;
+  font-weight: 600;
+  font-size: clamp(34px, 5vw, 64px);
+  letter-spacing: -0.035em;
+  line-height: 0.98;
+}
+.mk-h3 {
+  font-family: 'Bricolage Grotesque', Geist, system-ui, sans-serif;
+  font-weight: 600;
+  font-size: clamp(22px, 2.2vw, 28px);
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+.mk-lede {
+  font-size: clamp(17px, 1.5vw, 20px);
+  line-height: 1.55;
+  max-width: 34em;
+}
+.mk-body {
+  font-size: 16.5px;
+  line-height: 1.6;
+  max-width: 38em;
+}
+.mk-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color .2s ease, color .2s ease, border-color .2s ease, transform .2s ease;
+}
+.mk-btn:active { transform: translateY(1px); }
+.mk-btn-ink { background: #17140F; color: #fff; }
+.mk-btn-ink:hover { background: #000; }
+.mk-btn-rec { background: #E5461C; color: #fff; }
+.mk-btn-rec:hover { background: #C93812; }
+.mk-btn-light { background: #fff; color: #17140F; }
+.mk-btn-light:hover { background: #F2EEE5; }
+.mk-btn-line { border: 1px solid #D2CABA; color: #17140F; background: #fff; }
+.mk-btn-line:hover { border-color: #17140F; }
+.mk-btn-ghost-dark { border: 1px solid rgba(255,255,255,.25); color: #fff; }
+.mk-btn-ghost-dark:hover { border-color: #fff; }
+.mk-field {
+  width: 100%;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid #D2CABA;
+  background: #fff;
+  font-size: 15px;
+  color: #17140F;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.mk-field:focus { outline: none; border-color: #17140F; box-shadow: 0 0 0 3px rgba(23,20,15,.08); }
+.mk-label { display: block; font-size: 14px; font-weight: 500; color: #3D372D; margin-bottom: 6px; }

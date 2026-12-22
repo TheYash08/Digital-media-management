@@ -1,10 +1,10 @@
 const router = require("../utils/asyncRouter")();
-const bcrypt = require('bcryptjs');
 const db = require('../services/db');
 const { generateToken } = require('../config/jwt');
 const { authenticateToken, requireRole } = require('../middleware/auth');
-const { loginRateLimit, signupRateLimit } = require('../middleware/loginRateLimit');
-const { validateMember, createMember } = require('../services/members');
+const { loginRateLimit, accountLoginRateLimit, passwordChangeRateLimit, signupRateLimit } = require('../middleware/loginRateLimit');
+const { MAX_PASSWORD, checkPassword, hashPassword, verifyPassword } = require('../services/passwords');
+const { validateSignup, validateProfile, createMember } = require('../services/members');
 
 // POST /api/auth/login
 // The quick demo IDs shown on the sign-in page are shortcuts for real team members,
@@ -15,88 +15,37 @@ const DEMO_LOGIN_ALIASES = {
   owner123: 'user_owner_01'
 };
 
-router.post('/login', loginRateLimit, async (req, res) => {
-  try {
-    const identifier = (req.body.id || req.body.username || req.body.email || '').toString().trim();
-    const password = (req.body.password || '').toString().trim();
-    const role = (req.body.role || '').toString().trim().toLowerCase();
+// One message for every failed sign-in, so nobody can find out which emails
+// have accounts (or what role they have) by trying them.
+const BAD_LOGIN = 'Email or password is incorrect.';
 
-    if (!identifier || !password) {
-      return res.status(400).json({ 
-        success: false, 
-        message: 'User ID / Email and password are required.' 
-      });
-    }
-
-    const user = await db.getUserByIdOrEmail(DEMO_LOGIN_ALIASES[identifier.toLowerCase()] || identifier);
-    if (!user) {
-      return res.status(401).json({ 
-        success: false, 
-        message: 'No account found with this ID or Email.' 
-      });
-    }
-    if (!user.isActive) {
-      return res.status(401).json({
-        success: false,
-        message: 'This account has been removed. Contact the agency owner.'
-      });
-    }
-
-    // If role is specified, verify it matches
-    if (role && user.role.toLowerCase() !== role) {
-      return res.status(401).json({
-        success: false,
-        message: `Account role mismatch. This account is registered as "${user.role.toUpperCase()}". Please switch "Login as" to ${user.role}.`
-      });
-    }
-
-    // Password check: always against the stored bcrypt hash
-    let isPasswordValid = false;
-    if (user.passwordHash) {
-      try {
-        isPasswordValid = bcrypt.compareSync(password, user.passwordHash);
-      } catch (err) {
-        isPasswordValid = false;
-      }
-    }
-
-    if (!isPasswordValid) {
-      return res.status(401).json({ 
-        success: false, 
-        message: 'Incorrect password.'
-      });
-    }
-
-    const tokenPayload = {
-      id: user.id,
-      email: user.email,
-      role: user.role,
-      name: user.name
-    };
-
-    const token = generateToken(tokenPayload);
-
-    // Exclude passwordHash from response
-    const { passwordHash, ...safeUserData } = user;
-
-    return res.json({
-      success: true,
-      message: 'Login successful.',
-      token,
-      user: safeUserData
-    });
-  } catch (error) {
-    console.error('Login error:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Authentication service error. Please try again.'
-    });
+router.post('/login', loginRateLimit, accountLoginRateLimit, async (req, res) => {
+  const identifier = (req.body.id || req.body.username || req.body.email || '').toString().trim();
+  const password = typeof req.body.password === 'string' ? req.body.password : '';
+  if (!identifier || !password) {
+    return res.status(400).json({ success: false, message: 'Enter your email and password.' });
   }
+  if (password.length > MAX_PASSWORD) return res.status(401).json({ success: false, message: BAD_LOGIN });
+
+  const user = await db.getUserByIdOrEmail(DEMO_LOGIN_ALIASES[identifier.toLowerCase()] || identifier);
+  // Always run the slow hash check, even without an account.
+  const ok = await verifyPassword(password, user?.passwordHash);
+  if (!user || !ok) return res.status(401).json({ success: false, message: BAD_LOGIN });
+  // Only someone who knows the password learns the account was removed.
+  if (!user.isActive) {
+    return res.status(401).json({ success: false, message: 'This account has been removed. Contact the agency owner.' });
+  }
+
+  // Your role comes from your account; the old "Login as" choice is ignored.
+  const token = generateToken({ id: user.id, email: user.email, role: user.role, name: user.name });
+  const { passwordHash, ...safeUserData } = user;
+  return res.json({ success: true, message: 'Login successful.', token, user: safeUserData });
 });
 
-// POST /api/auth/signup (public: anyone can create a Manager or Employee account)
+// POST /api/auth/signup (public). Freelancers and agency owners sign up here and
+// become owners. Team members don't: the owner sends them an invite link.
 router.post('/signup', signupRateLimit, async (req, res) => {
-  const { error, member } = validateMember({ ...(req.body || {}), managerId: '' });
+  const { error, member } = validateSignup(req.body || {});
   if (error) return res.status(400).json({ success: false, message: error });
 
   const result = await createMember(member);
@@ -125,6 +74,40 @@ router.get('/me', authenticateToken, async (req, res) => {
     success: true,
     user: safeUserData
   });
+});
+
+// PATCH /api/auth/me (edit your own name, email and job title)
+router.patch('/me', authenticateToken, async (req, res) => {
+  const { error, profile } = validateProfile(req.body || {});
+  if (error) return res.status(400).json({ success: false, message: error });
+  try {
+    const user = await db.updateProfile(req.user.id, profile);
+    if (!user) return res.status(404).json({ success: false, message: 'Account not found.' });
+    const { passwordHash, ...safeUserData } = user;
+    return res.json({ success: true, message: 'Profile saved.', user: safeUserData });
+  } catch (err) {
+    if (err.code === 'EMAIL_TAKEN') return res.status(409).json({ success: false, message: err.message });
+    throw err;
+  }
+});
+
+// POST /api/auth/change-password  { currentPassword, newPassword }
+// Signs out every other session; the reply carries a fresh token for this one.
+router.post('/change-password', authenticateToken, passwordChangeRateLimit, async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+  if (!await verifyPassword(currentPassword, req.user.passwordHash)) {
+    return res.status(400).json({ success: false, message: 'Your current password is not right.' });
+  }
+  if (currentPassword === newPassword) {
+    return res.status(400).json({ success: false, message: 'Pick a password different from your current one.' });
+  }
+  const weak = checkPassword(newPassword, req.user);
+  if (weak) return res.status(400).json({ success: false, message: weak });
+
+  const user = await db.setPassword(req.user.id, await hashPassword(newPassword));
+  if (!user) return res.status(404).json({ success: false, message: 'Account not found.' });
+  const token = generateToken({ id: user.id, email: user.email, role: user.role, name: user.name });
+  return res.json({ success: true, message: 'Password changed. Other devices have been signed out.', token });
 });
 
 module.exports = router;

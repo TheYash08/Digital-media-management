@@ -53,6 +53,28 @@ const loginRateLimit = limiter({
   message: (sec) => `Too many login attempts. Try again in ${Math.ceil(sec / 60)} minute(s).`
 });
 
+// However many networks the attempts come from, one account gets
+// ACCOUNT_MAX tries per WINDOW_MS, so a password can't be guessed by
+// spreading attempts across addresses.
+const ACCOUNT_MAX = 10;
+const accountLoginRateLimit = limiter({
+  keyOf: (req) => `login-account:${(req.body?.id || req.body?.username || req.body?.email || '')
+    .toString().trim().toLowerCase()}`,
+  max: ACCOUNT_MAX,
+  windowMs: WINDOW_MS,
+  resetOnSuccess: true,
+  message: (sec) => `Too many attempts for this account. Try again in ${Math.ceil(sec / 60)} minute(s).`
+});
+
+// Guessing the current password on "Change password" from a signed-in session.
+const passwordChangeRateLimit = limiter({
+  keyOf: (req) => `password-change:${req.user?.id}`,
+  max: ACCOUNT_MAX,
+  windowMs: WINDOW_MS,
+  resetOnSuccess: true,
+  message: (sec) => `Too many attempts. Try again in ${Math.ceil(sec / 60)} minute(s).`
+});
+
 const signupRateLimit = limiter({
   keyOf: (req) => `signup:${req.ip}`,
   max: SIGNUP_MAX,
@@ -60,4 +82,4 @@ const signupRateLimit = limiter({
   message: () => 'Too many sign-up attempts from this network. Try again later.'
 });
 
-module.exports = { loginRateLimit, signupRateLimit };
+module.exports = { loginRateLimit, accountLoginRateLimit, passwordChangeRateLimit, signupRateLimit };

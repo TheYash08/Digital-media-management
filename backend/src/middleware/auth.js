@@ -23,6 +23,10 @@ const authenticateToken = async (req, res, next) => {
   if (!user || !user.isActive) {
     return res.status(403).json({ success: false, message: 'User account not found or deactivated.' });
   }
+  // Signed in before the password was last changed: sign in again.
+  if (user.passwordChangedAt && decoded.iat * 1000 < new Date(user.passwordChangedAt).getTime() - 1000) {
+    return res.status(401).json({ success: false, message: 'Your password was changed. Please sign in again.' });
+  }
 
   req.user = user;
   next();

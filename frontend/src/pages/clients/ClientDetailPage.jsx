@@ -15,6 +15,7 @@ import { ClientStatusBadge, SOCIAL_PLATFORMS, socialHref, safeHref, RetainerStri
 import NewTaskMenu from '../../components/tasks/NewTaskMenu';
 import Avatar from '../../components/common/Avatar';
 import AddFilesModal from '../../components/files/AddFilesModal';
+import ClientBilling from '../../components/clients/ClientBilling';
 import { FileTile, categoryLabel, linkProvider, extOf } from '../../components/files/fileUtils';
 
 const TABS = [
@@ -387,6 +388,8 @@ export const ClientDetailPage = () => {
             </div>
             {client.monthlyTarget > 0 && <RetainerStrip month={client.month} />}
           </section>
+
+          <ClientBilling clientId={client.id} toast={(msg, kind) => toastRef.current(msg, kind)} />
 
           <section className="panel p-5">
             <h2 className="font-display text-[16px] font-semibold text-ink mb-3">Who's working on {client.name}</h2>

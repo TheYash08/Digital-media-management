@@ -22,7 +22,7 @@ const login = async (who) => {
 const as = async (who) => {
   const token = await login(who);
   const wrap = (method) => (url) => request(app)[method](url).set('Authorization', `Bearer ${token}`);
-  return { get: wrap('get'), post: wrap('post'), patch: wrap('patch'), delete: wrap('delete') };
+  return { get: wrap('get'), post: wrap('post'), patch: wrap('patch'), put: wrap('put'), delete: wrap('delete') };
 };
 
 const tomorrow = () => new Date(Date.now() + 864e5).toISOString();

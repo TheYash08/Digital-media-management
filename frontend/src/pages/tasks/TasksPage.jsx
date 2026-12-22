@@ -158,12 +158,12 @@ export const TasksPage = () => {
     <div className="space-y-4">
       
       <PageHeader
-        eyebrow={isOwner ? 'Agency' : isManager ? 'Your team' : 'Your work'}
-        title={isOwner ? 'All tasks' : isManager ? 'Team tasks' : 'My tasks'}
+        eyebrow={isOwner || isManager ? 'Agency' : 'Your work'}
+        title={isOwner || isManager ? 'All tasks' : 'My tasks'}
         note={isOwner
           ? 'Every brief across every client. Click a row to open it.'
           : isManager
-          ? 'Briefs, deadlines and reviews for the people you lead.'
+          ? 'Every brief across the agency. You can create, assign and approve any of them.'
           : 'Everything assigned to you, soonest deadline first.'}
         actions={(isOwner || isManager) ? (
           <NewTaskMenu onSingle={() => setIsCreateModalOpen(true)} clientId={clientFilter} />

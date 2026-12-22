@@ -64,7 +64,7 @@ export const ManagerDashboard = ({ onOpenCreateTask }) => {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5">
         <div>
-          <h1 className="page-title">Manager Operations</h1>
+          <h1 className="page-title">Project Leader view</h1>
           <p className="text-[12px] text-[#6F6758]">
             Team assignments, approval pipeline & artist capacity
           </p>
@@ -120,7 +120,7 @@ export const ManagerDashboard = ({ onOpenCreateTask }) => {
         <div className="bg-card p-3 rounded border border-[#E3DCCD] shadow-subtle">
           <div className="eyebrow mb-1">Pending Approval</div>
           <div className="font-display text-[30px] leading-none font-semibold num mt-1 text-[#D97706]">{summary.sharedForApproval}</div>
-          <div className="text-[11px] text-[#A29A89] mt-0.5">Submitted for manager QA</div>
+          <div className="text-[11px] text-[#A29A89] mt-0.5">Submitted for review</div>
         </div>
 
         <div className="bg-card p-3 rounded border border-[#E3DCCD] shadow-subtle">

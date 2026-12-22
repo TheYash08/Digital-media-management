@@ -13,6 +13,7 @@ const analyticsRoutes = require('./src/routes/analytics.routes');
 const clientsRoutes = require('./src/routes/clients.routes');
 const filesRoutes = require('./src/routes/files.routes');
 const reviewRoutes = require('./src/routes/reviews.routes');
+const invitesRoutes = require('./src/routes/invites.routes');
 
 const app = express();
 app.disable('x-powered-by');
@@ -45,10 +46,14 @@ app.use((req, res, next) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/tasks', tasksRoutes);
 app.use('/api/users', usersRoutes);
+app.use('/api/invites', invitesRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/clients', clientsRoutes);
 app.use('/api/files', filesRoutes);
+app.use('/api/attendance', require('./src/routes/attendance.routes'));
+app.use('/api/payroll', require('./src/routes/payroll.routes'));
+app.use('/api/billing', require('./src/routes/billing.routes'));
 app.use('/api/reviews', reviewRoutes.team);
 app.use('/api/review-links/:token', reviewRoutes.client);
 app.use('/api/review-media', reviewRoutes.media);

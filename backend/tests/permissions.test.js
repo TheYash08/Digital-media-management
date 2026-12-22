@@ -24,11 +24,12 @@ describe('who can see and do what', () => {
     expect((await emp.post(`/api/tasks/${foreignTask.id}/start`)).status).toBe(403);
   });
 
-  test('a manager sees their own team, not another team', async () => {
+  test('a Project Leader (manager role) works on every task, like the owner', async () => {
     const mgr = await as('manager');
-    expect((await mgr.get(`/api/tasks/${foreignTask.id}`)).status).toBe(403);
-    const other = await as('otherManager');
-    expect((await other.get(`/api/tasks/${foreignTask.id}`)).status).toBe(200);
+    expect((await mgr.get(`/api/tasks/${foreignTask.id}`)).status).toBe(200);
+    expect((await mgr.patch(`/api/tasks/${foreignTask.id}`).send({ urgency: 'high' })).status).toBe(200);
+    const list = await mgr.get('/api/tasks');
+    expect(list.body.tasks.some((t) => t.id === foreignTask.id)).toBe(true);
   });
 
   test('employees cannot create, edit or delete tasks', async () => {

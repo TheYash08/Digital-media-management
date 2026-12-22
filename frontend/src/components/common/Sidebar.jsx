@@ -11,10 +11,14 @@ import {
   Plus,
   Building2,
   FolderOpen,
-  Clapperboard
+  Clapperboard,
+  CalendarCheck,
+  Wallet,
+  IndianRupee
 } from 'lucide-react';
 import BrandMark from './BrandMark';
 import Avatar from './Avatar';
+import { roleLabel } from '../../utils/roles';
 
 export const Sidebar = ({ onOpenCreateTask }) => {
   const { user, isOwner, isManager } = useAuth();
@@ -27,7 +31,12 @@ export const Sidebar = ({ onOpenCreateTask }) => {
     ...(isOwner ? [{ label: 'Clients', to: '/clients', icon: Building2 }] : []),
     { label: 'Reviews', to: '/reviews', icon: Clapperboard },
     { label: 'Files', to: '/files', icon: FolderOpen },
-    ...(isOwner || isManager ? [{ label: 'Team', to: '/team', icon: Users }] : [])
+    ...(isOwner || isManager ? [{ label: 'Team', to: '/team', icon: Users }] : []),
+    { label: 'Attendance', to: '/attendance', icon: CalendarCheck },
+    ...(isOwner ? [
+      { label: 'Payroll', to: '/payroll', icon: Wallet },
+      { label: 'Money', to: '/finance', icon: IndianRupee }
+    ] : [])
   ];
 
   const systemNav = [
@@ -109,7 +118,7 @@ export const Sidebar = ({ onOpenCreateTask }) => {
         <Avatar name={user?.name} src={user?.avatarUrl} size={28} />
         <div className="min-w-0 flex-1">
           <div className="text-[12.5px] font-medium truncate">{user?.name}</div>
-          <div className="font-mono text-[9.5px] tracking-eyebrow text-[#FFFDF8]/45 uppercase">{user?.role}</div>
+          <div className="font-mono text-[9.5px] tracking-eyebrow text-[#FFFDF8]/45 uppercase">{roleLabel(user?.role)}</div>
         </div>
       </div>
     </aside>

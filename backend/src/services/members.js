@@ -1,7 +1,8 @@
-// Shared rules for adding people, used by the owner's "Add member" form
-// (POST /api/users) and by public sign-up (POST /api/auth/signup).
-const bcrypt = require('bcryptjs');
+// Shared rules for adding people: the owner's "Add member" form (POST /api/users),
+// public sign-up as a Freelancer or Agency owner (POST /api/auth/signup), invite
+// links (routes/invites.routes.js) and editing your own profile.
 const db = require('./db');
+const { checkPassword, hashPassword } = require('./passwords');
 
 const DEPARTMENT_LABELS = {
   video_editing: 'Video Editing',
@@ -10,8 +11,8 @@ const DEPARTMENT_LABELS = {
 };
 const DEPARTMENTS = Object.keys(DEPARTMENT_LABELS);
 const ROLES = ['manager', 'employee'];
+const ACCOUNT_TYPES = { freelancer: 'Freelancer', agency: 'Agency owner' };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const MIN_PASSWORD = 8;
 
 // A simple initials avatar (inline SVG) so new members have a picture everywhere.
 const PALETTE = ['#4C1D95', '#7C3AED', '#0F766E', '#B45309', '#BE185D', '#1D4ED8'];
@@ -38,10 +39,9 @@ const validateMember = (body) => {
 
   if (!member.name) return { error: 'Name is required.' };
   if (!EMAIL_RE.test(member.email)) return { error: 'Enter a valid email address.' };
-  if (member.password.length < MIN_PASSWORD) {
-    return { error: `Password must be at least ${MIN_PASSWORD} characters.` };
-  }
-  if (!ROLES.includes(member.role)) return { error: 'Role must be Manager or Employee.' };
+  const weak = checkPassword(member.password, member);
+  if (weak) return { error: weak };
+  if (!ROLES.includes(member.role)) return { error: 'Role must be Project Leader or Team member.' };
   if (!DEPARTMENTS.includes(member.department)) {
     return { error: `Department must be one of: ${DEPARTMENTS.join(', ')}.` };
   }
@@ -60,10 +60,85 @@ const defaultManagerFor = async (role, department) => {
   return owners[0]?.id || null;
 };
 
+const defaultTitle = (member) => {
+  if (member.role === 'owner') return ACCOUNT_TYPES[member.accountType] || 'Owner';
+  const dept = DEPARTMENT_LABELS[member.department];
+  if (member.role === 'manager') return dept ? `${dept} Project Leader` : 'Project Leader';
+  return dept ? `${dept} Specialist` : 'Team member';
+};
+
+// Public sign-up: freelancers (usually a team of 1 to 3, no managers) and agency
+// owners. Both become the owner of their account. No department is asked for.
+const validateSignup = (body) => {
+  const member = {
+    name: clean(body.name, 80),
+    email: clean(body.email, 160).toLowerCase(),
+    password: typeof body.password === 'string' ? body.password : '',
+    accountType: clean(body.accountType),
+    role: 'owner'
+  };
+  if (!member.name) return { error: 'Name is required.' };
+  if (!EMAIL_RE.test(member.email)) return { error: 'Enter a valid email address.' };
+  const weak = checkPassword(member.password, member);
+  if (weak) return { error: weak };
+  if (!ACCOUNT_TYPES[member.accountType]) return { error: 'Choose Freelancer or Agency owner.' };
+  return { member };
+};
+
+// An owner's invite: the member's details, filled in ahead. No password, the
+// member picks their own when they open the link.
+const validateInvite = (body) => {
+  const invite = {
+    name: clean(body.name, 80),
+    email: clean(body.email, 160).toLowerCase(),
+    role: clean(body.role) || 'employee',
+    department: clean(body.department),
+    title: clean(body.title, 80),
+    managerId: clean(body.managerId)
+  };
+  if (!invite.name) return { error: 'Name is required.' };
+  if (!EMAIL_RE.test(invite.email)) return { error: 'Enter a valid email address.' };
+  if (!ROLES.includes(invite.role)) return { error: 'Role must be Project Leader or Team member.' };
+  if (invite.department && !DEPARTMENTS.includes(invite.department)) {
+    return { error: `Department must be one of: ${DEPARTMENTS.join(', ')}.` };
+  }
+  if (invite.role === 'manager') invite.managerId = '';
+  return { invite };
+};
+
+// Editing your own profile: name, email and job title.
+const validateProfile = (body) => {
+  const profile = {};
+  if (body.name !== undefined) {
+    profile.name = clean(body.name, 80);
+    if (!profile.name) return { error: 'Name is required.' };
+  }
+  if (body.email !== undefined) {
+    profile.email = clean(body.email, 160).toLowerCase();
+    if (!EMAIL_RE.test(profile.email)) return { error: 'Enter a valid email address.' };
+  }
+  if (body.title !== undefined) profile.title = clean(body.title, 80);
+  if (!Object.keys(profile).length) return { error: 'Nothing to change.' };
+  return { profile };
+};
+
+// Checks who an invited person will report to. Returns an error message or null.
+const checkReportsTo = async (role, managerId) => {
+  if (!managerId) return null;
+  const manager = await db.getUserById(managerId);
+  const allowed = role === 'employee' ? ['manager', 'owner'] : ['owner'];
+  if (!manager || !manager.isActive || !allowed.includes(manager.role)) {
+    return `Reports-to must be an active ${allowed.join(' or ')}.`;
+  }
+  return null;
+};
+
 // Creates the account. Returns { user } or { status, error }.
 const createMember = async (member) => {
   let managerId = member.managerId || null;
-  if (managerId) {
+  if (member.role === 'owner') {
+    managerId = null;
+  } else if (managerId) {
     const manager = await db.getUserById(managerId);
     // Employees can report to a manager or straight to an owner; managers report to an owner.
     const allowed = member.role === 'employee' ? ['manager', 'owner'] : ['owner'];
@@ -78,12 +153,13 @@ const createMember = async (member) => {
     const user = await db.createUser({
       name: member.name,
       email: member.email,
-      passwordHash: await bcrypt.hash(member.password, 10),
+      passwordHash: await hashPassword(member.password),
       role: member.role,
       department: member.department,
       managerId,
       avatarUrl: initialsAvatar(member.name),
-      title: member.title || `${DEPARTMENT_LABELS[member.department]} ${member.role === 'manager' ? 'Manager' : 'Specialist'}`
+      title: member.title || defaultTitle(member),
+      accountType: member.accountType || null
     });
     return { user };
   } catch (err) {
@@ -92,4 +168,7 @@ const createMember = async (member) => {
   }
 };
 
-module.exports = { validateMember, createMember, DEPARTMENTS };
+module.exports = {
+  validateMember, validateSignup, validateInvite, validateProfile, checkReportsTo, createMember,
+  initialsAvatar, DEPARTMENTS, ACCOUNT_TYPES
+};

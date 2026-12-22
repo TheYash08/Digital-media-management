@@ -21,8 +21,33 @@ const toUser = (r) => r && ({
   avatarUrl: r.avatar_url,
   title: r.title,
   isActive: r.is_active,
+  accountType: r.account_type || null,
+  passwordChangedAt: r.password_changed_at || null,
   createdAt: r.created_at
 });
+
+// Invites never carry their token or its hash out of the database layer.
+const toInvite = (r) => r && ({
+  id: r.id,
+  name: r.name,
+  email: r.email,
+  role: r.role,
+  department: r.department,
+  title: r.title,
+  managerId: r.manager_id,
+  invitedBy: r.invited_by,
+  invitedByName: r.invited_by_name || null,
+  expiresAt: r.expires_at,
+  acceptedAt: r.accepted_at,
+  revokedAt: r.revoked_at,
+  createdAt: r.created_at
+});
+
+const emailTaken = () => {
+  const err = new Error('An account with this email already exists.');
+  err.code = 'EMAIL_TAKEN';
+  return err;
+};
 
 const toTask = (r) => r && ({
   id: r.id,
@@ -178,9 +203,20 @@ const toFile = (r) => r && ({
   linkUrl: r.link_url || null,
   category: r.category || 'other',
   taskId: r.task_id || null,
+  folderId: r.folder_id || null,
   clientName: r.client_name || null,
   taskTitle: r.task_title || null,
   taskAssignedTo: r.task_assigned_to || null
+});
+
+const toFolder = (r) => r && ({
+  id: r.id,
+  clientId: r.client_id || null,
+  parentId: r.parent_id || null,
+  name: r.name,
+  createdBy: r.created_by || null,
+  createdAt: r.created_at,
+  ...(r.file_count !== undefined && { fileCount: r.file_count, folderCount: r.folder_count })
 });
 
 const toComment = (r) => ({
@@ -282,11 +318,8 @@ const taskWhere = (filter, params) => {
   const p = (value) => { params.push(value); return `$${params.length}`; };
   if (filter.role === 'employee' && filter.userId) {
     where.push(`t.assigned_to = ${p(filter.userId)}`);
-  } else if (filter.role === 'manager' && filter.userId) {
-    const me = p(filter.userId);
-    where.push(`(t.manager_id = ${me} OR t.created_by = ${me}
-                 OR t.assigned_to IN (SELECT id FROM users WHERE manager_id = ${me}))`);
   }
+  // Owners and Project Leaders ('manager') see every task.
   if (filter.status) where.push(`LOWER(t.status) = LOWER(${p(filter.status)})`);
   if (filter.urgency) where.push(`LOWER(t.urgency) = LOWER(${p(filter.urgency)})`);
   if (filter.type) where.push(`LOWER(t.type) = LOWER(${p(filter.type)})`);
@@ -296,7 +329,10 @@ const taskWhere = (filter, params) => {
   else if (filter.clientId) where.push(`t.client_id = ${p(filter.clientId)}`);
   if (filter.search) {
     const s = p(filter.search.toLowerCase());
-    where.push(`(POSITION(${s} IN LOWER(t.title)) > 0 OR POSITION(${s} IN LOWER(t.description)) > 0)`);
+    // Matches the title, the description, the assignee's name or the client's name.
+    where.push(`(POSITION(${s} IN LOWER(t.title)) > 0 OR POSITION(${s} IN LOWER(t.description)) > 0
+                 OR t.assigned_to IN (SELECT u.id FROM users u WHERE POSITION(${s} IN LOWER(u.name)) > 0)
+                 OR t.client_id IN (SELECT c.id FROM clients c WHERE POSITION(${s} IN LOWER(c.name)) > 0))`);
   }
   // One calendar day in the viewer's time zone, sent as an ISO range.
   if (filter.dateFrom && filter.dateTo) {
@@ -346,33 +382,139 @@ const db = {
   // Creates a manager or employee. If the email belongs to a removed (inactive)
   // member, that account is brought back with the new details instead.
   // Throws an error with code 'EMAIL_TAKEN' if an active member already uses it.
-  async createUser({ name, email, passwordHash, role, department, managerId, title, avatarUrl }) {
+  async createUser({ name, email, passwordHash, role, department, managerId, title, avatarUrl, accountType }) {
     return withTransaction(async (client) => {
       const { rows: existing } = await client.query(
         'SELECT id, is_active FROM users WHERE LOWER(email) = LOWER($1) FOR UPDATE',
         [email]
       );
-      if (existing[0]?.is_active) {
-        const err = new Error('An account with this email already exists.');
-        err.code = 'EMAIL_TAKEN';
-        throw err;
-      }
+      if (existing[0]?.is_active) throw emailTaken();
 
-      const values = [name, email, passwordHash, role, department || null, managerId || null, title || null, avatarUrl || null];
+      const values = [name, email, passwordHash, role, department || null, managerId || null, title || null,
+        avatarUrl || null, accountType || null];
+      const prefix = { owner: 'user_owner', manager: 'user_mgr' }[role] || 'user_emp';
       const { rows } = existing[0]
         ? await client.query(
             `UPDATE users SET name = $1, email = $2, password_hash = $3, role = $4, department = $5,
-                    manager_id = $6, title = $7, avatar_url = $8, is_active = TRUE
-             WHERE id = $9 RETURNING *`,
+                    manager_id = $6, title = $7, avatar_url = $8, account_type = $9, is_active = TRUE
+             WHERE id = $10 RETURNING *`,
             [...values, existing[0].id]
           )
         : await client.query(
-            `INSERT INTO users (id, name, email, password_hash, role, department, manager_id, title, avatar_url)
-             VALUES ($9, $1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-            [...values, newId(role === 'manager' ? 'user_mgr' : 'user_emp')]
+            `INSERT INTO users (id, name, email, password_hash, role, department, manager_id, title, avatar_url, account_type)
+             VALUES ($10, $1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+            [...values, newId(prefix)]
           );
       return toUser(rows[0]);
     });
+  },
+
+  // A person edits their own profile. Only the fields given are changed.
+  async updateProfile(id, { name, email, title }) {
+    return withTransaction(async (client) => {
+      if (email !== undefined) {
+        const { rows } = await client.query(
+          'SELECT 1 FROM users WHERE LOWER(email) = LOWER($1) AND id <> $2 AND is_active', [email, id]
+        );
+        if (rows[0]) throw emailTaken();
+      }
+      const { rows } = await client.query(
+        `UPDATE users SET name = COALESCE($2, name), email = COALESCE($3, email), title = COALESCE($4, title)
+         WHERE id = $1 AND is_active RETURNING *`,
+        [id, name ?? null, email ?? null, title ?? null]
+      );
+      return toUser(rows[0]) || null;
+    });
+  },
+
+  // Sets a new password; sign-ins made before now stop working.
+  async setPassword(id, passwordHash) {
+    const { rows } = await query(
+      `UPDATE users SET password_hash = $2, password_changed_at = $3 WHERE id = $1 AND is_active RETURNING *`,
+      // The server's clock, the same one that stamps sign-in tokens.
+      [id, passwordHash, new Date()]
+    );
+    return toUser(rows[0]) || null;
+  },
+
+  // ---------- Invites ----------
+
+  // Creates an invite. An open invite for the same email is replaced.
+  async createInvite({ tokenHash, name, email, role, department, title, managerId, invitedBy, expiresAt }) {
+    return withTransaction(async (client) => {
+      await client.query(
+        `UPDATE invites SET revoked_at = NOW()
+         WHERE LOWER(email) = LOWER($1) AND accepted_at IS NULL AND revoked_at IS NULL`,
+        [email]
+      );
+      const { rows } = await client.query(
+        `INSERT INTO invites (id, token_hash, name, email, role, department, title, manager_id, invited_by, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+        [newId('inv'), tokenHash, name, email, role, department || null, title || null, managerId || null,
+          invitedBy, expiresAt]
+      );
+      return toInvite(rows[0]);
+    });
+  },
+
+  // Invites not yet accepted or cancelled, newest first (expired ones included,
+  // so the owner can send a fresh link).
+  async listOpenInvites() {
+    const { rows } = await query(
+      `SELECT i.*, u.name AS invited_by_name FROM invites i LEFT JOIN users u ON u.id = i.invited_by
+       WHERE i.accepted_at IS NULL AND i.revoked_at IS NULL ORDER BY i.created_at DESC LIMIT 200`
+    );
+    return rows.map(toInvite);
+  },
+
+  async getInviteById(id) {
+    const { rows } = await query('SELECT * FROM invites WHERE id = $1', [id]);
+    return toInvite(rows[0]) || null;
+  },
+
+  // The invite behind a link, only while it can still be used.
+  async getUsableInviteByTokenHash(tokenHash) {
+    const { rows } = await query(
+      `SELECT i.*, u.name AS invited_by_name FROM invites i LEFT JOIN users u ON u.id = i.invited_by
+       WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > NOW()`,
+      [tokenHash]
+    );
+    return toInvite(rows[0]) || null;
+  },
+
+  async revokeInvite(id) {
+    const { rowCount } = await query(
+      'UPDATE invites SET revoked_at = NOW() WHERE id = $1 AND accepted_at IS NULL AND revoked_at IS NULL', [id]
+    );
+    return rowCount > 0;
+  },
+
+  // A new link for an open invite: the old link stops working.
+  async renewInvite(id, tokenHash, expiresAt) {
+    const { rows } = await query(
+      `UPDATE invites SET token_hash = $2, expires_at = $3
+       WHERE id = $1 AND accepted_at IS NULL AND revoked_at IS NULL RETURNING *`,
+      [id, tokenHash, expiresAt]
+    );
+    return toInvite(rows[0]) || null;
+  },
+
+  // Uses up an invite. Returns false if someone else used it a moment earlier.
+  async claimInvite(id) {
+    const { rowCount } = await query(
+      `UPDATE invites SET accepted_at = NOW()
+       WHERE id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()`,
+      [id]
+    );
+    return rowCount > 0;
+  },
+
+  async unclaimInvite(id) {
+    await query('UPDATE invites SET accepted_at = NULL WHERE id = $1 AND user_id IS NULL', [id]);
+  },
+
+  async markInviteUsedBy(id, userId) {
+    await query('UPDATE invites SET user_id = $2 WHERE id = $1', [id, userId]);
   },
 
   // Removes a member by deactivating the account: they can no longer sign in,
@@ -709,11 +851,12 @@ const db = {
     return withTransaction(async (client) => {
       const { rows } = await client.query(
         `INSERT INTO files (id, client_id, name, size, mime_type, storage_key, storage_url, uploaded_by,
-                            uploaded_by_name, kind, link_url, category, task_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+                            uploaded_by_name, kind, link_url, category, task_id, folder_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
         [data.id, data.clientId || null, data.name, data.size || 0, data.mimeType || 'application/octet-stream',
          data.storageKey || '', data.storageUrl || null, data.uploadedBy, data.uploadedByName,
-         data.kind || 'upload', data.linkUrl || null, data.category || 'other', data.taskId || null]
+         data.kind || 'upload', data.linkUrl || null, data.category || 'other', data.taskId || null,
+         data.folderId || null]
       );
       const { rows: full } = await client.query(`SELECT ${FILE_SELECT} WHERE f.id = $1`, [rows[0].id]);
       const file = toFile(full[0]);
@@ -746,28 +889,139 @@ const db = {
     return rows.map(toFile);
   },
 
-  // Every file a person may see. Owners and managers see the whole library;
-  // employees see files on their own tasks and files they added.
-  async getFilesForUser(user) {
-    if (user.role === 'employee') {
-      const { rows } = await query(
-        `SELECT ${FILE_SELECT}
-          WHERE f.uploaded_by = $1
-             OR t.assigned_to = $1
-             OR EXISTS (SELECT 1 FROM task_attachments a JOIN tasks tt ON tt.id = a.task_id
-                         WHERE (a.file_id = f.id OR a.url = '/api/files/' || f.id) AND tt.assigned_to = $1)
-          ORDER BY f.uploaded_at DESC`,
-        [user.id]
-      );
-      return rows.map(toFile);
-    }
+  // The whole library. Everyone in the agency shares it: files and links are
+  // there for the whole team, whatever task they came from.
+  async getFilesForUser() {
     const { rows } = await query(`SELECT ${FILE_SELECT} ORDER BY f.uploaded_at DESC`);
     return rows.map(toFile);
   },
 
+  // ---------- Folders ----------
+
+  // One card per client (archived ones only if they have files) plus General
+  // (no client): how many files, folders and bytes, and the latest upload.
+  async fileSpaces() {
+    const { rows } = await query(`
+      WITH f AS (
+        SELECT client_id, COUNT(*)::int AS files,
+               COALESCE(SUM(size) FILTER (WHERE kind = 'upload'), 0)::bigint AS bytes,
+               MAX(uploaded_at) AS last_at
+          FROM files GROUP BY client_id
+      ), d AS (
+        SELECT client_id, COUNT(*)::int AS folders FROM file_folders GROUP BY client_id
+      )
+      SELECT c.id, c.name, c.status, COALESCE(f.files, 0) AS files, COALESCE(d.folders, 0) AS folders,
+             COALESCE(f.bytes, 0) AS bytes, f.last_at
+        FROM clients c LEFT JOIN f ON f.client_id = c.id LEFT JOIN d ON d.client_id = c.id
+       WHERE c.status <> 'archived' OR COALESCE(f.files, 0) > 0
+      UNION ALL
+      SELECT NULL, 'General', 'active',
+             COALESCE((SELECT files FROM f WHERE client_id IS NULL), 0),
+             COALESCE((SELECT folders FROM d WHERE client_id IS NULL), 0),
+             COALESCE((SELECT bytes FROM f WHERE client_id IS NULL), 0),
+             (SELECT last_at FROM f WHERE client_id IS NULL)`);
+    return rows.map((r) => ({
+      clientId: r.id, name: r.name, status: r.status, files: r.files, folders: r.folders,
+      bytes: Number(r.bytes), lastAt: r.last_at
+    })).sort((a, b) => (a.clientId === null ? -1 : b.clientId === null ? 1
+      : (new Date(b.lastAt || 0) - new Date(a.lastAt || 0)) || a.name.localeCompare(b.name)));
+  },
+
+  // Every folder of one client (or General), for "Move to" pickers.
+  async foldersOfSpace(clientId) {
+    const { rows } = await query(
+      'SELECT * FROM file_folders WHERE client_id IS NOT DISTINCT FROM $1 ORDER BY LOWER(name)', [clientId]
+    );
+    return rows.map(toFolder);
+  },
+
+  async getFolder(id) {
+    if (!id) return null;
+    const { rows } = await query('SELECT * FROM file_folders WHERE id = $1', [id]);
+    return toFolder(rows[0]) || null;
+  },
+
+  // The folder and the folders above it, top first (for breadcrumbs).
+  async folderPath(id) {
+    const { rows } = await query(`
+      WITH RECURSIVE up AS (
+        SELECT *, 0 AS depth FROM file_folders WHERE id = $1
+        UNION ALL
+        SELECT p.*, up.depth + 1 FROM file_folders p JOIN up ON p.id = up.parent_id WHERE up.depth < 50
+      ) SELECT * FROM up ORDER BY depth DESC`, [id]);
+    return rows.map(toFolder);
+  },
+
+  // Folders and files directly inside one place: a client's top level
+  // (folderId null) or a folder. clientId null is General.
+  async folderContents(clientId, folderId) {
+    const [folders, files] = await Promise.all([
+      query(`
+        SELECT d.*,
+               (SELECT COUNT(*) FROM files x WHERE x.folder_id = d.id)::int AS file_count,
+               (SELECT COUNT(*) FROM file_folders y WHERE y.parent_id = d.id)::int AS folder_count
+          FROM file_folders d
+         WHERE d.client_id IS NOT DISTINCT FROM $1 AND d.parent_id IS NOT DISTINCT FROM $2
+         ORDER BY LOWER(d.name)`, [clientId, folderId]),
+      query(`SELECT ${FILE_SELECT}
+              WHERE f.client_id IS NOT DISTINCT FROM $1 AND f.folder_id IS NOT DISTINCT FROM $2
+              ORDER BY f.uploaded_at DESC`, [clientId, folderId])
+    ]);
+    return { folders: folders.rows.map(toFolder), files: files.rows.map(toFile) };
+  },
+
+  async createFolder({ clientId, parentId, name, createdBy }) {
+    const { rows } = await query(
+      `INSERT INTO file_folders (id, client_id, parent_id, name, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [newId('fld'), clientId || null, parentId || null, name, createdBy]
+    );
+    return toFolder(rows[0]);
+  },
+
+  // A folder with this name already in the same place (any letter case)?
+  async folderNameTaken(clientId, parentId, name, exceptId = null) {
+    const { rowCount } = await query(
+      `SELECT 1 FROM file_folders WHERE client_id IS NOT DISTINCT FROM $1 AND parent_id IS NOT DISTINCT FROM $2
+          AND LOWER(name) = LOWER($3) AND id IS DISTINCT FROM $4`,
+      [clientId, parentId, name, exceptId]
+    );
+    return rowCount > 0;
+  },
+
+  // Whether `folderId` is `ancestorId` or somewhere inside it.
+  async isInsideFolder(folderId, ancestorId) {
+    if (!folderId) return false;
+    const path = await this.folderPath(folderId);
+    return path.some((f) => f.id === ancestorId);
+  },
+
+  async updateFolder(id, { name, parentId }) {
+    const sets = [];
+    const values = [id];
+    if (name !== undefined) { values.push(name); sets.push(`name = $${values.length}`); }
+    if (parentId !== undefined) { values.push(parentId); sets.push(`parent_id = $${values.length}`); }
+    if (!sets.length) return this.getFolder(id);
+    const { rows } = await query(`UPDATE file_folders SET ${sets.join(', ')} WHERE id = $1 RETURNING *`, values);
+    return toFolder(rows[0]) || null;
+  },
+
+  // Removes a folder; its files and subfolders move up into its parent, so
+  // nothing inside is lost.
+  async removeFolder(id) {
+    return withTransaction(async (client) => {
+      const { rows } = await client.query('SELECT * FROM file_folders WHERE id = $1 FOR UPDATE', [id]);
+      if (!rows[0]) return null;
+      const parent = rows[0].parent_id;
+      const moved = (await client.query('UPDATE files SET folder_id = $2 WHERE folder_id = $1', [id, parent])).rowCount;
+      const subfolders = (await client.query('UPDATE file_folders SET parent_id = $2 WHERE parent_id = $1', [id, parent])).rowCount;
+      await client.query('DELETE FROM file_folders WHERE id = $1', [id]);
+      return { folder: toFolder(rows[0]), moved, subfolders };
+    });
+  },
+
   // Rename, re-file under another client, or change the category.
   async updateFile(id, changes) {
-    const map = { name: 'name', clientId: 'client_id', category: 'category' };
+    const map = { name: 'name', clientId: 'client_id', category: 'category', folderId: 'folder_id' };
     const sets = [];
     const values = [];
     for (const [key, col] of Object.entries(map)) {

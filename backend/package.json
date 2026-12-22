@@ -15,7 +15,8 @@
     "migrate": "node scripts/migrate.js",
     "migrate:new": "node-pg-migrate create --migrations-dir migrations",
     "test": "jest --runInBand",
-    "sentry:test": "node scripts/sentry-test.js"
+    "sentry:test": "node scripts/sentry-test.js",
+    "dev:local": "node --watch-path=src --watch-path=app.js scripts/dev-local.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",

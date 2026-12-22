@@ -12,8 +12,15 @@ import OfflineBanner from './components/common/OfflineBanner';
 import TaskCreateModal from './components/tasks/TaskCreateModal';
 
 // Code-split pages for high performance and fast initial load
+// Public site
+const HomePage = lazy(() => import('./marketing/pages/HomePage'));
+const ProblemPage = lazy(() => import('./marketing/pages/ProblemPage'));
+const SolutionPage = lazy(() => import('./marketing/pages/SolutionPage'));
+const GetProductPage = lazy(() => import('./marketing/pages/GetProductPage'));
+const PricingPage = lazy(() => import('./marketing/pages/PricingPage'));
 const LoginPage = lazy(() => import('./pages/auth/LoginPage'));
 const SignupPage = lazy(() => import('./pages/auth/SignupPage'));
+const JoinPage = lazy(() => import('./pages/auth/JoinPage'));
 const OwnerDashboard = lazy(() => import('./pages/owner/OwnerDashboard'));
 const ManagerDashboard = lazy(() => import('./pages/manager/ManagerDashboard'));
 const TasksPage = lazy(() => import('./pages/tasks/TasksPage'));
@@ -24,6 +31,9 @@ const ClientsPage = lazy(() => import('./pages/clients/ClientsPage'));
 const BulkCreatePage = lazy(() => import('./pages/tasks/BulkCreatePage'));
 const ClientDetailPage = lazy(() => import('./pages/clients/ClientDetailPage'));
 const FilesPage = lazy(() => import('./pages/files/FilesPage'));
+const AttendancePage = lazy(() => import('./pages/attendance/AttendancePage'));
+const PayrollPage = lazy(() => import('./pages/payroll/PayrollPage'));
+const FinancePage = lazy(() => import('./pages/finance/FinancePage'));
 const ProjectPage = lazy(() => import('./pages/review/ProjectPage'));
 const ItemPage = lazy(() => import('./pages/review/ItemPage'));
 const ReviewsPage = lazy(() => import('./pages/review/ReviewsPage'));
@@ -146,7 +156,7 @@ function App() {
   return (
     <AuthProvider>
       <NotificationProvider>
-        <BrowserRouter>
+        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <Suspense
             fallback={
               <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F6F3]">
@@ -155,9 +165,17 @@ function App() {
             }
           >
             <Routes>
+              {/* Public site */}
+              <Route path="/" element={<HomePage />} />
+              <Route path="/problem" element={<ProblemPage />} />
+              <Route path="/solution" element={<SolutionPage />} />
+              <Route path="/product" element={<GetProductPage />} />
+              <Route path="/pricing" element={<PricingPage />} />
+
               {/* Public Auth Route */}
               <Route path="/login" element={<LoginPage />} />
               <Route path="/signup" element={<SignupPage />} />
+              <Route path="/join/:token" element={<JoinPage />} />
               {/* Client review links: no account needed */}
               <Route path="/r/:token" element={<ClientReviewPage />} />
 
@@ -224,6 +242,10 @@ function App() {
                   </ProtectedRoute>
                 }
               />
+
+              <Route path="/attendance" element={<ProtectedRoute><AttendancePage /></ProtectedRoute>} />
+              <Route path="/payroll" element={<ProtectedRoute allowedRoles={['owner']}><PayrollPage /></ProtectedRoute>} />
+              <Route path="/finance" element={<ProtectedRoute allowedRoles={['owner']}><FinancePage /></ProtectedRoute>} />
 
               <Route
                 path="/tasks/bulk"

@@ -17,6 +17,7 @@ import {
 import BrandMark from './BrandMark';
 import Avatar from './Avatar';
 import { formatRelativeTime } from '../../utils/formatters';
+import { roleLabel } from '../../utils/roles';
 
 export const Header = () => {
   const { user, logout, isOwner, isManager, isEmployee } = useAuth();
@@ -83,6 +84,9 @@ export const Header = () => {
     if (path.includes('/files')) return { section: 'Workspace', page: 'Files' };
     if (path.includes('/review')) return { section: 'Workspace', page: 'Reviews' };
     if (path.includes('/team')) return { section: 'Management', page: 'Team Directory' };
+    if (path.includes('/attendance')) return { section: 'Workspace', page: 'Attendance' };
+    if (path.includes('/payroll')) return { section: 'Management', page: 'Payroll' };
+    if (path.includes('/finance')) return { section: 'Management', page: 'Money' };
     if (path.includes('/notifications')) return { section: 'System', page: 'Notifications' };
     if (path.includes('/profile')) return { section: 'System', page: 'User Profile' };
     return { section: 'Workspace', page: 'Dashboard' };
@@ -227,7 +231,7 @@ export const Header = () => {
               <Avatar name={user?.name} src={user?.avatarUrl} size={26} />
               <div className="hidden sm:block lg:hidden text-left">
                 <span className="text-[12px] font-semibold text-[#17140F] leading-none block">{user?.name}</span>
-                <span className="text-[10px] text-[#6F6758] uppercase tracking-wide font-medium">{user?.role}</span>
+                <span className="text-[10px] text-[#6F6758] uppercase tracking-wide font-medium">{roleLabel(user?.role)}</span>
               </div>
               <ChevronDown className="w-3.5 h-3.5 text-[#6F6758]" />
             </button>

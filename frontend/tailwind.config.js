@@ -22,6 +22,9 @@ export default {
         ink: { DEFAULT: '#17140F', 2: '#2A251D', 3: '#3D372D' },
         paper: { DEFAULT: '#FFFFFF', 2: '#F4F2EE' },
         card: '#FFFFFF',
+        // Marketing site: the dark edit suite and the one 'approved' green.
+        suite: { DEFAULT: '#100E0B', 2: '#1C1914', 3: '#2A261F' },
+        go: { DEFAULT: '#1F8A5B', soft: '#DDF1E6' },
         line: { DEFAULT: '#E3DCCD', strong: '#D2CABA' },
         mute: '#6F6758',
         faint: '#A29A89',

@@ -5,17 +5,12 @@ const { authenticateToken, requireRole } = require('../middleware/auth');
 // All task routes require authentication
 router.use(authenticateToken);
 
-// Whether a user may act on a task. Mirrors the scoping used for task lists:
-// owners see everything, employees only their own tasks, and managers tasks
-// they manage, created, or that are assigned to someone they manage.
+// Whether a user may act on a task. Owners and Project Leaders (stored as the
+// 'manager' role) run the work, so they can open every task; team members
+// (employees) only the tasks assigned to them.
 const canAccessTask = async (user, task) => {
-  if (user.role === 'owner') return true;
+  if (user.role === 'owner' || user.role === 'manager') return true;
   if (user.role === 'employee') return task.assignedTo === user.id;
-  if (user.role === 'manager') {
-    if (task.managerId === user.id || task.createdBy === user.id) return true;
-    const assignee = task.assignedTo ? await db.getUserById(task.assignedTo) : null;
-    return !!assignee && assignee.managerId === user.id;
-  }
   return false;
 };
 
@@ -293,15 +288,11 @@ router.patch('/:id', requireRole(['owner', 'manager']), async (req, res) => {
   });
 });
 
-// DELETE /api/tasks/:id (Owner & creator manager only)
+// DELETE /api/tasks/:id (Owner and Project Leaders)
 router.delete('/:id', requireRole(['owner', 'manager']), async (req, res) => {
   const task = await db.getTaskById(req.params.id);
   if (!task) {
     return res.status(404).json({ success: false, message: 'Task not found.' });
-  }
-
-  if (req.user.role === 'manager' && task.createdBy !== req.user.id && task.managerId !== req.user.id) {
-    return res.status(403).json({ success: false, message: 'You can only delete tasks created by you.' });
   }
 
   // Review videos live in the Reviews workspace on their own; deleting the

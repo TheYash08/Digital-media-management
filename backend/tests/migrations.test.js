@@ -33,15 +33,19 @@ test('the baseline applies on a database that already has the tables, and keeps 
     await client.query(fs.readFileSync(path.join(__dirname, '..', 'migrations', 'sql', '0001_baseline.sql'), 'utf8'));
     await client.query("INSERT INTO users (id, name, email, password_hash, role) VALUES ('u1', 'Kept', 'kept@example.test', 'x', 'owner')");
 
+    // Every migration runs once, in order, starting with the baseline.
+    const all = fs.readdirSync(path.join(__dirname, '..', 'migrations'))
+      .filter((f) => f.endsWith('.js')).map((f) => f.replace(/\.js$/, '')).sort();
     const first = await run(client);
-    expect(first.map((m) => m.name)).toEqual(['1797600000000_baseline']);
+    expect(first.map((m) => m.name)).toEqual(all);
+    expect(all[0]).toBe('1797600000000_baseline');
     const again = await run(client);
     expect(again).toEqual([]); // recorded, so it doesn't run twice
 
     const { rows } = await client.query("SELECT name FROM users WHERE id = 'u1'");
     expect(rows[0].name).toBe('Kept');
     const history = await client.query('SELECT name FROM pgmigrations');
-    expect(history.rows.map((r) => r.name)).toEqual(['1797600000000_baseline']);
+    expect(history.rows.map((r) => r.name)).toEqual(all);
   } finally {
     await client.end();
   }

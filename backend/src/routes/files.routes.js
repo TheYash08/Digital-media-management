@@ -78,16 +78,20 @@ const canUseTask = async (user, task) => {
   return !!assignee && assignee.managerId === user.id;
 };
 
-const canSeeFile = async (user, file) =>
-  user.role !== 'employee' || (await db.canEmployeeSeeFile(file.id, user.id));
+// Everyone in the agency shares one library, so every member may open every
+// file. (Kept as a function so per-agency checks slot in with workspaces.)
+const canSeeFile = async () => true;
 
-// Owners can change or remove any file; others only what they added.
-const canEditFile = (user, file) => user.role === 'owner' || file.uploadedBy === user.id;
+// Owners and Project Leaders change or remove any file; others what they added.
+const isLead = (user) => user.role === 'owner' || user.role === 'manager';
+const canEditFile = (user, file) => isLead(user) || file.uploadedBy === user.id;
+const canEditFolder = (user, folder) => isLead(user) || folder.createdBy === user.id;
 
-// Works out where a new file goes from ?clientId / ?taskId (or the JSON body).
-// Employees may only add files to their own tasks.
-const resolvePlacement = async (user, { clientId, taskId, category }) => {
-  const placement = { clientId: clientId || null, taskId: taskId || null, category: category || 'other' };
+// Works out where a new file goes from ?clientId / ?folderId / ?taskId (or the
+// JSON body). A folder decides the client; a task's files go to the top of
+// the task's client. Only people on a task may add files to it.
+const resolvePlacement = async (user, { clientId, folderId, taskId, category }) => {
+  const placement = { clientId: clientId || null, folderId: null, taskId: taskId || null, category: category || 'other' };
   if (!CATEGORIES.includes(placement.category)) {
     return { error: [400, `Category must be one of: ${CATEGORIES.join(', ')}.`] };
   }
@@ -96,13 +100,18 @@ const resolvePlacement = async (user, { clientId, taskId, category }) => {
     if (!task) return { error: [400, 'That task does not exist.'] };
     if (!(await canUseTask(user, task))) return { error: [403, 'You do not have access to this task.'] };
     placement.clientId = task.clientId || null; // a task's files belong to the task's client
-  } else if (user.role === 'employee') {
-    return { error: [403, 'Add files from one of your tasks.'] };
+  } else if (folderId) {
+    const folder = await db.getFolder(folderId);
+    if (!folder) return { error: [400, 'That folder does not exist.'] };
+    placement.folderId = folder.id;
+    placement.clientId = folder.clientId;
   } else if (placement.clientId && !(await db.getClientById(placement.clientId))) {
     return { error: [400, 'That client does not exist.'] };
   }
   return { placement };
 };
+
+const cleanFolderName = (value) => cleanName(value, '').slice(0, 120);
 
 const newFileId = () => `file_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
 
@@ -115,7 +124,135 @@ router.get('/status', (req, res) => {
   });
 });
 
-// POST /api/files?clientId=&taskId=&category=
+// ---------- Client cards and folders ----------
+
+// GET /api/files/spaces: one card per client, plus General (no client).
+router.get('/spaces', async (req, res) => {
+  const spaces = await db.fileSpaces();
+  return res.json({ success: true, spaces });
+});
+
+// GET /api/files/browse?clientId=<id|none>&folderId=
+// What's in one place: its folders (with counts) and files, plus the path
+// from the client down to it for breadcrumbs.
+router.get('/browse', async (req, res) => {
+  const rawClient = req.query.clientId;
+  let clientId = !rawClient || rawClient === 'none' ? null : String(rawClient);
+  let folder = null;
+  if (req.query.folderId) {
+    folder = await db.getFolder(String(req.query.folderId));
+    if (!folder) return res.status(404).json({ success: false, message: 'That folder no longer exists.' });
+    clientId = folder.clientId;
+  }
+  let client = null;
+  if (clientId) {
+    client = await db.getClientById(clientId);
+    if (!client) return res.status(404).json({ success: false, message: 'That client no longer exists.' });
+  }
+  const [contents, path] = await Promise.all([
+    db.folderContents(clientId, folder ? folder.id : null),
+    folder ? db.folderPath(folder.id) : []
+  ]);
+  return res.json({
+    success: true,
+    space: { clientId, name: client ? client.name : 'General' },
+    folder: folder ? publicFolder(folder, req.user) : null,
+    path: path.map((d) => ({ id: d.id, name: d.name })),
+    folders: contents.folders.map((d) => publicFolder(d, req.user)),
+    files: contents.files.map((f) => publicFile(f, req.user))
+  });
+});
+
+// GET /api/files/tree?clientId=<id|none>: all of a client's folders (flat; use parentId).
+router.get('/tree', async (req, res) => {
+  const raw = req.query.clientId;
+  const clientId = !raw || raw === 'none' ? null : String(raw);
+  const folders = await db.foldersOfSpace(clientId);
+  return res.json({ success: true, folders: folders.map((d) => publicFolder(d, req.user)) });
+});
+
+// POST /api/files/folders  { name, clientId?, parentId? }
+// Anyone in the agency can make folders.
+router.post('/folders', async (req, res) => {
+  const body = req.body || {};
+  const name = cleanFolderName(body.name);
+  if (!name) return res.status(400).json({ success: false, message: 'Give the folder a name.' });
+
+  let clientId = body.clientId && body.clientId !== 'none' ? String(body.clientId) : null;
+  let parentId = null;
+  if (body.parentId) {
+    const parent = await db.getFolder(String(body.parentId));
+    if (!parent) return res.status(400).json({ success: false, message: 'The folder to put it in no longer exists.' });
+    parentId = parent.id;
+    clientId = parent.clientId;
+    const depth = (await db.folderPath(parent.id)).length;
+    if (depth >= 10) return res.status(400).json({ success: false, message: 'Folders can go 10 levels deep.' });
+  } else if (clientId && !(await db.getClientById(clientId))) {
+    return res.status(400).json({ success: false, message: 'That client does not exist.' });
+  }
+  if (await db.folderNameTaken(clientId, parentId, name)) {
+    return res.status(409).json({ success: false, message: `There is already a folder called "${name}" here.` });
+  }
+  const folder = await db.createFolder({ clientId, parentId, name, createdBy: req.user.id });
+  return res.status(201).json({ success: true, message: `${name} created.`, folder: publicFolder({ ...folder, fileCount: 0, folderCount: 0 }, req.user) });
+});
+
+// PATCH /api/files/folders/:id  { name?, parentId? }  (rename, or move inside the same client)
+router.patch('/folders/:id', async (req, res) => {
+  const folder = await db.getFolder(req.params.id);
+  if (!folder) return res.status(404).json({ success: false, message: 'Folder not found.' });
+  if (!canEditFolder(req.user, folder)) {
+    return res.status(403).json({ success: false, message: 'Only the owner, a Project Leader or whoever made this folder can change it.' });
+  }
+  const body = req.body || {};
+  const changes = {};
+  if (body.name !== undefined) {
+    const name = cleanFolderName(body.name);
+    if (!name) return res.status(400).json({ success: false, message: 'Give the folder a name.' });
+    changes.name = name;
+  }
+  if (body.parentId !== undefined) {
+    const parentId = body.parentId || null;
+    if (parentId) {
+      const parent = await db.getFolder(parentId);
+      if (!parent) return res.status(400).json({ success: false, message: 'The folder to move it into no longer exists.' });
+      if (parent.clientId !== folder.clientId) {
+        return res.status(400).json({ success: false, message: 'Folders move within the same client.' });
+      }
+      if (await db.isInsideFolder(parent.id, folder.id)) {
+        return res.status(400).json({ success: false, message: "A folder can't go inside itself." });
+      }
+    }
+    changes.parentId = parentId;
+  }
+  const name = changes.name ?? folder.name;
+  const parentId = changes.parentId !== undefined ? changes.parentId : folder.parentId;
+  if (await db.folderNameTaken(folder.clientId, parentId, name, folder.id)) {
+    return res.status(409).json({ success: false, message: `There is already a folder called "${name}" there.` });
+  }
+  const updated = await db.updateFolder(folder.id, changes);
+  return res.json({ success: true, message: 'Folder updated.', folder: publicFolder(updated, req.user) });
+});
+
+// DELETE /api/files/folders/:id: the folder goes; what was in it moves up a level.
+router.delete('/folders/:id', async (req, res) => {
+  const folder = await db.getFolder(req.params.id);
+  if (!folder) return res.status(404).json({ success: false, message: 'Folder not found.' });
+  if (!canEditFolder(req.user, folder)) {
+    return res.status(403).json({ success: false, message: 'Only the owner, a Project Leader or whoever made this folder can delete it.' });
+  }
+  const result = await db.removeFolder(folder.id);
+  if (!result) return res.status(404).json({ success: false, message: 'Folder not found.' });
+  const kept = result.moved + result.subfolders;
+  return res.json({
+    success: true,
+    message: kept ? `${folder.name} removed. What was in it moved up one level.` : `${folder.name} removed.`,
+    moved: result.moved,
+    subfolders: result.subfolders
+  });
+});
+
+// POST /api/files?clientId=&folderId=&taskId=&category=
 // Body: the raw file bytes. File name in X-File-Name (URI-encoded).
 router.post('/', express.raw({ type: () => true, limit: MAX_BYTES }), async (req, res) => {
   const buffer = req.body;
@@ -231,18 +368,31 @@ router.patch('/:id', async (req, res) => {
     }
     changes.category = body.category;
   }
-  if (body.clientId !== undefined) {
-    const clientId = body.clientId || null;
-    if (file.taskId && clientId !== file.clientId) {
-      return res.status(400).json({ success: false, message: "This file belongs to a task, so it stays with that task's client." });
+  // Moving: into a folder (which decides the client), or to the top of a client.
+  if (body.folderId !== undefined || body.clientId !== undefined) {
+    let clientId = body.clientId !== undefined ? body.clientId || null : file.clientId;
+    let folderId = null;
+    if (body.folderId) {
+      const folder = await db.getFolder(body.folderId);
+      if (!folder) return res.status(400).json({ success: false, message: 'That folder does not exist.' });
+      folderId = folder.id;
+      clientId = folder.clientId;
+    } else if (body.folderId === undefined && clientId === file.clientId) {
+      folderId = file.folderId; // only the name or category changed
     }
-    if (req.user.role === 'employee') {
-      return res.status(403).json({ success: false, message: 'Only the owner or a manager can move files between clients.' });
-    }
-    if (clientId && !(await db.getClientById(clientId))) {
-      return res.status(400).json({ success: false, message: 'That client does not exist.' });
+    if (clientId !== file.clientId) {
+      if (file.taskId) {
+        return res.status(400).json({ success: false, message: "This file belongs to a task, so it stays with that task's client." });
+      }
+      if (!isLead(req.user)) {
+        return res.status(403).json({ success: false, message: 'Only the owner or a Project Leader can move files between clients.' });
+      }
+      if (clientId && !(await db.getClientById(clientId))) {
+        return res.status(400).json({ success: false, message: 'That client does not exist.' });
+      }
     }
     changes.clientId = clientId;
+    changes.folderId = folderId;
   }
 
   const updated = await db.updateFile(file.id, changes);
@@ -270,6 +420,7 @@ const publicFile = (f, user = null) => ({
   clientName: f.clientName,
   taskId: f.taskId,
   taskTitle: f.taskTitle,
+  folderId: f.folderId,
   category: f.category,
   name: f.name,
   size: f.size,
@@ -280,5 +431,7 @@ const publicFile = (f, user = null) => ({
   url: f.kind === 'link' ? f.linkUrl : `/api/files/${f.id}`,
   canEdit: user ? canEditFile(user, f) : undefined
 });
+
+const publicFolder = (d, user) => ({ ...d, canEdit: canEditFolder(user, d) });
 
 module.exports = router;

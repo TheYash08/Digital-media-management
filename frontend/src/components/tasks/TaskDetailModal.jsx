@@ -37,6 +37,7 @@ import AddFilesModal from '../files/AddFilesModal';
 import FilePreviewModal from '../files/FilePreviewModal';
 import { FileTile, previewType, linkProvider } from '../files/fileUtils';
 import { format, isPast, isToday } from 'date-fns';
+import { roleLabel } from '../../utils/roles';
 
 export const TaskDetailModal = ({ 
   isOpen, 
@@ -104,7 +105,7 @@ export const TaskDetailModal = ({
   const isAssignedEmployee = user?.id === task.assignedTo;
   const canManage = isOwner || isManager;
   // Mirrors the server rule: owners delete any task, managers the ones they created or manage.
-  const canDelete = !!onTaskDeleted && (isOwner || (isManager && (task.createdBy === user?.id || task.managerId === user?.id)));
+  const canDelete = !!onTaskDeleted && (isOwner || isManager);
   const dept = DEPARTMENTS[task.type] || { label: 'General Task' };
 
   const isOverdue = task.deadline && isPast(new Date(task.deadline)) && !isToday(new Date(task.deadline)) && task.status !== 'finished';
@@ -131,7 +132,7 @@ export const TaskDetailModal = ({
     try {
       const res = await taskService.submitTask(task.id, submissionNote);
       if (res.success) {
-        showToast('Work submitted for manager review', 'success');
+        showToast('Work submitted for review', 'success');
         setShowSubmitPrompt(false);
         setSubmissionNote('');
         onTaskUpdated(res.task);
@@ -351,7 +352,7 @@ export const TaskDetailModal = ({
                             }`}
                           >
                             <div className="flex items-center justify-between text-[11px] mb-1">
-                              <span className="font-semibold">{com.userName} <span className="text-[#6F6758] font-normal">({com.userRole})</span></span>
+                              <span className="font-semibold">{com.userName} <span className="text-[#6F6758] font-normal">({roleLabel(com.userRole)})</span></span>
                               <span className="text-[10px] text-[#6F6758]">{com.createdAt ? format(new Date(com.createdAt), 'dd MMM, HH:mm') : ''}</span>
                             </div>
                             <p className="leading-relaxed whitespace-pre-wrap">{com.content}</p>
@@ -499,7 +500,7 @@ export const TaskDetailModal = ({
                 <div className="p-3 bg-[#F0EADF]/50 border border-brand-light rounded-md space-y-2 text-xs">
                   <h5 className="font-semibold text-brand-dark flex items-center gap-1.5">
                     <Send className="w-3.5 h-3.5" />
-                    Submit work for Manager Review
+                    Submit work for review
                   </h5>
                   <textarea
                     rows={2}
@@ -562,7 +563,7 @@ export const TaskDetailModal = ({
                 </div>
 
                 <div className="pt-2">
-                  <span className="text-[#6F6758] text-[11px] block mb-1">Assigned Manager</span>
+                  <span className="text-[#6F6758] text-[11px] block mb-1">Project Leader</span>
                   <div className="flex items-center gap-1.5 font-medium text-[#17140F]">
                     <ShieldCheck className="w-3.5 h-3.5 text-brand-dark" />
                     <span>{manager?.name || 'Not set'}</span>
@@ -638,7 +639,7 @@ export const TaskDetailModal = ({
 
                   {task.status === 'shared_for_approval' && (
                     <span className="text-xs text-amber-800 bg-amber-50 px-2.5 py-1 rounded border border-amber-200">
-                      Pending Manager Review
+                      Waiting for review
                     </span>
                   )}
 

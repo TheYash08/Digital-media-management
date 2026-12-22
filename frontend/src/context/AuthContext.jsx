@@ -20,10 +20,10 @@ export const DEMO_ACCOUNTS = [
     role: 'manager',
     name: 'Amit Verma',
     email: 'amit.manager@obsidianmedia.test',
-    title: 'Lead Post-Production Manager',
+    title: 'Post-Production Project Leader',
     department: 'Video Production',
     avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
-    badge: 'Manager Demo',
+    badge: 'Project Leader Demo',
     defaultPass: 'password123'
   },
   {
@@ -125,14 +125,9 @@ export const AuthProvider = ({ children }) => {
     };
   }, []);
 
-  const login = async (identifier, password = 'password123', role = '') => {
+  const login = async (identifier, password) => {
     try {
-      const res = await api.post('/auth/login', { 
-        id: identifier, 
-        email: identifier, 
-        password, 
-        role 
-      });
+      const res = await api.post('/auth/login', { id: identifier, email: identifier, password });
       if (res.success && res.token) {
         setStoredToken(res.token);
         setToken(res.token);
@@ -142,6 +137,20 @@ export const AuthProvider = ({ children }) => {
       throw new Error(res.message || 'Login failed');
     } catch (err) {
       return { success: false, message: err.message || 'Login failed' };
+    }
+  };
+
+  // Other devices are signed out; this one gets a fresh token.
+  const changePassword = async (currentPassword, newPassword) => {
+    try {
+      const res = await api.post('/auth/change-password', { currentPassword, newPassword });
+      if (res.token) {
+        setStoredToken(res.token);
+        setToken(res.token);
+      }
+      return { success: true, message: res.message };
+    } catch (err) {
+      return { success: false, message: err.message || 'Could not change your password.' };
     }
   };
 
@@ -160,6 +169,35 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  // Joining a team from an invite link signs the new member straight in.
+  const acceptInvite = async (inviteToken, data) => {
+    try {
+      const res = await api.post(`/invites/accept/${encodeURIComponent(inviteToken)}`, data);
+      if (res.success && res.token) {
+        setStoredToken(res.token);
+        setToken(res.token);
+        setUser(res.user);
+        return { success: true, user: res.user };
+      }
+      throw new Error(res.message || 'Could not join the team');
+    } catch (err) {
+      return { success: false, message: err.message || 'Could not join the team' };
+    }
+  };
+
+  const updateProfile = async (data) => {
+    try {
+      const res = await api.patch('/auth/me', data);
+      if (res.success) {
+        setUser(res.user);
+        return { success: true, message: res.message, user: res.user };
+      }
+      throw new Error(res.message || 'Could not save your profile');
+    } catch (err) {
+      return { success: false, message: err.message || 'Could not save your profile' };
+    }
+  };
+
   const logout = () => {
     setStoredToken(null);
     setToken(null);
@@ -174,6 +212,9 @@ export const AuthProvider = ({ children }) => {
     sessionError,
     login,
     signup,
+    acceptInvite,
+    updateProfile,
+    changePassword,
     logout,
     isOwner: user?.role === 'owner',
     isManager: user?.role === 'manager',

@@ -41,7 +41,7 @@ export const TaskFilters = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by title or brief…"
+            placeholder="Search by title, brief, assignee or client…"
             aria-label="Search tasks"
             className="w-full text-[12.5px] pl-8 pr-8 py-[7px] bg-card border border-line rounded-lg focus:outline-none focus:border-ink/50 text-ink placeholder:text-faint"
           />

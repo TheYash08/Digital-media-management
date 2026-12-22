@@ -1,16 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import userService from '../../services/userService';
+import userService, { inviteService, inviteLink } from '../../services/userService';
 import { 
   Users, 
   ArrowRight,
   ShieldCheck,
   Search,
   UserPlus,
-  UserMinus
+  Trash2,
+  Link2,
+  X
 } from 'lucide-react';
-import { AddMemberModal, RemoveMemberModal } from '../../components/team/AddMemberModal';
+import { AddMemberModal, RemoveMemberModal, InviteLinkBox } from '../../components/team/AddMemberModal';
+import { useNotifications } from '../../context/NotificationContext';
+
+const inviteRoleLabel = (i) => (i.role === 'manager' ? 'Manager' : (i.title || 'Editor / designer'));
+const daysLeft = (iso) => Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000));
 
 export const TeamPage = () => {
   const { user, isOwner } = useAuth();
@@ -21,8 +27,42 @@ export const TeamPage = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [memberToRemove, setMemberToRemove] = useState(null);
+  const [invites, setInvites] = useState([]);
+  const [renewed, setRenewed] = useState(null); // { name, link } after "New link"
+  const { showToast } = useNotifications();
+
+  const loadInvites = async () => {
+    if (!isOwner) return;
+    try {
+      const res = await inviteService.list();
+      if (res.success) setInvites(res.invites);
+    } catch (err) {
+      console.error('Failed to load invites:', err);
+    }
+  };
+
+  const renewInvite = async (invite) => {
+    try {
+      const res = await inviteService.renew(invite.id);
+      setRenewed({ name: res.invite.name, link: inviteLink(res.token) });
+      loadInvites();
+    } catch (err) {
+      showToast(err.message || 'Could not make a new link', 'error');
+    }
+  };
+
+  const cancelInvite = async (invite) => {
+    try {
+      const res = await inviteService.cancel(invite.id);
+      showToast(res.message || 'Invite cancelled', 'success');
+      loadInvites();
+    } catch (err) {
+      showToast(err.message || 'Could not cancel the invite', 'error');
+    }
+  };
 
   const loadTeam = async () => {
+    loadInvites();
     try {
       const res = await userService.getTeam();
       if (res.success) setTeamData(res);
@@ -50,7 +90,7 @@ export const TeamPage = () => {
   const { owners, managers, employees } = teamData;
   const allMembers = [
     ...(owners || []).map(o => ({ ...o, category: 'Leadership', roleLabel: 'Agency Owner' })),
-    ...(managers || []).map(m => ({ ...m, category: 'Management', roleLabel: 'Lead Manager' })),
+    ...(managers || []).map(m => ({ ...m, category: 'Management', roleLabel: 'Project Leader' })),
     ...(employees || []).map(e => ({ ...e, category: 'Creative Unit', roleLabel: e.title || e.department }))
   ];
 
@@ -95,6 +135,49 @@ export const TeamPage = () => {
         </div>
       </div>
 
+      {/* Invites waiting to be accepted */}
+      {isOwner && invites.length > 0 && (
+        <div className="bg-card rounded-xl border border-line overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-[#E3DCCD] bg-[#F7F6F3] flex items-center gap-2">
+            <Link2 className="w-3.5 h-3.5 text-[#6F6758]" />
+            <span className="text-xs font-semibold text-[#17140F]">Invited, not joined yet</span>
+            <span className="text-[11px] text-[#6F6758]">({invites.length})</span>
+          </div>
+          <ul className="divide-y divide-[#E3DCCD]">
+            {invites.map((inv) => (
+              <li key={inv.id} className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-semibold text-[#17140F] truncate">{inv.name}</div>
+                  <div className="text-[11px] text-[#6F6758] truncate">
+                    {inv.email} · {inviteRoleLabel(inv)} ·{' '}
+                    {inv.expired
+                      ? <span className="text-amber-800">link expired</span>
+                      : `link works ${daysLeft(inv.expiresAt)} more day${daysLeft(inv.expiresAt) === 1 ? '' : 's'}`}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <button
+                    onClick={() => renewInvite(inv)}
+                    className="px-2.5 py-1 text-xs font-medium text-brand-dark bg-[#F0EADF] hover:bg-brand-light/30 rounded transition inline-flex items-center gap-1"
+                  >
+                    <Link2 className="w-3 h-3" />
+                    <span>New link</span>
+                  </button>
+                  <button
+                    onClick={() => cancelInvite(inv)}
+                    aria-label={`Cancel invite for ${inv.name}`}
+                    className="px-2 py-1 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded transition inline-flex items-center gap-1"
+                  >
+                    <X className="w-3 h-3" />
+                    <span>Cancel</span>
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Filter and Search Bar */}
       <div className="bg-card p-3 rounded-xl border border-line flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 text-xs">
         <div className="relative flex-1 max-w-sm">
@@ -113,7 +196,7 @@ export const TeamPage = () => {
             { id: 'all', label: 'All' },
             { id: 'leadership', label: 'Leadership' },
             // A small agency run by the owner has no managers, so the filter would always be empty.
-            ...((managers || []).length ? [{ id: 'management', label: 'Managers' }] : []),
+            ...((managers || []).length ? [{ id: 'management', label: 'Project Leaders' }] : []),
             { id: 'video_editing', label: 'Video Editors' },
             { id: 'graphic_design', label: 'Designers' },
             { id: 'motion_graphics', label: 'Motion Artists' }
@@ -141,14 +224,11 @@ export const TeamPage = () => {
               <tr>
                 <th className="py-2.5 px-4 font-semibold">Name</th>
                 <th className="py-2.5 px-3 font-semibold">Role</th>
-                <th className="py-2.5 px-3 font-semibold text-center">Active Tasks</th>
                 <th className="py-2.5 px-4 text-right font-semibold">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E3DCCD]">
               {filteredMembers.map((member) => {
-                const activeCount = member.taskStats?.active ?? (member.role === 'manager' ? 5 : 0);
-
                 return (
                   <tr
                     key={member.id}
@@ -178,14 +258,6 @@ export const TeamPage = () => {
                       <span className="font-medium text-[#17140F]">{member.title || member.roleLabel}</span>
                     </td>
 
-                    <td className="py-3 px-3 whitespace-nowrap text-center">
-                      <span className={`inline-block px-2 py-0.5 rounded text-xs font-semibold ${
-                        activeCount > 6 ? 'bg-amber-50 text-amber-800' : 'bg-gray-100 text-[#17140F]'
-                      }`}>
-                        {activeCount}
-                      </span>
-                    </td>
-
                     <td className="py-3 px-4 whitespace-nowrap text-right">
                       <div className="inline-flex items-center gap-1.5">
                         {member.role === 'employee' ? (
@@ -206,10 +278,9 @@ export const TeamPage = () => {
                             onClick={() => setMemberToRemove(member)}
                             title={`Remove ${member.name}`}
                             aria-label={`Remove ${member.name}`}
-                            className="px-2 py-1 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded transition inline-flex items-center gap-1"
+                            className="p-1.5 text-red-600 hover:text-red-700 hover:bg-red-50 rounded transition inline-flex items-center"
                           >
-                            <UserMinus className="w-3 h-3" />
-                            <span>Remove</span>
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
                           </button>
                         )}
                       </div>
@@ -226,9 +297,25 @@ export const TeamPage = () => {
         <AddMemberModal
           managers={managers || []}
           owners={owners || []}
+          allowManagers={user?.accountType !== 'freelancer'}
           onClose={() => setShowAddModal(false)}
-          onAdded={loadTeam}
+          onAdded={loadInvites}
         />
+      )}
+
+      {renewed && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-ink/40 backdrop-blur-[2px]">
+          <div className="bg-card rounded-2xl max-w-lg w-full p-5 border border-[#E3DCCD] shadow-lg space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[#E3DCCD]">
+              <h3 className="text-sm font-bold text-[#17140F]">New invite link</h3>
+              <button onClick={() => setRenewed(null)} aria-label="Close" className="p-1 rounded text-[#6F6758] hover:text-[#17140F] hover:bg-gray-100">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <InviteLinkBox name={renewed.name} link={renewed.link} />
+            <p className="text-[11px] text-[#6F6758]">The previous link for {renewed.name} no longer works.</p>
+          </div>
+        </div>
       )}
 
       {memberToRemove && (

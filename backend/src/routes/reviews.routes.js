@@ -414,7 +414,7 @@ team.get('/projects', async (req, res) => {
 });
 
 team.post('/projects', async (req, res) => {
-  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can create projects.');
+  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a Project Leader can create projects.');
   const name = cleanName(req.body?.name);
   if (!name) return fail(res, 400, 'Give the project a name.');
   const client = await readClientId(req.body?.clientId);
@@ -426,7 +426,7 @@ team.post('/projects', async (req, res) => {
 team.patch('/projects/:id', async (req, res) => {
   const project = await loadProject(req, res);
   if (!project) return;
-  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can change a project.');
+  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a Project Leader can change a project.');
   const name = req.body?.name !== undefined ? cleanName(req.body.name) : undefined;
   if (name === '') return fail(res, 400, 'The project needs a name.');
   const client = await readClientId(req.body?.clientId);
@@ -504,7 +504,7 @@ team.post('/projects/:id/folders', async (req, res) => {
 team.patch('/folders/:id', async (req, res) => {
   const folder = await loadFolder(req, res);
   if (!folder) return;
-  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can rename or move folders.');
+  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a Project Leader can rename or move folders.');
   const name = req.body?.name !== undefined ? cleanName(req.body.name, 80) : undefined;
   if (name === '') return fail(res, 400, 'The folder needs a name.');
   let parentId;
@@ -526,7 +526,7 @@ team.patch('/folders/:id', async (req, res) => {
 team.delete('/folders/:id', async (req, res) => {
   const folder = await loadFolder(req, res);
   if (!folder) return;
-  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can delete folders.');
+  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a Project Leader can delete folders.');
   const assets = await reviewDb.assetsUnder({ folderIds: await reviewDb.folderTreeIds(folder.id) });
   await reviewDb.deleteFolder(folder.id);
   await liveProject(folder.projectId, 'folder');
@@ -584,7 +584,7 @@ team.patch('/items/:id', async (req, res) => {
   }
   const manage = isLead(req.user) || item.createdBy === req.user.id;
   if (b.name !== undefined || b.folderId !== undefined || b.taskId !== undefined) {
-    if (!manage) return fail(res, 403, 'Only the owner, a manager or whoever added this video can change it.');
+    if (!manage) return fail(res, 403, 'Only the owner, a Project Leader or whoever added this video can change it.');
   }
   if (b.name !== undefined) {
     fields.name = cleanName(b.name);
@@ -815,7 +815,7 @@ team.delete('/comments/:id', async (req, res) => {
 
 // ---------- Share links (one video, a folder or a whole project) ----------
 team.post('/links', async (req, res) => {
-  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can share with the client.');
+  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a Project Leader can share with the client.');
   const b = req.body || {};
   const target = {};
   if (b.itemId) {
@@ -852,7 +852,7 @@ team.post('/links', async (req, res) => {
 });
 
 team.delete('/links/:id', async (req, res) => {
-  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a manager can turn off links.');
+  if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a Project Leader can turn off links.');
   const link = await reviewDb.getLink(req.params.id);
   if (!link) return fail(res, 404, 'Link not found.');
   await reviewDb.revokeLink(link.id);

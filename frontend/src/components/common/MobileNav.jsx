@@ -9,7 +9,8 @@ import {
   Bell, 
   Plus,
   Building2,
-  FolderOpen
+  FolderOpen,
+  CalendarCheck
 } from 'lucide-react';
 
 export const MobileNav = ({ onOpenCreateTask }) => {
@@ -88,6 +89,18 @@ export const MobileNav = ({ onOpenCreateTask }) => {
       >
         <FolderOpen className="w-4 h-4" />
         <span>Files</span>
+      </NavLink>
+
+      <NavLink
+        to="/attendance"
+        className={({ isActive }) =>
+          `flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
+            isActive ? 'text-brand-dark font-semibold' : 'text-[#6F6758]'
+          }`
+        }
+      >
+        <CalendarCheck className="w-4 h-4" />
+        <span>Attendance</span>
       </NavLink>
 
       <NavLink
