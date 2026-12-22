@@ -386,6 +386,13 @@ describe('Other protections', () => {
     expect((await demo.patch('/api/auth/me').send({ email: unique('mine') })).status).toBe(403);
   });
 
+  test('a file missing from storage says so instead of failing', async () => {
+    const up = ok(await a.post('/api/files').set('X-File-Name', 'lost.txt').set('Content-Type', 'text/plain').send('x')).file.id;
+    const { rows } = await pool.query('SELECT storage_key FROM files WHERE id = $1', [up]);
+    require('fs').unlinkSync(require('path').join(__dirname, '..', 'uploads', rows[0].storage_key));
+    expect((await a.get(`/api/files/${up}`)).status).toBe(404);
+  });
+
   test('odd input gets a clear answer, not a server error', async () => {
     expect((await a.get('/api/tasks?search[]=x&search[]=y&status=a&status=b')).status).toBe(200);
     expect((await a.post(`/api/tasks/${made.task}/comments`).send({ content: { a: 1 } })).status).toBe(400);

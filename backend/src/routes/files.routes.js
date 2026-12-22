@@ -325,7 +325,14 @@ router.get('/:id', async (req, res) => {
   }
   if (file.kind === 'link') return res.json({ success: true, url: file.linkUrl });
 
-  const buffer = await storage.read({ key: file.storageKey, url: file.storageUrl });
+  let buffer;
+  try {
+    buffer = await storage.read({ key: file.storageKey, url: file.storageUrl });
+  } catch (err) {
+    // Added on a computer that keeps files on its own disk, or gone from storage.
+    if (err.code !== 'ENOENT') throw err;
+    return res.status(404).json({ success: false, message: `${file.name} isn’t in this server’s storage. Upload it again.` });
+  }
   const type = typeOf(file);
   const inline = req.query.download ? false : !!type?.inline;
   const asciiName = file.name.replace(/[^\w.\- ]+/g, '_');
