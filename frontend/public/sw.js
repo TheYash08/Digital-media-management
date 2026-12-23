@@ -1,4 +1,4 @@
-const CACHE_NAME = 'velnox-cache-v3';
+const CACHE_NAME = 'velnox-cache-v4';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -65,7 +65,9 @@ self.addEventListener('fetch', (event) => {
   // Built assets have content hashes in their names, so a cached copy is always correct.
   event.respondWith(
     caches.match(request).then((cached) => cached || fetch(request).then((response) => {
-      if (response.ok && url.pathname.startsWith('/assets/')) {
+      // Never keep a web page under a script's name: that would break the app for good.
+      const isPage = (response.headers.get('Content-Type') || '').includes('text/html');
+      if (response.ok && !isPage && url.pathname.startsWith('/assets/')) {
         const copy = response.clone();
         caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
       }

@@ -10,6 +10,7 @@ import Sidebar from './components/common/Sidebar';
 import MobileNav from './components/common/MobileNav';
 import Toast from './components/common/Toast';
 import OfflineBanner from './components/common/OfflineBanner';
+import PageGuard from './components/common/PageGuard';
 import { isMedia } from './components/common/navigation';
 import SectionTabs from './components/common/SectionTabs';
 import { ConfirmHost } from './components/ui/dialog';
@@ -47,6 +48,10 @@ const ClientReviewPage = lazy(() => import('./pages/review/ClientReviewPage'));
 // Lightweight page loader fallback
 const Spinner = () => <div className="w-7 h-7 rounded-full border-2 border-purple/20 border-t-purple animate-spin" role="status" aria-label="Loading" />;
 const PageLoader = () => <div className="min-h-[50vh] flex items-center justify-center"><Spinner /></div>;
+
+const FullLoader = () => <div className="min-h-screen flex items-center justify-center"><Spinner /></div>;
+// For pages without the menu around them, and anything the inner guard misses.
+const SiteGuard = ({ children }) => <PageGuard resetKey={useLocation().pathname} fallback={<FullLoader />}>{children}</PageGuard>;
 
 // Authenticated Layout Wrapper
 const AppLayout = ({ children }) => {
@@ -86,9 +91,11 @@ const AppLayout = ({ children }) => {
           ? 'flex-1 min-h-0 min-w-0 pb-[calc(60px+env(safe-area-inset-bottom))] lg:pb-0 lg:overflow-hidden'
           : 'flex-1 px-4 sm:px-6 lg:px-10 pt-5 lg:pt-8 pb-24 lg:pb-12 min-w-0 max-w-[1240px] w-full mx-auto overflow-x-clip'}>
           {!full && <SectionTabs />}
-          <Suspense fallback={<PageLoader />}>
-            {children}
-          </Suspense>
+          <PageGuard resetKey={pathname} fallback={<PageLoader />}>
+            <Suspense fallback={<PageLoader />}>
+              {children}
+            </Suspense>
+          </PageGuard>
         </main>
       </div>
 
@@ -162,11 +169,8 @@ function App() {
       <NotificationProvider>
         <ConfirmHost />
         <BrowserRouter>
-          <Suspense
-            fallback={
-              <div className="min-h-screen flex items-center justify-center"><Spinner /></div>
-            }
-          >
+          <SiteGuard>
+          <Suspense fallback={<FullLoader />}>
             <Routes>
               {/* Public site */}
               <Route path="/" element={<HomePage />} />
@@ -310,6 +314,7 @@ function App() {
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Routes>
           </Suspense>
+          </SiteGuard>
         </BrowserRouter>
       </NotificationProvider>
     </AuthProvider>
