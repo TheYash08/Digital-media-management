@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight, FileText, LogOut } from 'lucide-react';
+import { Camera, ChevronRight, FileText, LogOut } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import PasswordHint, { passwordIsOk } from '../../components/common/PasswordHint';
 import Avatar from '../../components/common/Avatar';
+import PhotoDialog, { hasPhoto } from '../../components/common/PhotoDialog';
 import { Card, Field } from '../../components/common/kit';
 import { Dialog } from '../../components/ui/dialog';
 import { payrollService, formatMoney, monthLabel } from '../../services/peopleService';
@@ -16,7 +17,7 @@ const Wrong = ({ children }) => (children ? <p role="alert" className="rounded-l
 
 export const ProfilePage = () => {
   const { user, logout } = useAuth();
-  const [editing, setEditing] = useState(null); // 'details' | 'password'
+  const [editing, setEditing] = useState(null); // 'photo' | 'details' | 'password'
   const [slips, setSlips] = useState([]);
   useEffect(() => { payrollService.mine().then((r) => setSlips(r.payslips || [])).catch(() => {}); }, []);
   const department = user?.role === 'employee' && DEPARTMENTS[user?.department]?.label;
@@ -24,7 +25,10 @@ export const ProfilePage = () => {
   return (
     <div className="max-w-2xl mx-auto space-y-4">
       <header className="flex flex-wrap items-center gap-x-5 gap-y-4 pb-3">
-        <Avatar name={user?.name} src={user?.avatarUrl} size={80} />
+        <button type="button" onClick={() => setEditing('photo')} aria-label={hasPhoto(user) ? 'Edit your photo' : 'Add a photo'} title={hasPhoto(user) ? 'Edit your photo' : 'Add a photo'} className="relative rounded-full shrink-0 group">
+          <Avatar name={user?.name} src={user?.avatarUrl} size={80} />
+          <span className="absolute -right-1 -bottom-1 w-8 h-8 rounded-full bg-purple text-white inline-flex items-center justify-center group-hover:bg-purple-deep transition-colors"><Camera className="w-4 h-4" aria-hidden="true" /></span>
+        </button>
         <div className="min-w-0 flex-1 basis-48">
           <h1 className="page-title break-words">{user?.name}</h1>
           <p className="text-read text-mute">{[user?.title, ACCOUNT_LABEL[user?.accountType] || roleLabel(user?.role)].filter((x, i, l) => x && l.indexOf(x) === i).join(', ')}</p>
@@ -61,6 +65,7 @@ export const ProfilePage = () => {
       </Card>
       <button type="button" onClick={logout} className="btn-quiet"><LogOut className="w-4 h-4" /> Sign out</button>
 
+      {editing === 'photo' && <PhotoDialog onClose={() => setEditing(null)} />}
       {editing === 'details' && <DetailsDialog onClose={() => setEditing(null)} />}
       {editing === 'password' && <PasswordDialog onClose={() => setEditing(null)} />}
     </div>

@@ -1,3 +1,4 @@
+const express = require('express');
 const router = require("../utils/asyncRouter")();
 const { asSystem } = require('../db/pool');
 const db = require('../services/db');
@@ -21,7 +22,7 @@ const DEMO_LOGIN_ALIASES = {
 const DEMO_ACCOUNTS = new Set(Object.values(DEMO_LOGIN_ALIASES));
 const refuseForDemo = (req, res, next) => {
   if (!DEMO_ACCOUNTS.has(req.user.id)) return next();
-  return res.status(403).json({ success: false, message: 'This is a shared demo account, so its sign-in details stay as they are. Sign up for your own.' });
+  return res.status(403).json({ success: false, message: 'This is a shared demo account, so its photo and sign-in details stay as they are. Sign up for your own.' });
 };
 
 // One message for every failed sign-in, so nobody can find out which emails
@@ -101,6 +102,31 @@ router.patch('/me', authenticateToken, async (req, res) => {
     if (err.code === 'EMAIL_TAKEN') return res.status(409).json({ success: false, message: err.message });
     throw err;
   }
+});
+
+// PUT /api/auth/me/photo (the picture itself as the body, any image type)
+// The app crops and shrinks it first, so anything big isn't from the app.
+const MAX_PHOTO = 1024 * 1024;
+// Goes by what the file is, not what the request calls it. No SVG: it can hold scripts.
+const imageType = (b) => {
+  if (b.length > 100 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 50 && b.toString('latin1', 0, 8) === '\x89PNG\r\n\x1a\n') return 'image/png';
+  if (b.length > 30 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+};
+router.put('/me/photo', authenticateToken, refuseForDemo, express.raw({ type: () => true, limit: '4mb' }), async (req, res) => {
+  const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  if (data.length > MAX_PHOTO) return res.status(413).json({ success: false, message: 'That photo is too large. The limit is 1 MB.' });
+  const type = imageType(data);
+  if (!type) return res.status(400).json({ success: false, message: 'Choose a JPG, PNG or WebP picture.' });
+  const { passwordHash, ...safeUserData } = await db.setPhoto(req.user.id, { type, data });
+  return res.json({ success: true, message: 'Photo saved.', user: safeUserData });
+});
+
+// DELETE /api/auth/me/photo (back to initials)
+router.delete('/me/photo', authenticateToken, refuseForDemo, async (req, res) => {
+  const { passwordHash, ...safeUserData } = await db.removePhoto(req.user.id);
+  return res.json({ success: true, message: 'Photo removed.', user: safeUserData });
 });
 
 // POST /api/auth/change-password  { currentPassword, newPassword }

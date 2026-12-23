@@ -168,7 +168,7 @@ const DecideRow = ({ r, run }) => {
   return (
     <li className="py-4">
       <div className="flex items-center gap-3 flex-wrap">
-        <Avatar name={r.userName} size={36} />
+        <Avatar name={r.userName} src={r.avatarUrl} size={36} />
         <div className="min-w-0 flex-1 basis-48">
           <p className="text-read"><span className="font-semibold">{r.userName}</span> <span className="text-mute">asks for {daysOf(r.days)}</span></p>
           <p className="text-body text-mute break-words">{LEAVE_TYPES[r.leaveType]}, {range(r)}{r.reason ? `. “${r.reason}”` : ''}</p>

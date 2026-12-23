@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import api, { getStoredToken, setStoredToken } from '../services/api';
+import api, { request, getStoredToken, setStoredToken } from '../services/api';
 
 const AuthContext = createContext(null);
 
@@ -71,6 +71,10 @@ export const DEMO_ACCOUNTS = [
     defaultPass: 'password123'
   }
 ];
+
+// The accounts behind the demo cards on the sign-in page. Everyone shares them,
+// so the server refuses changes to their photo, email and password.
+const SHARED_DEMO_IDS = ['user_emp_01', 'user_mgr_01', 'user_owner_01'];
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
@@ -198,6 +202,18 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const changePhoto = async (send) => {
+    try {
+      const res = await send();
+      setUser(res.user);
+      return { success: true, message: res.message };
+    } catch (err) {
+      return { success: false, message: err.message || 'Could not save your photo' };
+    }
+  };
+  const savePhoto = (blob) => changePhoto(() => request('/auth/me/photo', { method: 'PUT', body: blob, headers: { 'Content-Type': blob.type } }));
+  const removePhoto = () => changePhoto(() => api.delete('/auth/me/photo'));
+
   const logout = () => {
     setStoredToken(null);
     setToken(null);
@@ -215,6 +231,9 @@ export const AuthProvider = ({ children }) => {
     acceptInvite,
     updateProfile,
     changePassword,
+    savePhoto,
+    removePhoto,
+    isSharedDemo: SHARED_DEMO_IDS.includes(user?.id),
     logout,
     isOwner: user?.role === 'owner',
     isManager: user?.role === 'manager',

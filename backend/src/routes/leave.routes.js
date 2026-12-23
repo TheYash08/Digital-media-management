@@ -25,6 +25,7 @@ const toRequest = (r) => r && ({
   id: r.id,
   userId: r.user_id,
   userName: r.user_name,
+  avatarUrl: r.avatar_url,
   leaveType: r.leave_type,
   startDate: r.start_text,
   endDate: r.end_text,
@@ -38,7 +39,7 @@ const toRequest = (r) => r && ({
   createdAt: r.created_at
 });
 const REQ_SELECT = `SELECT r.*, to_char(r.start_date, 'YYYY-MM-DD') AS start_text, to_char(r.end_date, 'YYYY-MM-DD') AS end_text,
-  u.name AS user_name, d.name AS decided_by_name
+  u.name AS user_name, u.avatar_url, d.name AS decided_by_name
   FROM leave_requests r JOIN users u ON u.id = r.user_id LEFT JOIN users d ON d.id = r.decided_by`;
 const getRequest = async (id, q = { query }) => toRequest((await q.query(`${REQ_SELECT} WHERE r.id = $1`, [id])).rows[0]);
 

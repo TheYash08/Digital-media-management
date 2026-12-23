@@ -190,7 +190,7 @@ export const TaskDetailModal = ({
     const content = commentInput.trim();
     if (!content) return;
     const before = task.comments || [];
-    const draft = { id: `new-${Date.now()}`, content, userName: user?.name, userRole: user?.role, createdAt: new Date().toISOString(), fresh: true };
+    const draft = { id: `new-${Date.now()}`, content, userName: user?.name, avatarUrl: user?.avatarUrl, userRole: user?.role, createdAt: new Date().toISOString(), fresh: true };
     setCommentInput('');
     setPending(draft);
     try {
@@ -342,7 +342,7 @@ export const TaskDetailModal = ({
                 {comments.length === 0 && <li className="text-body text-mute">No comments yet.</li>}
                 {comments.map((c) => (
                   <li key={c.id} className={`flex gap-3 ${c.fresh ? 'animate-note-in' : ''}`}>
-                    <Avatar name={c.userName.replace(' (client)', '')} size={28} className="mt-0.5" />
+                    <Avatar name={c.userName.replace(' (client)', '')} src={c.avatarUrl} size={28} className="mt-0.5" />
                     <div className="min-w-0">
                       <p className="text-small text-mute"><span className="text-body font-semibold text-ink">{c.userName.replace(' (client)', '')}</span> {c.userRole === 'client' ? 'Client' : roleLabel(c.userRole)}, {c.fresh ? 'sending…' : formatRelativeTime(c.createdAt)}</p>
                       {c.isChangeRequest && <p className="flex items-center gap-1 text-small font-semibold text-bad"><RotateCcw className="w-3.5 h-3.5" aria-hidden="true" /> Asked for changes</p>}

@@ -36,8 +36,8 @@ app.use(cors({
 app.use(express.json({ limit: '4mb' })); // files are sent as raw bytes, not JSON
 
 // Request logger for API calls. Links that work without signing in (review and
-// invite links) and everything after "?" (signatures, one-time codes) stay out.
-const loggable = (url) => url.split('?')[0].replace(/^(\/api\/(?:review-links|invites\/accept)\/)[^/]+/, '$1…');
+// invite links, profile photos) and everything after "?" (signatures, one-time codes) stay out.
+const loggable = (url) => url.split('?')[0].replace(/^(\/api\/(?:review-links|invites\/accept|avatars)\/)[^/]+/, '$1…');
 app.use((req, res, next) => {
   console.log(`[${new Date().toISOString()}] ${req.method} ${loggable(req.url)}`);
   next();
@@ -45,6 +45,7 @@ app.use((req, res, next) => {
 
 // API Routes
 app.use('/api/auth', authRoutes);
+app.use('/api/avatars', require('./src/routes/avatars.routes'));
 app.use('/api/tasks', tasksRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/invites', invitesRoutes);

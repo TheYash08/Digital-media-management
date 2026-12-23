@@ -262,8 +262,9 @@ const TASK_WITH_DETAILS = `
   SELECT t.*, ${CLIENT_NAME},
     COALESCE((SELECT json_agg(json_build_object(
         'id', c.id, 'userId', c.user_id, 'userName', c.user_name, 'userRole', c.user_role,
-        'content', c.content, 'isChangeRequest', c.is_change_request, 'createdAt', c.created_at
-      ) ORDER BY c.created_at, c.id) FROM task_comments c WHERE c.task_id = t.id), '[]'::json) AS comments,
+        'content', c.content, 'isChangeRequest', c.is_change_request, 'createdAt', c.created_at,
+        'avatarUrl', cu.avatar_url
+      ) ORDER BY c.created_at, c.id) FROM task_comments c LEFT JOIN users cu ON cu.id = c.user_id WHERE c.task_id = t.id), '[]'::json) AS comments,
     COALESCE((SELECT json_agg(json_build_object(
         'id', a.id, 'name', a.name, 'size', a.size, 'type', a.type, 'url', a.url,
         'uploadedBy', a.uploaded_by, 'uploadedAt', a.uploaded_at, 'fileId', a.file_id
@@ -410,6 +411,8 @@ const db = {
       );
       if (found[0]?.is_active) throw emailTaken();
       const existing = restore ? found : [];
+      // A restored account starts over, without its old photo.
+      if (existing[0]) await client.query('DELETE FROM user_photos WHERE user_id = $1', [existing[0].id]);
 
       const values = [name, email, passwordHash, role, department || null, managerId || null, title || null,
         avatarUrl || null, accountType || null];
@@ -441,12 +444,44 @@ const db = {
         if (rows[0]) throw emailTaken();
       }
       const { rows } = await client.query(
-        `UPDATE users SET name = COALESCE($2, name), email = COALESCE($3, email), title = COALESCE($4, title)
+        // The drawn picture with the old initials goes when the name changes.
+        `UPDATE users SET name = COALESCE($2, name), email = COALESCE($3, email), title = COALESCE($4, title),
+                avatar_url = CASE WHEN $2 <> name AND avatar_url LIKE 'data:image/svg%' THEN NULL ELSE avatar_url END
          WHERE id = $1 AND is_active RETURNING *`,
         [id, name ?? null, email ?? null, title ?? null]
       );
       return toUser(rows[0]) || null;
     }).catch((err) => { throw emailConflict(err); });
+  },
+
+  // Sets a person's photo, replacing the one they had. Its old address stops working.
+  async setPhoto(userId, { type, data }) {
+    const id = crypto.randomBytes(16).toString('hex');
+    return withTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO user_photos (user_id, id, type, data) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (user_id) DO UPDATE SET id = EXCLUDED.id, type = EXCLUDED.type, data = EXCLUDED.data, created_at = NOW()`,
+        [userId, id, type, data]
+      );
+      const { rows } = await client.query(
+        'UPDATE users SET avatar_url = $2 WHERE id = $1 RETURNING *', [userId, `/api/avatars/${id}`]
+      );
+      return toUser(rows[0]);
+    });
+  },
+
+  // Back to initials.
+  async removePhoto(userId) {
+    return withTransaction(async (client) => {
+      await client.query('DELETE FROM user_photos WHERE user_id = $1', [userId]);
+      const { rows } = await client.query('UPDATE users SET avatar_url = NULL WHERE id = $1 RETURNING *', [userId]);
+      return toUser(rows[0]);
+    });
+  },
+
+  async getPhoto(id) {
+    const { rows } = await query('SELECT type, data FROM user_photos WHERE id = $1', [id]);
+    return rows[0] || null;
   },
 
   // Sets a new password; sign-ins made before now stop working.
@@ -766,7 +801,7 @@ const db = {
           : `${user.name} commented: "${commentData.content}"`
       );
 
-      return toComment(rows[0]);
+      return { ...toComment(rows[0]), avatarUrl: user.avatarUrl || null };
     });
   },
 
