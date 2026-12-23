@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence } from 'motion/react';
 import { format, isPast, isToday } from 'date-fns';
-import { X, Play, Check, Download, Trash2, Link2, ExternalLink, Upload, RotateCcw, ArrowUp } from 'lucide-react';
+import { X, Play, Check, Download, Trash2, Link2, ExternalLink, Upload, RotateCcw, ArrowUp, Plus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { DEPARTMENTS, formatRelativeTime } from '../../utils/formatters';
@@ -22,6 +22,9 @@ import ApprovedMoment from '../review/ApprovedMoment';
 import { DropMenu } from '../ui/menu';
 import { SlideTabs } from '../ui/tabs';
 import { confirmDialog, useFocusTrap } from '../ui/dialog';
+
+// "Video Editing" -> "Video editing"
+const sentence = (s) => s.charAt(0) + s.slice(1).toLowerCase();
 
 // One task, open beside the list (docked) or over a page. On phones it is the
 // whole screen. The next step is always the one button at the bottom.
@@ -262,7 +265,7 @@ export const TaskDetailModal = ({
       className={`relative bg-white flex flex-col outline-none animate-slide-in ${docked ? 'max-lg:fixed max-lg:inset-0 max-lg:z-50 lg:w-[460px] xl:w-[500px] lg:h-full lg:border-l lg:border-line shrink-0' : 'w-full sm:w-[500px] h-dvh ml-auto'}`}
     >
       <div className="h-14 shrink-0 pl-5 sm:pl-6 pr-2.5 flex items-center gap-1">
-        <span className="text-small text-mute truncate">{task.clientName || 'No client'}, {dept.label.toLowerCase()}</span>
+        <span className="text-small text-mute truncate">{task.clientName ? `${task.clientName}, ${dept.label.toLowerCase()}` : sentence(dept.label)}</span>
         <span className="ml-auto" />
         <DropMenu label="More for this task" items={[
           { label: 'Copy link', icon: Link2, onClick: copyLink },
@@ -324,8 +327,12 @@ export const TaskDetailModal = ({
           </ul>
         )}
 
-        <h3 className="mt-7 text-read font-semibold">Brief</h3>
-        <p className="mt-1 text-read text-ink whitespace-pre-wrap break-words">{task.description || 'No brief was written for this task.'}</p>
+        {task.description ? (
+          <>
+            <h3 className="mt-7 text-read font-semibold">Brief</h3>
+            <p className="mt-1 text-read text-ink whitespace-pre-wrap break-words">{task.description}</p>
+          </>
+        ) : canManage && <AddBrief key={task.id} task={task} onSaved={onTaskUpdated} />}
 
         <div className="mt-6 pt-4 border-t border-line"><TaskTime task={task} /></div>
 
@@ -480,6 +487,39 @@ export const TaskDetailModal = ({
         isLoading={isSubmitting}
       />
     </>
+  );
+};
+
+// For a task that was given out without a brief.
+const AddBrief = ({ task, onSaved }) => {
+  const { showToast } = useNotifications();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!open) {
+    return <button type="button" onClick={() => setOpen(true)} className="mt-6 inline-flex items-center gap-1 pointer-coarse:min-h-11 rounded text-body font-semibold text-purple-deep hover:underline"><Plus className="w-4 h-4" aria-hidden="true" /> Add brief</button>;
+  }
+  const save = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await taskService.updateTask(task.id, { description: text.trim() });
+      showToast('Brief added', 'success');
+      onSaved(res.task);
+    } catch (err) {
+      showToast(err.message || 'The brief was not saved. Try again.', 'error');
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={save} className="mt-7">
+      <label htmlFor="add-brief" className="block text-read font-semibold">Brief</label>
+      <textarea id="add-brief" rows={4} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="What to make, how long, and where the footage is." className="field !h-auto mt-1.5 py-2 resize-y" />
+      <div className="mt-2 flex justify-end gap-2">
+        <button type="button" onClick={() => setOpen(false)} className="btn-line btn-sm">Cancel</button>
+        <button type="submit" disabled={busy || !text.trim()} className="btn-ink btn-sm">{busy ? 'Saving…' : 'Save brief'}</button>
+      </div>
+    </form>
   );
 };
 

@@ -8,6 +8,7 @@
 const { query } = require('../db/pool');
 const { AGENCY_TZ, parseMonth, round2 } = require('./money');
 const cal = require('./calendar');
+const { stopForgotten } = require('./timers');
 
 const getHoursPerDay = async () => {
   const v = (await query("SELECT value FROM agency_settings WHERE key = 'work_hours_per_day'")).rows[0]?.value;
@@ -18,6 +19,7 @@ const getHoursPerDay = async () => {
 // { members: Map(userId -> { name, payType, hourly }), byClient: Map(clientId|null -> {...}) }
 const monthCosts = async (month) => {
   const m = parseMonth(month);
+  await stopForgotten(); // so their time counts, and only up to the limit
   const lastDay = `${m.month}-${String(m.days).padStart(2, '0')}`;
   const [hoursPerDay, working, pay, time, pieces] = await Promise.all([
     getHoursPerDay(),

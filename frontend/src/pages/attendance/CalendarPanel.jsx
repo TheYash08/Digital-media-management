@@ -139,7 +139,10 @@ const WorkRules = ({ settings, run }) => {
   const [offs, setOffs] = useState(settings.weeklyOffs);
   const [allow, setAllow] = useState(() => Object.fromEntries(['casual', 'sick', 'paid'].map((k) => [k, String(settings.allowances[k])])));
   const [hours, setHours] = useState('');
-  useEffect(() => { timeService.settings().then((r) => setHours(String(r.hoursPerDay))).catch(() => setHours('8')); }, []);
+  const [timer, setTimer] = useState({ dayEnd: '20:00', idleHours: '3' });
+  useEffect(() => {
+    timeService.settings().then((r) => { setHours(String(r.hoursPerDay)); setTimer({ dayEnd: r.dayEnd, idleHours: String(r.idleHours) }); }).catch(() => setHours('8'));
+  }, []);
   return (
     <>
       <Card title="Weekly off and allowance" note="Allowances are days per person, per year.">
@@ -163,6 +166,13 @@ const WorkRules = ({ settings, run }) => {
       <Card title="Hours in a working day" note="Used to work out what each hour of a salaried person’s time costs.">
         <form onSubmit={(e) => { e.preventDefault(); run(() => timeService.saveSettings({ hoursPerDay: Number(hours) })); }} className="flex items-end gap-3">
           <input aria-label="Hours in a working day" inputMode="decimal" value={hours} onChange={(e) => setHours(e.target.value)} className="field num !w-28" />
+          <button type="submit" className="btn-line">Save</button>
+        </form>
+      </Card>
+      <Card title="Forgotten timers" note="A timer left running stops by itself at whichever comes first. The person is asked to keep the time or correct it.">
+        <form onSubmit={(e) => { e.preventDefault(); run(() => timeService.saveSettings({ dayEnd: timer.dayEnd, idleHours: Number(timer.idleHours) })); }} className="flex flex-wrap items-end gap-3">
+          <Field id="tm-end" label="Working day ends"><input id="tm-end" type="time" required value={timer.dayEnd} onChange={(e) => setTimer((t) => ({ ...t, dayEnd: e.target.value }))} className="field num !w-36" /></Field>
+          <Field id="tm-idle" label="Hours without activity"><input id="tm-idle" inputMode="decimal" required value={timer.idleHours} onChange={(e) => setTimer((t) => ({ ...t, idleHours: e.target.value }))} className="field num !w-28" /></Field>
           <button type="submit" className="btn-line">Save</button>
         </form>
       </Card>

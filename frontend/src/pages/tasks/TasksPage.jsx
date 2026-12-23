@@ -54,7 +54,7 @@ const Row = ({ task, assignee, showAssignee, selected, onOpen }) => {
             {formatUrgencyDot(task.urgency)}
           </span>
           <span className="block truncate text-small text-mute">
-            <span className={`@2xl:hidden ${status.badgeClass}`}>{status.label}</span><span className="@2xl:hidden">, </span>{task.clientName || 'No client'}
+            <span className={`@2xl:hidden ${status.badgeClass}`}>{status.label}</span>{task.clientName && <><span className="@2xl:hidden">, </span>{task.clientName}</>}
           </span>
         </span>
         <span className={`hidden @2xl:block w-32 shrink-0 text-body ${status.badgeClass}`}>{status.label}</span>
@@ -240,7 +240,7 @@ export const TasksPage = () => {
               ? <EmptyState icon={CircleCheckBig} title={lead ? 'No tasks yet' : 'Nothing assigned to you'} description={lead ? 'Write the first brief and give it to someone.' : 'New work shows up here, with its brief and date.'} actionLabel={lead ? 'New task' : undefined} onAction={() => setCreating(true)} />
               : <div className="text-center"><EmptyState icon={SearchX} title="No tasks match" description="Take a filter off to see more." /><button type="button" onClick={clearFilters} className="btn-line -mt-8">Show all tasks</button></div>
           ) : view === 'board' ? (
-            <div className="flex gap-4 overflow-x-auto px-3 pt-4 pb-2 snap-x">
+            <div className="relative flex gap-4 overflow-x-auto sm:[scrollbar-width:none] px-3 pt-4 pb-2 snap-x">
               {BOARD.map(([label, keys]) => {
                 const here = tasks.filter((t) => keys.includes(t.status));
                 return (

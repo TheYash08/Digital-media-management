@@ -13,7 +13,7 @@ export const TaskCard = ({ task, onClick, assignee, selected }) => {
     <button type="button" onClick={() => onClick(task)} aria-current={selected || undefined}
       className={`w-full text-left rounded-lg border p-3 transition-colors ${selected ? 'border-purple bg-purple-soft' : 'border-line bg-white hover:border-purple'}`}>
       <span className="block text-body font-semibold text-ink line-clamp-2 break-words">{task.title}</span>
-      <span className="block text-small text-mute truncate">{task.clientName || 'No client'}</span>
+      {task.clientName && <span className="block text-small text-mute truncate">{task.clientName}</span>}
       <span className="mt-3 flex items-center gap-2 text-small text-mute">
         <span className={due.late ? 'font-semibold text-bad' : ''}>{due.late ? `Late, ${due.text}` : due.text}</span>
         {formatUrgencyDot(task.urgency)}

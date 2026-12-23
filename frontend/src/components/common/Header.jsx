@@ -110,7 +110,7 @@ export const Header = () => {
     <header className="sticky top-0 z-30 h-14 bg-page border-b border-line px-4 lg:px-6 flex items-center gap-2 select-none">
       <button type="button" className="lg:hidden flex items-center gap-2 h-11" onClick={() => navigate('/dashboard')} aria-label="Velnox home">
         <BrandMark size={25} tone={night ? 'light' : 'dark'} />
-        <span className="font-semibold text-section tracking-[-0.03em]">Velnox</span>
+        <span className="font-semibold text-section tracking-[-0.03em] max-sm:[header:has(.timer-pill)_&]:hidden">Velnox</span>
       </button>
 
       <form onSubmit={submit} role="search"

@@ -45,7 +45,7 @@ const TaskLinkModal = ({ current, onClose, onSave }) => {
           : list.length === 0 ? <p className="p-3 text-body text-mute">No open task matches.</p>
             : list.map((t) => (
               <button key={t.id} type="button" disabled={busy} onClick={() => pick(t.id)} className={`menu-item min-h-12 ${t.id === current ? 'bg-purple-soft' : ''}`}>
-                <span className="min-w-0"><span className="block font-semibold truncate">{t.title}</span><span className="block text-small text-mute">{t.clientName || 'No client'}</span></span>
+                <span className="min-w-0"><span className="block font-semibold truncate">{t.title}</span>{t.clientName && <span className="block text-small text-mute">{t.clientName}</span>}</span>
               </button>
             ))}
       </div>

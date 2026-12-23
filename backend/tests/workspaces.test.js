@@ -151,7 +151,7 @@ const byId = () => {
     ['patch', `/api/expenses/${m.expense}`, { amount: 1 }], ['delete', `/api/expenses/${m.expense}`],
     ['patch', `/api/expenses/recurring/${m.rule}`, { amount: 1 }], ['delete', `/api/expenses/recurring/${m.rule}`],
     ['get', `/api/time/tasks/${m.task}/entries`], ['post', `/api/time/tasks/${m.task}/entries`, { minutes: 5 }],
-    ['post', `/api/time/tasks/${m.task}/start`], ['delete', `/api/time/entries/${m.time}`],
+    ['post', `/api/time/tasks/${m.task}/start`], ['patch', `/api/time/entries/${m.time}`, { minutes: 5 }], ['delete', `/api/time/entries/${m.time}`],
     ['post', `/api/invites/${m.invite}/renew`], ['delete', `/api/invites/${m.invite}`],
     ['patch', `/api/notifications/${m.notification}/read`]
   ];

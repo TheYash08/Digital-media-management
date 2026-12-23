@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { timeService, TIMER_EVENT, formatMinutes } from '../../services/timeService';
 
-// Time on a task: start/stop a timer, log time by hand, see who spent how long.
+// Time on a task: start/stop a timer, log time by hand, leads see who spent how long.
 export const TaskTime = ({ task }) => {
   const { user, isOwner, isManager } = useAuth();
   const { showToast } = useNotifications();
@@ -37,11 +37,11 @@ export const TaskTime = ({ task }) => {
 
   if (!canTime) return null;
 
-  const act = async (fn) => {
+  const act = async (fn, undo) => {
     setBusy(true);
     try {
       const res = await fn();
-      showToast(res.message, 'success');
+      showToast(res.message, 'success', undo && { label: 'Undo', onClick: () => act(() => undo(res)) });
       window.dispatchEvent(new Event(TIMER_EVENT));
       await load();
       return true;
@@ -56,6 +56,8 @@ export const TaskTime = ({ task }) => {
   const here = running?.taskId === task.id;
   const elapsed = here ? Math.max(0, Math.round((now - new Date(running.startedAt)) / 60000)) : 0;
   const finished = task.status === 'finished';
+  const logged = (data?.entries || []).filter((e) => !e.running);
+  const showWho = (isOwner || isManager) && new Set(logged.map((e) => e.userId)).size > 1;
 
   return (
     <div>
@@ -71,45 +73,42 @@ export const TaskTime = ({ task }) => {
             </button>
           ) : !finished && (
             <button type="button" disabled={busy} onClick={() => act(() => timeService.start(task.id))} className="btn-line btn-sm">
-              <Play className="w-3 h-3 fill-current" /> Start timer
+              <Play className="w-3 h-3 fill-current" /> {running ? 'Switch timer here' : 'Start timer'}
             </button>
           )}
         </div>
       </div>
-      {running && !here && <p className="text-small text-mute">Your timer is running on “{running.taskTitle}”. Starting here stops it.</p>}
 
       {logging && (
         <form
           onSubmit={async (e) => {
             e.preventDefault();
             const total = (Number(hours) || 0) * 60 + (Number(mins) || 0);
-            if (await act(() => timeService.log(task.id, { minutes: total }))) { setHours(''); setMins(''); setLogging(false); }
+            if (await act(() => timeService.log(task.id, { minutes: total }), (res) => timeService.remove(res.entry.id))) { setHours(''); setMins(''); setLogging(false); }
           }}
           className="mt-2 flex items-end gap-2 animate-fade-in"
         >
           {[['lh', 'Hours', 12, hours, setHours], ['lm', 'Minutes', 59, mins, setMins]].map(([id, label, max, value, set]) => (
             <label key={id} className="text-small text-mute">{label}
-              <input type="number" min={0} max={max} value={value} onChange={(e) => set(e.target.value)} className="field num mt-1 !w-20" />
+              <input type="number" min={0} max={max} value={value} onChange={(e) => set(e.target.value)} className="field num mt-1 block !w-20" />
             </label>
           ))}
           <button type="submit" disabled={busy} className="btn-line">Add time</button>
         </form>
       )}
 
-      {data?.entries?.some((e) => !e.running) && (
+      {showWho && (
         <details className="mt-1 text-small">
           <summary className="cursor-pointer text-mute hover:text-ink w-fit rounded">Who spent it</summary>
           <ul className="mt-1.5 space-y-1 max-h-40 overflow-y-auto">
-            {data.entries.filter((e) => !e.running).slice(0, 20).map((e) => (
+            {logged.slice(0, 20).map((e) => (
               <li key={e.id} className="flex items-center gap-2">
                 <span className="num text-mute w-14 shrink-0">{format(new Date(`${e.day}T00:00:00`), 'd MMM')}</span>
                 <span className="truncate flex-1 text-ink">{e.userName}{e.note ? `, ${e.note}` : ''}</span>
                 <span className="num text-ink">{formatMinutes(e.minutes)}</span>
-                {(e.userId === user?.id || isOwner || isManager) && (
-                  <button type="button" onClick={() => act(() => timeService.remove(e.id))} aria-label={`Remove ${formatMinutes(e.minutes)} by ${e.userName}`} className="btn-icon !w-7 !h-7 hover:!text-bad pointer-coarse:!w-11 pointer-coarse:!h-11">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
+                <button type="button" onClick={() => act(() => timeService.remove(e.id))} aria-label={`Remove ${formatMinutes(e.minutes)} by ${e.userName}`} className="btn-icon !w-7 !h-7 hover:!text-bad pointer-coarse:!w-11 pointer-coarse:!h-11">
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </li>
             ))}
           </ul>

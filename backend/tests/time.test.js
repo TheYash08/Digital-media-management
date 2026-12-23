@@ -8,6 +8,7 @@ const clean = async () => {
   if (made.clients.length) await pool.query('DELETE FROM clients WHERE id = ANY($1)', [made.clients]);
   await pool.query('DELETE FROM salaries WHERE user_id = ANY($1)', [[USERS.employee, USERS.otherEmployee]]);
   await pool.query("UPDATE agency_settings SET value = '8' WHERE key = 'work_hours_per_day'");
+  await pool.query("DELETE FROM agency_settings WHERE key = 'timer_limits'");
 };
 beforeAll(clean);
 
@@ -109,6 +110,135 @@ describe('true profit per client', () => {
     const emp = summary.members.find((m) => m.userId === USERS.employee);
     expect(emp.hourlyCost).toBe(250);
     expect((await (await as('employee')).get('/api/time/summary')).status).toBe(403);
+  });
+});
+
+describe('forgotten timers', () => {
+  // Pretends the employee's timer on this task started and was last used then
+  // (agency time, days ago), as if nobody had looked since.
+  const forget = async (taskId, daysAgo, started, active) => {
+    await pool.query(
+      `UPDATE task_time_entries SET
+         started_at = ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - $2::int + $3::time) AT TIME ZONE 'Asia/Kolkata',
+         last_active_at = ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - $2::int + $4::time) AT TIME ZONE 'Asia/Kolkata'
+       WHERE task_id = $1 AND ended_at IS NULL`, [taskId, daysAgo, started, active]
+    );
+  };
+  const endOf = async (id) => (await pool.query(
+    `SELECT to_char(ended_at AT TIME ZONE 'Asia/Kolkata', 'HH24:MI') AS t FROM task_time_entries WHERE id = $1`, [id])).rows[0].t;
+  let owner;
+  let emp;
+  let task;
+  const startForgotten = async (...when) => {
+    expect((await emp.post(`/api/time/tasks/${task.id}/start`)).status).toBe(201);
+    await forget(task.id, ...when);
+  };
+  beforeAll(async () => {
+    owner = await as('owner');
+    emp = await as('employee');
+    task = await newTask(owner, { assignedTo: USERS.employee });
+  });
+  beforeEach(async () => {
+    await pool.query('DELETE FROM task_time_entries WHERE user_id = $1', [USERS.employee]);
+    await pool.query("DELETE FROM agency_settings WHERE key = 'timer_limits'");
+  });
+
+  test('stops after 3 hours without activity, at that moment', async () => {
+    await startForgotten(2, '10:00', '10:30');
+    const { running, check } = (await emp.get('/api/time/running')).body;
+    expect(running).toBeNull();
+    expect(check).toMatchObject({ taskId: task.id, minutes: 210, autoStopped: 'idle' });
+    expect(await endOf(check.id)).toBe('13:30');
+  });
+
+  test('stops at the end of the working day, even while in use', async () => {
+    await startForgotten(1, '19:00', '19:55');
+    const { check } = (await emp.get('/api/time/running')).body;
+    expect(check).toMatchObject({ minutes: 60, autoStopped: 'day_end' });
+    expect(await endOf(check.id)).toBe('20:00');
+  });
+
+  test('a timer started after the working day only has the activity limit until the next day', async () => {
+    await startForgotten(3, '21:00', '22:00');
+    expect((await emp.get('/api/time/running')).body.check).toMatchObject({ minutes: 240, autoStopped: 'idle' });
+  });
+
+  test('a timer in use keeps running; activity after it stopped is too late', async () => {
+    await owner.put('/api/time/settings').send({ idleHours: 12 });
+    await emp.post(`/api/time/tasks/${task.id}/start`);
+    const active = await emp.post('/api/time/activity');
+    expect(active.body).toMatchObject({ running: { taskId: task.id }, check: null });
+    expect((await pool.query('SELECT last_active_at FROM task_time_entries WHERE user_id = $1', [USERS.employee])).rows[0].last_active_at).not.toBeNull();
+    await forget(task.id, 2, '09:00', '09:00');
+    const late = await emp.post('/api/time/activity');
+    expect(late.body).toMatchObject({ running: null, check: { minutes: 660, autoStopped: 'day_end' } });
+  });
+
+  test('both limits are settings, for the owner only', async () => {
+    expect((await emp.get('/api/time/settings')).body).toMatchObject({ dayEnd: '20:00', idleHours: 3 });
+    expect((await emp.put('/api/time/settings').send({ idleHours: 5 })).status).toBe(403);
+    expect((await owner.put('/api/time/settings').send({ dayEnd: '25:00' })).status).toBe(400);
+    expect((await owner.put('/api/time/settings').send({ idleHours: 0 })).status).toBe(400);
+    expect((await owner.put('/api/time/settings').send({ idleHours: '3' })).status).toBe(400);
+    expect((await owner.put('/api/time/settings').send({ dayEnd: '18:30', idleHours: 1.5 })).body).toMatchObject({ dayEnd: '18:30', idleHours: 1.5, hoursPerDay: 8 });
+    // Changing one thing leaves the other alone.
+    expect((await owner.put('/api/time/settings').send({ hoursPerDay: 8 })).body).toMatchObject({ dayEnd: '18:30', idleHours: 1.5 });
+
+    await startForgotten(2, '10:00', '10:00');
+    expect((await emp.get('/api/time/running')).body.check).toMatchObject({ minutes: 90, autoStopped: 'idle' });
+    await pool.query('DELETE FROM task_time_entries WHERE user_id = $1', [USERS.employee]);
+    await startForgotten(2, '18:00', '18:10');
+    expect((await emp.get('/api/time/running')).body.check).toMatchObject({ minutes: 30, autoStopped: 'day_end' });
+  });
+
+  test('keep it, or set the real time; asked once', async () => {
+    await startForgotten(2, '10:00', '10:00');
+    const { check } = (await emp.get('/api/time/running')).body;
+    const url = `/api/time/entries/${check.id}`;
+    expect((await emp.patch(url).send({})).status).toBe(400);
+    expect((await emp.patch(url).send({ minutes: 0 })).status).toBe(400);
+    expect((await emp.patch(url).send({ minutes: 721 })).status).toBe(400);
+    expect((await (await as('otherEmployee')).patch(url).send({ keep: true })).status).toBe(403);
+    expect((await emp.patch('/api/time/entries/nope').send({ keep: true })).status).toBe(404);
+
+    const set = await emp.patch(url).send({ minutes: 75 });
+    expect([set.status, set.body.entry.minutes, await endOf(check.id)]).toEqual([200, 75, '11:15']);
+    expect((await emp.get('/api/time/running')).body.check).toBeNull();
+    expect((await emp.get(`/api/time/tasks/${task.id}/entries`)).body.totalMinutes).toBe(75);
+
+    // Keeping it changes nothing but the question.
+    await startForgotten(3, '10:00', '10:00');
+    const again = (await emp.get('/api/time/running')).body.check;
+    expect((await emp.patch(`/api/time/entries/${again.id}`).send({ keep: true })).body.entry.minutes).toBe(180);
+    expect((await emp.get('/api/time/running')).body.check).toBeNull();
+  });
+
+  test('a running timer can’t be edited; stopping or starting one never adds the forgotten hours', async () => {
+    await emp.post(`/api/time/tasks/${task.id}/start`);
+    const { running } = (await emp.get('/api/time/running')).body;
+    expect((await emp.patch(`/api/time/entries/${running.id}`).send({ minutes: 5 })).status).toBe(400);
+    await forget(task.id, 2, '10:00', '10:00');
+    expect((await emp.post('/api/time/stop')).status).toBe(400); // already stopped by itself
+    const start = await emp.post(`/api/time/tasks/${task.id}/start`);
+    expect([start.status, start.body.message]).toEqual([201, 'Timer started.']);
+    expect((await emp.get(`/api/time/tasks/${task.id}/entries`)).body.totalMinutes).toBe(180);
+    await emp.post('/api/time/stop');
+  });
+
+  test('client cost counts a forgotten timer only up to its limit, before the person is back', async () => {
+    const client = (await owner.post('/api/clients').send({ name: `QA forgotten ${Date.now()}` })).body.client;
+    made.clients.push(client.id);
+    const t = await newTask(owner, { assignedTo: USERS.employee, clientId: client.id });
+    await emp.post(`/api/time/tasks/${t.id}/start`);
+    // Midnight, about a month ago: 3 hours, long before that day's end.
+    await pool.query(
+      `UPDATE task_time_entries SET started_at = date_trunc('month', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' - INTERVAL '30 days' WHERE task_id = $1`, [t.id]
+    );
+    const { monthCosts } = require('../src/services/teamCost');
+    const { inWorkspace } = require('../src/db/pool');
+    const { rows } = await pool.query("SELECT to_char(started_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM') AS m FROM task_time_entries WHERE task_id = $1", [t.id]);
+    const costs = await inWorkspace('ws_main', () => monthCosts(rows[0].m));
+    expect(costs.byClient.get(client.id).minutes).toBe(180);
   });
 });
 

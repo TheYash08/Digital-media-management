@@ -9,6 +9,11 @@ export const timeService = {
   stop: (note) => api.post('/time/stop', { note }),
   log: (taskId, data) => api.post(`/time/tasks/${taskId}/entries`, data),
   entries: (taskId) => api.get(`/time/tasks/${taskId}/entries`),
+  // You did something in the app, so your running timer isn't forgotten.
+  active: () => api.post('/time/activity', {}),
+  // The answer about a timer that was stopped for you.
+  keep: (id) => api.patch(`/time/entries/${id}`, { keep: true }),
+  setMinutes: (id, minutes) => api.patch(`/time/entries/${id}`, { minutes }),
   remove: (id) => api.delete(`/time/entries/${id}`),
   settings: () => api.get('/time/settings'),
   saveSettings: (data) => api.put('/time/settings', data),
