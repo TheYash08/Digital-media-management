@@ -57,6 +57,7 @@ export const ClientDetailPage = () => {
   const [selectedTask, setSelectedTask] = useState(null);
   const [files, setFiles] = useState([]);
   const [uploadsEnabled, setUploadsEnabled] = useState(false);
+  const [maxUpload, setMaxUpload] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
 
   const load = useCallback(async () => {
@@ -72,6 +73,7 @@ export const ClientDetailPage = () => {
       setUsers(usersRes.users || []);
       setFiles(filesRes.files || []);
       setUploadsEnabled(!!statusRes.uploads);
+      setMaxUpload(statusRes.maxBytes || 0);
       setNotFound(false);
     } catch (err) {
       if (err.status === 404) setNotFound(true);
@@ -113,7 +115,7 @@ export const ClientDetailPage = () => {
       setAddFiles({ mode: 'upload', files: [file] });
       return;
     }
-    if (uploadsEnabled && file.size <= 4 * 1024 * 1024) {
+    if (uploadsEnabled && file.size <= maxUpload) {
       setIsUploading(true);
       try {
         const res = await fileService.upload(file, { clientId: id });

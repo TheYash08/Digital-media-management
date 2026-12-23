@@ -1418,6 +1418,24 @@ media.get('/files/:id', async (req, res) => {
   });
 });
 
+// A file in the Files library (local mode; R2 hands these out itself).
+media.get('/library/:id', async (req, res) => {
+  const d = req.query.d === '1' ? 1 : 0;
+  if (!verifyExpiring(`library:${req.params.id}:${d}:${req.query.exp}`, req.query.exp, req.query.sig)) {
+    return fail(res, 403, 'This link has expired. Reload the page.');
+  }
+  const workspaceId = await reviewDb.workspaceOf('library', req.params.id);
+  const file = workspaceId && await inWorkspace(workspaceId, () => db.getFileById(req.params.id));
+  if (!file || storage.mode() !== 'local') return fail(res, 404, 'File not found.');
+  res.set({
+    'Content-Type': file.mimeType, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+    ...(d ? { 'Content-Disposition': storage.attachmentHeader(file.name) } : {})
+  });
+  return res.sendFile(storage.localPath(file.storageKey), { acceptRanges: true, lastModified: false }, (err) => {
+    if (err && !res.headersSent) fail(res, 404, 'File not found.');
+  });
+});
+
 media.get('/:assetId', async (req, res) => {
   const { assetId } = req.params;
   const d = req.query.d === '1' ? 1 : 0;

@@ -1,11 +1,12 @@
 import api, { getStoredToken } from './api';
+import { uploadParts } from './partUpload';
 
 const authHeader = () => {
   const token = getStoredToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 };
 
-// Fallback limit until the server says otherwise (Vercel: 4 MB, local: 50 MB).
+// Fallback limit until the server says otherwise.
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
 let statusCache = null;
@@ -34,12 +35,25 @@ export const fileService = {
   updateFolder: (id, changes) => api.patch(`/files/folders/${id}`, changes),
   deleteFolder: (id) => api.delete(`/files/folders/${id}`),
 
-  // Uploads one file (raw bytes). clientId / taskId say where it belongs.
+  // Uploads one file. clientId / folderId / taskId say where it belongs.
   async upload(file, { clientId, folderId, taskId, category, onProgress } = {}) {
     const status = await this.status().catch(() => null);
     const max = status?.maxBytes || MAX_UPLOAD_BYTES;
     if (file.size > max) {
       throw new Error(`${file.name} is ${formatFileSize(file.size)}, over the ${formatFileSize(max)} upload limit. Add it as a link (Drive, Frame.io, Dropbox) instead.`);
+    }
+    if (status?.direct) {
+      // Straight to storage; the server only says where and checks the result.
+      const { upload, ticket } = await api.post('/files/uploads', { name: file.name, size: file.size, clientId, folderId, taskId, category });
+      let parts;
+      try {
+        parts = await uploadParts(file, upload, { onProgress });
+      } catch (err) {
+        api.post('/files/uploads/cancel', { ticket }).catch(() => {});
+        throw err.retryable ? new Error(`${file.name} did not upload. Check your connection and try again.`) : err;
+      }
+      // Safe to ask twice: the server adds the file once, and tidies up if it refuses it.
+      return api.post('/files/uploads/complete', { ticket, parts }, { timeout: 60000, retries: 1 });
     }
     const params = new URLSearchParams();
     if (clientId) params.set('clientId', clientId);
@@ -70,9 +84,17 @@ export const fileService = {
     return data;
   },
 
-  // Downloads a protected file (/api/files/:id) with the user's sign-in.
+  // A short-lived address straight to an uploaded file, for opening, playing or
+  // saving it. null: this one only comes through the API.
+  async directUrl(url, { download = false } = {}) {
+    if (!isProtectedFileUrl(url)) return null;
+    return (await api.get(`${url.slice('/api'.length)}/link`, download ? { download: 1 } : {})).url;
+  },
+
+  // The bytes of an uploaded file (/api/files/:id).
   async fetchBlob(url) {
-    const res = await fetch(url, { headers: authHeader() });
+    const direct = await this.directUrl(url);
+    const res = await (direct ? fetch(direct) : fetch(url, { headers: authHeader() }));
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.message || `Could not open the file (${res.status}).`);
@@ -80,8 +102,8 @@ export const fileService = {
     return res.blob();
   },
 
-  // Opens a file in a new tab. Links open directly; uploads are fetched with
-  // the user's sign-in first (the tab opens right away so pop-up blockers allow it).
+  // Opens a file in a new tab (right away, so pop-up blockers allow it; the
+  // address follows once the server gives it).
   async open(url, name = 'file') {
     if (!isProtectedFileUrl(url)) {
       window.open(url, '_blank', 'noopener,noreferrer');
@@ -89,6 +111,16 @@ export const fileService = {
     }
     const tab = window.open('', '_blank');
     try {
+      const direct = await this.directUrl(url);
+      if (direct) {
+        if (tab) {
+          tab.opener = null;
+          tab.location.href = direct;
+        } else {
+          triggerDownload(await this.directUrl(url, { download: true }), name);
+        }
+        return;
+      }
       const blob = await this.fetchBlob(url);
       const objectUrl = URL.createObjectURL(blob);
       if (tab) {
@@ -109,7 +141,12 @@ export const fileService = {
       window.open(url, '_blank', 'noopener,noreferrer');
       return;
     }
-    const blob = await this.fetchBlob(`${url}?download=1`);
+    const direct = await this.directUrl(url, { download: true });
+    if (direct) {
+      triggerDownload(direct, name);
+      return;
+    }
+    const blob = await this.fetchBlob(url);
     const objectUrl = URL.createObjectURL(blob);
     triggerDownload(objectUrl, name);
     setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);

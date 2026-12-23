@@ -339,4 +339,4 @@ The function runs in Singapore (`sin1` in `vercel.json`), next to the Neon datab
 - Locally, `npm start` runs `backend/server.js`, which serves only the API. On other hosts, serve `frontend/dist` as static files and forward `/api` to the backend.
 - Set `DATABASE_URL` and `JWT_SECRET` on the host. Use a fresh `JWT_SECRET`. Set `CORS_ORIGIN` only if the frontend is served from a different address than the API.
 - The login rate limiter keeps its counts in memory, so on Vercel each function instance counts separately. It still slows down password guessing, but it isn't a hard limit.
-- Attachments store only a file name and a link; no file upload storage is set up.
+- Files in the library go to the same Cloudflare R2 bucket as review videos, up to 100 MB each (`MAX_FILE` in `backend/src/routes/files.routes.js`).

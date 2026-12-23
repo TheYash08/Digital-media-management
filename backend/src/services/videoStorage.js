@@ -1,4 +1,4 @@
-// Where review videos (drafts) are kept.
+// Where review videos (drafts) and the Files library are kept.
 //
 // - Cloudflare R2 when R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
 //   and R2_BUCKET are set. The browser uploads straight to R2 in parts and
@@ -127,6 +127,25 @@ const storedSize = async (key) => {
   return (await fs.promises.stat(localPath(key))).size;
 };
 
+// The first bytes of a stored file, to check it is what its name says.
+const readStart = async (key, bytes = 8192) => {
+  if (mode() === 'r2') {
+    const { GetObjectCommand } = require('@aws-sdk/client-s3');
+    const res = await r2().send(new GetObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key, Range: `bytes=0-${bytes - 1}` }));
+    return Buffer.from(await res.Body.transformToByteArray());
+  }
+  const handle = await fs.promises.open(localPath(key));
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(bytes), 0, bytes, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+};
+
+// Whether an error means "no such file" (on disk or in R2).
+const isMissing = (err) => err.code === 'ENOENT' || err.name === 'NotFound' || err.name === 'NoSuchKey';
+
 // Smaller copies made by the transcode worker sit next to the original:
 // "<key>.720p.mp4", "<key>.poster.jpg".
 const RENDITION_KINDS = ['1080p', '720p', '540p', 'poster'];
@@ -151,18 +170,23 @@ const playbackUrl = async (key, { assetId, download = false, fileName = 'draft.m
   return `/api/review-media/${encodeURIComponent(assetId)}?d=${d}&exp=${exp}&sig=${sign(`media:${assetId}:${d}:${exp}`)}`;
 };
 
-// A short-lived link to a file or voice note on a comment.
-const fileUrl = async (key, { id, name, mimeType, download = false, ttlSeconds = 4 * 3600 }) => {
+// Saves under the file's own name, also when it isn't in English.
+const attachmentHeader = (name) =>
+  `attachment; filename="${name.replace(/[^\w.\- ]+/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+
+// A short-lived link to a file or voice note on a comment, or a library file.
+// `route` says which list the id is from: 'files' (comments) or 'library' (Files).
+const fileUrl = async (key, { id, name, mimeType, download = false, ttlSeconds = 4 * 3600, route = 'files' }) => {
   if (mode() === 'r2') {
     const { GetObjectCommand } = require('@aws-sdk/client-s3');
     return presign(new GetObjectCommand({
       Bucket: process.env.R2_BUCKET, Key: key, ResponseContentType: mimeType,
-      ...(download ? { ResponseContentDisposition: `attachment; filename="${name.replace(/[^\w.\- ]+/g, '_')}"` } : {})
+      ...(download ? { ResponseContentDisposition: attachmentHeader(name) } : {})
     }), ttlSeconds);
   }
   const exp = Date.now() + ttlSeconds * 1000;
   const d = download ? 1 : 0;
-  return `/api/review-media/files/${encodeURIComponent(id)}?d=${d}&exp=${exp}&sig=${sign(`file:${id}:${d}:${exp}`)}`;
+  return `/api/review-media/${route}/${encodeURIComponent(id)}?d=${d}&exp=${exp}&sig=${sign(`${route === 'files' ? 'file' : route}:${id}:${d}:${exp}`)}`;
 };
 
 // Where FFmpeg reads the original from: a file on disk, or a signed R2 link
@@ -173,6 +197,12 @@ const sourceFor = async (key) => {
     return presign(new GetObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key }), 12 * 3600);
   }
   return localPath(key);
+};
+
+// Store bytes that came through the API (small files only).
+const putBuffer = async (key, buffer, contentType) => {
+  const { PutObjectCommand } = require('@aws-sdk/client-s3');
+  await r2().send(new PutObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key, Body: buffer, ContentType: contentType }));
 };
 
 // Store a finished file (a smaller copy or a poster) under `key`.
@@ -209,11 +239,11 @@ const remove = async ({ key, uploadId, status }) => {
       await fs.promises.rm(localPath(key), { force: true });
     }
   } catch (err) {
-    console.warn('Could not remove review video:', err.message);
+    console.warn('Could not remove stored file:', err.message);
   }
 };
 
 module.exports = {
   mode, maxBytes, startUpload, writeLocalPart, completeUpload, storedSize, playbackUrl, fileUrl, remove, removeWithRenditions,
-  localPath, partSizeFor, sourceFor, putFile, renditionKey, RENDITION_KINDS, VideoStorageUnavailableError
+  localPath, partSizeFor, sourceFor, putFile, putBuffer, readStart, isMissing, attachmentHeader, renditionKey, RENDITION_KINDS, VideoStorageUnavailableError
 };

@@ -1,16 +1,23 @@
-// Where uploaded files are kept.
+// Where the Files library keeps uploads.
 //
-// - Vercel Blob when BLOB_READ_WRITE_TOKEN is set (production: connect a Blob
-//   store to the Vercel project and the token is added for you).
-// - A local folder (backend/uploads) when running on your own computer.
-// - On Vercel without a Blob store, uploads are switched off with a clear message.
+// The browser sends files straight to the same storage as review videos
+// (services/videoStorage.js: Cloudflare R2 in production, a local folder on your
+// own computer). Those files' keys start with "files/".
+//
+// This module also handles files that came through the API in one request
+// (small ones, up to 4 MB on Vercel), and ones added before that:
+// - R2 when it is set up, else Vercel Blob when BLOB_READ_WRITE_TOKEN is set.
+// - backend/uploads on your own computer.
+// - On Vercel with neither, uploads are switched off with a clear message.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const direct = require('./videoStorage');
 
 const LOCAL_DIR = path.join(__dirname, '..', '..', 'uploads');
 
 const mode = () => {
+  if (direct.mode() === 'r2') return 'r2';
   if (process.env.BLOB_READ_WRITE_TOKEN) return 'blob';
   if (process.env.VERCEL) return 'off';
   return 'local';
@@ -18,10 +25,13 @@ const mode = () => {
 
 class StorageUnavailableError extends Error {
   constructor() {
-    super('File uploads are not set up on this server yet. Connect a Vercel Blob store to the project to turn them on.');
+    super('File uploads are not set up on this server yet. Add the R2 bucket settings to turn them on.');
     this.code = 'STORAGE_UNAVAILABLE';
   }
 }
+
+// In the storage the browser uploads to directly.
+const isDirect = (key) => key.startsWith('files/');
 
 const safeName = (name) => name.replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'file';
 
@@ -30,6 +40,11 @@ const save = async (buffer, { name, contentType }) => {
   const key = `uploads/${Date.now()}-${crypto.randomBytes(6).toString('hex')}-${safeName(name)}`;
   const m = mode();
   if (m === 'off') throw new StorageUnavailableError();
+  if (m === 'r2') {
+    const r2Key = `files/${path.basename(key)}`;
+    await direct.putBuffer(r2Key, buffer, contentType);
+    return { key: r2Key, url: null };
+  }
   if (m === 'blob') {
     const { put } = require('@vercel/blob');
     // Blob URLs are long and random; the app still never hands them to the browser,
@@ -54,6 +69,7 @@ const read = async ({ key, url }) => {
 };
 
 const remove = async ({ key, url }) => {
+  if (!url && isDirect(key)) return direct.remove({ key, status: 'ready' });
   try {
     if (url) {
       const { del } = require('@vercel/blob');
@@ -67,4 +83,4 @@ const remove = async ({ key, url }) => {
   }
 };
 
-module.exports = { save, read, remove, mode, StorageUnavailableError };
+module.exports = { isDirect, save, read, remove, mode, StorageUnavailableError };

@@ -37,6 +37,7 @@ export const BulkCreatePage = () => {
   const [employees, setEmployees] = useState([]);
   const [clients, setClients] = useState([]);
   const [uploadsEnabled, setUploadsEnabled] = useState(false);
+  const [maxUpload, setMaxUpload] = useState(MAX_UPLOAD_BYTES);
 
   // Shared settings
   const [clientId, setClientId] = useState(searchParams.get('clientId') || '');
@@ -89,7 +90,7 @@ export const BulkCreatePage = () => {
       const preset = list.find((c) => c.id === searchParams.get('clientId'));
       if (preset) setBaseTitle((t) => t || `${preset.name} Reel`);
     }).catch(() => {});
-    fileService.status().then((r) => setUploadsEnabled(!!r.uploads)).catch(() => setUploadsEnabled(false));
+    fileService.status().then((r) => { setUploadsEnabled(!!r.uploads); if (r.maxBytes) setMaxUpload(r.maxBytes); }).catch(() => setUploadsEnabled(false));
   }, []);
 
   // Coming from a client's file: read that PDF straight away. The ref makes sure it
@@ -210,7 +211,7 @@ export const BulkCreatePage = () => {
     return { per, first: dates[0], last: dates[dates.length - 1] };
   }, [rows]);
 
-  const canAttach = pdf && uploadsEnabled && (pdf.fileId || (pdf.file && pdf.file.size <= MAX_UPLOAD_BYTES));
+  const canAttach = pdf && uploadsEnabled && (pdf.fileId || (pdf.file && pdf.file.size <= maxUpload));
 
   const handleCreate = async () => {
     setError('');
@@ -301,7 +302,7 @@ export const BulkCreatePage = () => {
                 <input type="checkbox" checked={attachPdf && !!canAttach} disabled={!canAttach} onChange={(e) => setAttachPdf(e.target.checked)} className="mt-0.5 w-[18px] h-[18px] accent-purple" />
                 <span>Attach the PDF to every task{clientId ? ' and keep it in the client’s files' : ''}
                   {!uploadsEnabled && <span className="block text-small">File storage is off on this server, so only the text is saved.</span>}
-                  {uploadsEnabled && pdf.file && pdf.file.size > MAX_UPLOAD_BYTES && <span className="block text-small">This PDF is over 4 MB, so only the text is saved.</span>}
+                  {uploadsEnabled && pdf.file && pdf.file.size > maxUpload && <span className="block text-small">This PDF is over {formatFileSize(maxUpload)}, so only the text is saved.</span>}
                 </span>
               </label>
             )}

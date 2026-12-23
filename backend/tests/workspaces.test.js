@@ -120,7 +120,7 @@ const byId = () => {
     ['post', `/api/tasks/${m.task}/attachments`, { name: 'x' }],
     ['get', `/api/users/${u}`], ['delete', `/api/users/${u}`],
     ['get', `/api/clients/${m.client}`], ['patch', `/api/clients/${m.client}`, { name: 'Taken' }], ['delete', `/api/clients/${m.client}`],
-    ['get', `/api/files/${m.file}`], ['get', `/api/files/${m.upload}`], ['patch', `/api/files/${m.file}`, { name: 'Taken' }],
+    ['get', `/api/files/${m.file}`], ['get', `/api/files/${m.upload}`], ['get', `/api/files/${m.upload}/link`], ['patch', `/api/files/${m.file}`, { name: 'Taken' }],
     ['delete', `/api/files/${m.file}`], ['get', `/api/files/browse?clientId=${m.client}`], ['get', `/api/files/browse?folderId=${m.fileFolder}`],
     ['patch', `/api/files/folders/${m.fileFolder}`, { name: 'Taken' }], ['delete', `/api/files/folders/${m.fileFolder}`],
     ['get', `/api/reviews/projects/${m.project}`], ['patch', `/api/reviews/projects/${m.project}`, { name: 'Taken' }],

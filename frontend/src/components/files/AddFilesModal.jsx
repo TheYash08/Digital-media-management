@@ -46,13 +46,14 @@ export const AddFilesModal = ({
     setError('');
     const added = [];
     for (const it of todo) {
-      setItem(it.key, { state: 'uploading', message: '' });
+      setItem(it.key, { state: 'uploading', message: '', progress: 0 });
       try {
         const res = await fileService.upload(it.file, {
           clientId: taskId ? undefined : clientId || undefined,
           folderId: taskId ? undefined : folderId || undefined,
           taskId: taskId || undefined,
-          category: category === 'auto' ? guessCategory(it.file.name) : category
+          category: category === 'auto' ? guessCategory(it.file.name) : category,
+          onProgress: (p) => setItem(it.key, { progress: p })
         });
         added.push(res.file);
         setItem(it.key, { state: 'done' });
@@ -125,7 +126,7 @@ export const AddFilesModal = ({
                     <FileTile file={{ name: it.file.name, kind: 'upload' }} size="sm" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-body font-semibold">{it.file.name}</p>
-                      <p className={`text-small ${it.state === 'error' || tooBig(it.file) ? 'text-bad' : 'text-mute'}`}>{it.state === 'error' ? it.message : tooBig(it.file) ? `${formatFileSize(it.file.size)} is too big. Add it as a link.` : formatFileSize(it.file.size)}</p>
+                      <p className={`text-small ${it.state === 'error' || tooBig(it.file) ? 'text-bad' : 'text-mute'}`}>{it.state === 'error' ? it.message : tooBig(it.file) ? `${formatFileSize(it.file.size)} is too big. Add it as a link.` : it.state === 'uploading' ? `${Math.round((it.progress || 0) * 100)}% of ${formatFileSize(it.file.size)}` : formatFileSize(it.file.size)}</p>
                     </div>
                     {it.state === 'uploading' && <Loader2 className="w-4 h-4 mr-2 animate-spin text-purple-deep" aria-label="Uploading" />}
                     {it.state === 'done' && <Check className="w-4 h-4 mr-2 text-ok" aria-label="Uploaded" />}

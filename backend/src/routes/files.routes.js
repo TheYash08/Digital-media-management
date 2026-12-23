@@ -3,15 +3,21 @@ const crypto = require('crypto');
 const router = require('../utils/asyncRouter')();
 const db = require('../services/db');
 const storage = require('../services/storage');
+const direct = require('../services/videoStorage');
+const { sign, safeEqual } = require('../utils/signing');
 const { noRoomFor } = require('../services/quota');
 const { canAccessTask } = require('../utils/taskAccess');
 const { authenticateToken } = require('../middleware/auth');
 
 router.use(authenticateToken);
 
-// Vercel functions accept request bodies up to 4.5 MB, so uploads there stay
-// under 4 MB. On your own computer the limit is higher. Bigger files (raw
-// footage, final masters) are added as links to Drive, Frame.io, Dropbox...
+// The biggest file the library takes. They go straight from the browser to
+// storage. Bigger ones (raw footage, final masters) are added as links to
+// Drive, Frame.io, Dropbox...
+const MAX_FILE = 100 * 1024 * 1024;
+
+// The limit for a file sent through the API in one request: Vercel functions
+// accept bodies up to 4.5 MB. On your own computer it is higher.
 const MAX_BYTES = process.env.VERCEL ? 4 * 1024 * 1024 : 50 * 1024 * 1024;
 
 const CATEGORIES = ['script', 'brand', 'footage', 'deliverable', 'reference', 'other'];
@@ -111,7 +117,8 @@ const newFileId = () => `file_${Date.now()}_${crypto.randomBytes(3).toString('he
 router.get('/status', (req, res) => {
   const mode = storage.mode();
   res.json({
-    success: true, uploads: mode !== 'off', storage: mode, maxBytes: MAX_BYTES,
+    success: true, uploads: mode !== 'off', storage: mode, direct: direct.mode() !== 'off',
+    maxBytes: direct.mode() !== 'off' ? MAX_FILE : MAX_BYTES,
     accepted: ACCEPTED, categories: CATEGORIES
   });
 });
@@ -244,6 +251,109 @@ router.delete('/folders/:id', async (req, res) => {
   });
 });
 
+// ---------- Uploading straight to storage ----------
+// 1. POST /uploads says where to PUT each part and gives back a signed ticket.
+// 2. The browser sends the parts to storage.
+// 3. POST /uploads/complete with the ticket checks the file and adds it.
+// Nothing is saved in the database until step 3, so an upload that stops
+// halfway never shows up; R2 throws its parts away by itself.
+
+const TICKET_MS = 6 * 3600 * 1000; // as long as the part links work
+const makeTicket = (data) => {
+  const body = Buffer.from(JSON.stringify(data)).toString('base64url');
+  return `${body}.${sign(`file-upload:${body}`)}`;
+};
+// The ticket's contents, if we made it, for this person, and it's still valid.
+const readTicket = (ticket, user) => {
+  if (typeof ticket !== 'string' || ticket.length > 4000) return null;
+  const [body, sig] = ticket.split('.');
+  if (!body || !sig || !safeEqual(sign(`file-upload:${body}`), sig)) return null;
+  const data = JSON.parse(Buffer.from(body, 'base64url').toString());
+  return data.exp > Date.now() && data.userId === user.id && data.workspaceId === user.workspaceId ? data : null;
+};
+const BAD_TICKET = 'This upload has expired. Start it again.';
+const wrongType = (name) => (typeOf({ name })
+  ? `${name} doesn't look like a real .${extOf(name)} file.`
+  : `That file type isn't supported. Upload ${ACCEPTED}, or add a link instead.`);
+
+// POST /api/files/uploads  { name, size, clientId?, folderId?, taskId?, category? }
+router.post('/uploads', async (req, res) => {
+  const body = req.body || {};
+  if (direct.mode() === 'off') return res.status(503).json({ success: false, message: new storage.StorageUnavailableError().message });
+  const name = cleanName(body.name, '');
+  const type = typeOf({ name });
+  if (!type) return res.status(400).json({ success: false, message: wrongType(name) });
+  const size = Number(body.size);
+  if (!Number.isInteger(size) || size <= 0) return res.status(400).json({ success: false, message: `${name} is empty.` });
+  if (size > MAX_FILE) {
+    return res.status(413).json({ success: false, message: `Files can be up to ${MAX_FILE / 1024 ** 2} MB. Add bigger ones as a link.` });
+  }
+  const { placement, error } = await resolvePlacement(req.user, body);
+  if (error) return res.status(error[0]).json({ success: false, message: error[1] });
+  const full = await noRoomFor(size);
+  if (full) return res.status(413).json({ success: false, message: full });
+
+  const id = newFileId();
+  const key = `files/${req.user.workspaceId}/${id}.${extOf(name)}`;
+  const { uploadId, partSize, parts } = await direct.startUpload({ key, size, contentType: type.mime });
+  const ticket = makeTicket({
+    id, key, uploadId, name, size, placement, userId: req.user.id, workspaceId: req.user.workspaceId, exp: Date.now() + TICKET_MS
+  });
+  return res.status(201).json({ success: true, upload: { partSize, parts }, ticket });
+});
+
+// POST /api/files/uploads/complete  { ticket, parts: [{ partNumber, etag }] }
+router.post('/uploads/complete', async (req, res) => {
+  const t = readTicket(req.body?.ticket, req.user);
+  if (!t) return res.status(400).json({ success: false, message: BAD_TICKET });
+  const added = (file) => res.status(201).json({ success: true, message: `${file.name} uploaded.`, file: publicFile(file, req.user) });
+  const already = await db.getFileById(t.id); // asked twice, e.g. the first answer got lost
+  if (already) return added(already);
+
+  const parts = Array.isArray(req.body.parts) ? req.body.parts : [];
+  const ok = parts.length > 0 && parts.length <= 100
+    && parts.every((p) => Number.isInteger(p?.partNumber) && p.partNumber > 0 && typeof p.etag === 'string' && p.etag.length < 200);
+  if (!ok) return res.status(400).json({ success: false, message: 'The upload is not complete. Try it again.' });
+  try {
+    await direct.completeUpload({ key: t.key, uploadId: t.uploadId, parts });
+  } catch (err) {
+    console.warn('Could not complete a file upload:', err.name, err.message);
+    return res.status(400).json({ success: false, message: `${t.name} did not arrive in one piece. Try it again.` });
+  }
+
+  // Now it's in storage: keep it only if it's what was promised.
+  const refuse = async (status, message) => {
+    await direct.remove({ key: t.key, status: 'ready' });
+    return res.status(status).json({ success: false, message });
+  };
+  try {
+    if (await direct.storedSize(t.key) !== t.size) return await refuse(400, `${t.name} did not arrive in one piece. Try it again.`);
+    const type = typeOf(t);
+    if (!type.check(await direct.readStart(t.key))) return await refuse(400, wrongType(t.name));
+    const { placement, error } = await resolvePlacement(req.user, t.placement); // it may be gone by now
+    if (error) return await refuse(...error);
+    const full = await noRoomFor(t.size);
+    if (full) return await refuse(413, full);
+    return added(await db.createFile({
+      id: t.id, ...placement, name: t.name, size: t.size, mimeType: type.mime, storageKey: t.key, kind: 'upload',
+      uploadedBy: req.user.id, uploadedByName: req.user.name
+    }, req.user));
+  } catch (err) {
+    const saved = await db.getFileById(t.id).catch(() => null); // the same request, twice at once
+    if (saved) return added(saved);
+    await direct.remove({ key: t.key, status: 'ready' });
+    throw err;
+  }
+});
+
+// POST /api/files/uploads/cancel  { ticket }: throws away an unfinished upload.
+router.post('/uploads/cancel', async (req, res) => {
+  const t = readTicket(req.body?.ticket, req.user);
+  if (!t) return res.status(400).json({ success: false, message: BAD_TICKET });
+  if (!(await db.getFileById(t.id))) await direct.remove({ key: t.key, uploadId: t.uploadId, status: 'uploading' });
+  return res.json({ success: true });
+});
+
 // POST /api/files?clientId=&folderId=&taskId=&category=
 // Body: the raw file bytes. File name in X-File-Name (URI-encoded).
 router.post('/', express.raw({ type: () => true, limit: MAX_BYTES }), async (req, res) => {
@@ -258,12 +368,7 @@ router.post('/', express.raw({ type: () => true, limit: MAX_BYTES }), async (req
   // Older callers sent PDFs without a name or extension.
   if (!extOf(name) && isPdf(buffer)) name = `${name || 'document'}.pdf`;
   const type = typeOf({ name });
-  if (!type) {
-    return res.status(400).json({ success: false, message: `That file type isn't supported. Upload ${ACCEPTED}, or add a link instead.` });
-  }
-  if (!type.check(buffer)) {
-    return res.status(400).json({ success: false, message: `${name} doesn't look like a real .${extOf(name)} file.` });
-  }
+  if (!type || !type.check(buffer)) return res.status(400).json({ success: false, message: wrongType(name) });
 
   const { placement, error } = await resolvePlacement(req.user, req.query);
   if (error) return res.status(error[0]).json({ success: false, message: error[1] });
@@ -316,6 +421,36 @@ router.get('/', async (req, res) => {
   return res.json({ success: true, files: files.map((f) => publicFile(f, req.user)), totalBytes });
 });
 
+const notStored = (res, file) =>
+  res.status(404).json({ success: false, message: `${file.name} isn’t in this server’s storage. Upload it again.` });
+
+// A short-lived address the browser can read the file from without signing in.
+// Files that could run scripts never open in the page; they download.
+const directUrl = (file, download) => {
+  const type = typeOf(file);
+  return direct.fileUrl(file.storageKey, {
+    id: file.id, name: file.name, mimeType: type?.mime || 'application/octet-stream',
+    download: download || !type?.inline, ttlSeconds: 3600, route: 'library'
+  });
+};
+
+// GET /api/files/:id/link?download=1: { url } straight to storage, or url: null
+// for files that only come through the API (GET /api/files/:id).
+router.get('/:id/link', async (req, res) => {
+  const file = await db.getFileById(req.params.id);
+  if (!file) return res.status(404).json({ success: false, message: 'File not found.' });
+  res.set('Cache-Control', 'private, no-store');
+  if (file.kind === 'link') return res.json({ success: true, url: file.linkUrl });
+  if (!storage.isDirect(file.storageKey)) return res.json({ success: true, url: null });
+  try {
+    await direct.storedSize(file.storageKey);
+  } catch (err) {
+    if (direct.isMissing(err)) return notStored(res, file);
+    throw err;
+  }
+  return res.json({ success: true, url: await directUrl(file, !!req.query.download) });
+});
+
 // GET /api/files/:id: the file itself (uploads only; links open directly).
 router.get('/:id', async (req, res) => {
   const file = await db.getFileById(req.params.id);
@@ -325,13 +460,15 @@ router.get('/:id', async (req, res) => {
   }
   if (file.kind === 'link') return res.json({ success: true, url: file.linkUrl });
 
+  if (storage.isDirect(file.storageKey)) return res.redirect(302, await directUrl(file, !!req.query.download));
+
   let buffer;
   try {
     buffer = await storage.read({ key: file.storageKey, url: file.storageUrl });
   } catch (err) {
     // Added on a computer that keeps files on its own disk, or gone from storage.
     if (err.code !== 'ENOENT') throw err;
-    return res.status(404).json({ success: false, message: `${file.name} isn’t in this server’s storage. Upload it again.` });
+    return notStored(res, file);
   }
   const type = typeOf(file);
   const inline = req.query.download ? false : !!type?.inline;

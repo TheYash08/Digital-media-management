@@ -734,7 +734,7 @@ module.exports = {
 
   // Which workspace a link or a version belongs to, before one is known.
   async workspaceOf(kind, id) {
-    const table = { link: 'review_links', asset: 'review_assets', attachment: 'review_attachments' }[kind];
+    const table = { link: 'review_links', asset: 'review_assets', attachment: 'review_attachments', library: 'files' }[kind];
     const { rows } = await asSystem(() => query(`SELECT workspace_id FROM ${table} WHERE id = $1`, [id]));
     return rows[0]?.workspace_id || null;
   },

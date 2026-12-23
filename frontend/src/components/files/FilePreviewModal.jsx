@@ -20,8 +20,13 @@ export const FilePreviewModal = ({ file, onClose, onStep }) => {
     setObjectUrl(null);
     setText(null);
     setError('');
-    fileService.fetchBlob(file.url)
-      .then(async (blob) => {
+    // Video and sound start playing while they load; the rest loads first.
+    const streams = type === 'video' || type === 'audio';
+    (streams ? fileService.directUrl(file.url) : Promise.resolve(null))
+      .then(async (direct) => {
+        if (cancelled) return;
+        if (direct) { setObjectUrl(direct); return; }
+        const blob = await fileService.fetchBlob(file.url);
         if (cancelled) return;
         if (type === 'text') {
           setText((await blob.text()).slice(0, 200_000));
