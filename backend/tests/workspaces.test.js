@@ -113,7 +113,7 @@ const byId = () => {
   const m = made;
   const u = member.user.id;
   return [
-    ['get', `/api/tasks/${m.task}`], ['patch', `/api/tasks/${m.task}`, { title: 'Taken' }], ['delete', `/api/tasks/${m.task}`],
+    ['get', `/api/tasks/${m.task}`], ['get', `/api/tasks/${m.task}/live`], ['patch', `/api/tasks/${m.task}`, { title: 'Taken' }], ['delete', `/api/tasks/${m.task}`],
     ['post', `/api/tasks/${m.task}/start`], ['post', `/api/tasks/${m.task}/submit`], ['post', `/api/tasks/${m.task}/approve`],
     ['post', `/api/tasks/${m.task}/request-changes`, { reason: 'x' }], ['post', `/api/tasks/${m.task}/comments`, { content: 'x' }],
     ['post', `/api/tasks/${m.task}/attachments`, { name: 'x' }],

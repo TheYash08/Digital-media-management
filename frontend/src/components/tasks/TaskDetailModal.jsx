@@ -18,12 +18,17 @@ import FilePreviewModal from '../files/FilePreviewModal';
 import { FileTile, previewType, linkProvider } from '../files/fileUtils';
 import { LabelPill, VideoThumb } from '../review/workspaceUi';
 import ApprovedMoment from '../review/ApprovedMoment';
+import useLive from '../review/useLive';
+import usePolling from '../review/usePolling';
 import { DropMenu } from '../ui/menu';
 import { SlideTabs } from '../ui/tabs';
 import { confirmDialog, useFocusTrap } from '../ui/dialog';
 
 // "Video Editing" -> "Video editing"
 const sentence = (s) => s.charAt(0) + s.slice(1).toLowerCase();
+
+// What a live update can change in the panel, besides comments and files.
+const SHOWN = ['status', 'title', 'description', 'type', 'deadline', 'urgency', 'assignedTo', 'managerId', 'clientId'];
 
 // One task, open beside the list (docked) or over a page. On phones it is the
 // whole screen. The next step is always the one button at the bottom.
@@ -75,6 +80,37 @@ export const TaskDetailModal = ({
   const [approvedTask, setApprovedTask] = useState(null); // the approval moment is showing
   const [pending, setPending] = useState(null);
   const panel = useRef(null);
+  const commentForm = useRef(null);
+  const sending = useRef(false);
+  const current = useRef(null);
+  current.current = isOpen && task ? { task, detailsLoading, onTaskUpdated } : null;
+
+  // Someone else commented, or moved the task along: fetch it again. The open
+  // connection says when; the slow timer covers a dropped one.
+  const refresh = async () => {
+    const id = current.current?.task.id;
+    if (!id || sending.current) return; // sending asks again when it's done
+    try {
+      const res = await taskService.getTaskById(id);
+      const now = current.current;
+      if (!res.task || now?.task.id !== id || now.detailsLoading || sending.current) return;
+      const old = now.task;
+      const had = new Set((old.comments || []).map((c) => c.id));
+      const comments = (res.task.comments || []).map((c) => (had.has(c.id) ? c : { ...c, arrived: true }));
+      const added = comments.some((c) => c.arrived);
+      const same = !added && comments.length === had.size && SHOWN.every((k) => (old[k] ?? '') === (res.task[k] ?? ''))
+        && (old.attachments || []).length === (res.task.attachments || []).length;
+      if (same) return;
+      // Follow the conversation only when its end is already in view.
+      const box = commentForm.current?.getBoundingClientRect();
+      const follow = added && box && box.top < window.innerHeight && box.bottom > 0;
+      now.onTaskUpdated({ ...res.task, comments }, { quiet: old.status === res.task.status });
+      if (follow) requestAnimationFrame(() => commentForm.current?.scrollIntoView({ block: 'nearest' }));
+    } catch { /* the next change or tick tries again */ }
+  };
+  const watching = !!isOpen && !!task?.id;
+  const live = useLive(() => taskService.live(task.id), refresh, watching, task?.id || '');
+  usePolling(refresh, live ? 60000 : 10000, watching);
   const wide = typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches;
   const modal = !docked || !wide;
   useFocusTrap(panel, isOpen && modal && !!task);
@@ -195,6 +231,7 @@ export const TaskDetailModal = ({
     const draft = { id: `new-${Date.now()}`, content, userName: user?.name, avatarUrl: user?.avatarUrl, userRole: user?.role, createdAt: new Date().toISOString(), fresh: true };
     setCommentInput('');
     setPending(draft);
+    sending.current = true;
     try {
       const res = await taskService.addComment(task.id, content);
       if (res.success) onTaskUpdated({ ...task, comments: [...before, res.comment] }, { quiet: true });
@@ -203,6 +240,8 @@ export const TaskDetailModal = ({
       showToast(err.message || 'The comment was not sent. Try again.', 'error');
     } finally {
       setPending(null);
+      sending.current = false;
+      refresh(); // anything that came in while this was going out
     }
   };
 
@@ -345,7 +384,7 @@ export const TaskDetailModal = ({
               <ul className="space-y-4">
                 {comments.length === 0 && <li className="text-body text-mute">No comments yet.</li>}
                 {comments.map((c) => (
-                  <li key={c.id} className={`flex gap-3 ${c.fresh ? 'animate-note-in' : ''}`}>
+                  <li key={c.id} className={`flex gap-3 ${c.fresh || c.arrived ? 'animate-note-in' : ''}`}>
                     <Avatar name={c.userName.replace(' (client)', '')} src={c.avatarUrl} size={28} className="mt-0.5" />
                     <div className="min-w-0">
                       <p className="text-small text-mute"><span className="text-body font-semibold text-ink">{c.userName.replace(' (client)', '')}</span> {c.userRole === 'client' ? 'Client' : roleLabel(c.userRole)}, {c.fresh ? 'sending…' : formatRelativeTime(c.createdAt)}</p>
@@ -356,7 +395,7 @@ export const TaskDetailModal = ({
                 ))}
               </ul>
             )}
-            <form onSubmit={handleAddComment} className="mt-4 relative">
+            <form ref={commentForm} onSubmit={handleAddComment} className="mt-4 relative">
               <input type="text" value={commentInput} onChange={(e) => setCommentInput(e.target.value)} placeholder="Write a comment" aria-label="Write a comment" className="field !rounded-full !pl-4 !pr-12" />
               <button type="submit" disabled={!commentInput.trim()} aria-label="Send comment" className="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 pointer-coarse:w-9 pointer-coarse:h-9 rounded-full bg-purple text-white inline-flex items-center justify-center disabled:bg-mist disabled:text-faint transition-colors"><ArrowUp className="w-4 h-4" /></button>
             </form>

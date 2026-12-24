@@ -2,6 +2,7 @@ const router = require("../utils/asyncRouter")();
 const db = require('../services/db');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const { canAccessTask } = require('../utils/taskAccess');
+const realtime = require('../services/realtime');
 
 // All task routes require authentication
 router.use(authenticateToken);
@@ -9,6 +10,9 @@ router.use(authenticateToken);
 // Free text from a form: anything that isn't text counts as empty.
 const MAX_TEXT = 5000;
 const text = (v) => (typeof v === 'string' ? v.trim().slice(0, MAX_TEXT) : '');
+
+// Tells everyone who has this task open to fetch it again.
+const changed = (taskId) => realtime.publish([realtime.channels.task(taskId)], { type: 'task', taskId });
 
 const denyTaskAccess = (res) =>
   res.status(403).json({ success: false, message: 'You do not have access to this task.' });
@@ -112,6 +116,19 @@ router.get('/:id', async (req, res) => {
     success: true,
     task
   });
+});
+
+// GET /api/tasks/:id/live : where an open task listens for changes.
+router.get('/:id/live', async (req, res) => {
+  const task = await db.getTaskById(req.params.id);
+  if (!task) return res.status(404).json({ success: false, message: 'Task not found.' });
+  if (!(await canAccessTask(req.user, task))) return denyTaskAccess(res);
+  try {
+    return res.json({ success: true, ...(await realtime.connectInfo([realtime.channels.task(task.id)])) });
+  } catch (err) {
+    console.warn('Live updates unavailable:', err.message);
+    return res.json({ success: true, mode: 'off' });
+  }
 });
 
 // POST /api/tasks (Manager and Owner only)
@@ -287,6 +304,7 @@ router.patch('/:id', requireRole(['owner', 'manager']), async (req, res) => {
     });
   }
 
+  await changed(task.id);
   return res.json({
     success: true,
     message: 'Task updated successfully.',
@@ -338,6 +356,7 @@ router.post('/:id/start', async (req, res) => {
     message: `${req.user.name} started working on this task.`
   });
 
+  await changed(task.id);
   return res.json({
     success: true,
     message: 'Task is now In Progress.',
@@ -393,6 +412,7 @@ router.post('/:id/submit', async (req, res) => {
     });
   }
 
+  await changed(task.id);
   return res.json({
     success: true,
     message: 'Task submitted for approval.',
@@ -447,6 +467,7 @@ router.post('/:id/request-changes', requireRole(['owner', 'manager']), async (re
     });
   }
 
+  await changed(task.id);
   return res.json({
     success: true,
     message: 'Changes requested successfully.',
@@ -497,6 +518,7 @@ router.post('/:id/approve', requireRole(['owner', 'manager']), async (req, res) 
     });
   }
 
+  await changed(task.id);
   return res.json({
     success: true,
     message: 'Task approved and marked finished.',
@@ -522,6 +544,7 @@ router.post('/:id/comments', async (req, res) => {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
 
+  await changed(task.id);
   return res.status(201).json({ success: true, comment });
 });
 
@@ -557,6 +580,7 @@ router.post('/:id/attachments', async (req, res) => {
     return res.status(404).json({ success: false, message: 'Task not found.' });
   }
 
+  await changed(task.id);
   return res.status(201).json({ success: true, attachment });
 });
 

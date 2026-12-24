@@ -406,6 +406,7 @@ const applyDecision = async ({ item, asset, decision, note, actor }) => {
         action: 'CHANGES_REQUESTED', message: `${actor.name} requested changes on ${label} via the review link.`
       });
     }
+    await realtime.publish([realtime.channels.task(task.id)], { type: 'task', taskId: task.id });
   }
 
   await notifyTeam({

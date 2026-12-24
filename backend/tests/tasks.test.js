@@ -58,3 +58,40 @@ describe('task search', () => {
     expect(res.body.tasks.some((t) => t.assignedTo === USERS.employee)).toBe(true);
   });
 });
+
+describe('live updates on an open task', () => {
+  const http = require('http');
+  const { app, as, USERS, tomorrow } = require('./helpers');
+
+  test('a comment reaches people who have the task open, and only them', async () => {
+    const [owner, emp, other] = [await as('owner'), await as('employee'), await as('otherEmployee')];
+    const make = async () => (await owner.post('/api/tasks').send({ title: 'QA live', type: 'video_editing', assignedTo: USERS.employee, deadline: tomorrow() })).body.task.id;
+    const [id, quiet] = [await make(), await make()];
+    expect((await other.get(`/api/tasks/${id}/live`)).status).toBe(403);
+    expect((await emp.get('/api/tasks/nope/live')).status).toBe(404);
+
+    const server = http.createServer(app).listen(0);
+    const listen = async (taskId) => {
+      const { mode, url } = (await emp.get(`/api/tasks/${taskId}/live`)).body;
+      expect(mode).toBe('local');
+      const box = { text: '' };
+      await new Promise((ok) => {
+        box.req = http.get({ port: server.address().port, path: url }, (res) => { res.on('data', (d) => { box.text += d; ok(); }); });
+        box.req.on('error', () => {});
+      });
+      return box;
+    };
+    const [here, elsewhere] = [await listen(id), await listen(quiet)];
+    await owner.post(`/api/tasks/${id}/comments`).send({ content: 'Private words' });
+    await emp.post(`/api/tasks/${id}/start`);
+    await new Promise((r) => { setTimeout(r, 100); });
+    expect(here.text.match(/"name":"task"/g)).toHaveLength(2);
+    expect(here.text).not.toContain('Private words'); // only says that something changed
+    expect(elsewhere.text).not.toContain('"name"');
+
+    here.req.destroy(); elsewhere.req.destroy();
+    server.closeAllConnections();
+    await new Promise((r) => { server.close(r); });
+    for (const t of [id, quiet]) await owner.delete(`/api/tasks/${t}`);
+  });
+});

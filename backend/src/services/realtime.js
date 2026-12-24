@@ -1,4 +1,4 @@
-// Live updates for the review workspace ("something changed, reload").
+// Live updates for reviews and open tasks ("something changed, reload").
 //
 //   ably   ABLY_API_KEY is set: events go out through Ably (works on Vercel,
 //          where a function can't hold a connection open).
@@ -163,7 +163,9 @@ const connectInfo = async (channels) => {
 
 const channels = {
   item: (id) => `review:item:${id}`,
-  project: (id) => `review:project:${id}`
+  project: (id) => `review:project:${id}`,
+  // Under review: too, the only names the Ably tokens are asked for.
+  task: (id) => `review:task:${id}`
 };
 
 module.exports = { mode, publish, check, connectInfo, streamHandler, channels };

@@ -3,6 +3,7 @@ import api from './api';
 export const taskService = {
   getTasks: (params = {}) => api.get('/tasks', params),
   getTaskById: (id) => api.get(`/tasks/${id}`),
+  live: (id) => api.get(`/tasks/${id}/live`),
   createTask: (taskData) => api.post('/tasks', taskData),
   createTasksBulk: (tasks, { attachFileId } = {}) => api.post('/tasks/bulk', { tasks, attachFileId }),
   updateTask: (id, updates) => api.patch(`/tasks/${id}`, updates),
