@@ -1,11 +1,11 @@
 import React, { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { formatDistanceToNowStrict } from 'date-fns';
-import { ArrowDownUp, Check, CheckCheck, ChevronDown, Copy, Download, File as FileIcon, ListFilter, Lock, MoreHorizontal, PenLine, Search, SmilePlus, Table2, Trash2, X } from 'lucide-react';
+import { ArrowDownUp, Check, CheckCheck, ChevronDown, Copy, Download, File as FileIcon, Globe, ListFilter, Lock, MoreHorizontal, PenLine, Search, SmilePlus, Table2, Trash2, X } from 'lucide-react';
 import { csvCell, formatTime, saveText, tagsIn, timecode, useEvent } from './reviewUtils';
 import { renderBody } from './mentions';
 import { VoicePlayer } from './VoiceNote';
 import { Composer } from './Composer';
 import { formatFileSize } from '../../services/fileService';
+import { Avatar } from '../common/Avatar';
 import { DropMenu } from '../ui/menu';
 import Popover from '../ui/popover';
 
@@ -23,7 +23,15 @@ const compare = {
   done: (a, b) => Number(b.resolved) - Number(a.resolved) || byTime(a, b)
 };
 
-const ago = (at) => (Date.now() - new Date(at) < 60000 ? 'Just now' : formatDistanceToNowStrict(new Date(at), { addSuffix: true }));
+// Short, as there's little room beside a name: now, 5m, 3h, 14d, 2y.
+const ago = (at) => {
+  const min = Math.floor((Date.now() - new Date(at)) / 60000);
+  if (min < 1) return 'now';
+  if (min < 60) return `${min}m`;
+  if (min < 1440) return `${Math.floor(min / 60)}h`;
+  return min < 525600 ? `${Math.floor(min / 1440)}d` : `${Math.floor(min / 525600)}y`;
+};
+const When = ({ at }) => <time dateTime={at} title={new Date(at).toLocaleString()} className="num shrink-0 text-small text-mute-dark">{ago(at)}</time>;
 
 const NO_FILTER = { drawing: false, file: false, voice: false, done: false, open: false, unread: false, mine: false, tags: [], people: [] };
 const NONE = [];
@@ -79,63 +87,95 @@ const Reactions = ({ c, onReact }) => (
 
 // Opens against the row, not the button, so it always fits in the panel.
 const ReactButton = ({ c, onReact, align = 'left' }) => (
-  <Popover label="React" side="top" align={align} width="w-max" className="static" trigger={<button type="button" className="btn-icon !w-8 !h-8 pointer-coarse:!w-11 pointer-coarse:!h-11"><SmilePlus className="w-4 h-4" /></button>}>
-    {(close) => <div className="flex">{REACTIONS.map((e) => <button key={e} type="button" aria-label={e} onClick={() => { close(); onReact(c, e, !c.reactions?.find((r) => r.emoji === e)?.mine); }} className="w-9 h-9 pointer-coarse:h-11 rounded-lg text-[19px] hover:bg-white/10">{e}</button>)}</div>}
+  <Popover label="React" side="top" align={align} width="w-max max-w-full" className="static" trigger={<button type="button" className="btn-icon !w-8 !h-8 pointer-coarse:!w-11 pointer-coarse:!h-11"><SmilePlus className="w-4 h-4" /></button>}>
+    {(close) => <div className="flex flex-wrap">{REACTIONS.map((e) => <button key={e} type="button" aria-label={e} onClick={() => { close(); onReact(c, e, !c.reactions?.find((r) => r.emoji === e)?.mine); }} className="w-[31px] h-9 pointer-coarse:h-11 rounded-lg text-[19px] hover:bg-white/10">{e}</button>)}</div>}
   </Popover>
 );
 
 const sameReplies = (a, b) => a === b || (a.length === b.length && a.every((c, i) => c === b[i]));
 
-const CommentRow = memo(({ c, replies, isActive, unread, unreadReplies, isReplying, versionLabel, fps, format, viewer, on, replyBox }) => {
+const small = 'btn-icon !w-8 !h-8 pointer-coarse:!w-11 pointer-coarse:!h-11';
+const onHover = 'pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 transition-opacity';
+const TeamOnly = () => <span className="shrink-0 inline-flex items-center gap-1 text-small text-mute-dark"><Lock className="w-3.5 h-3.5" aria-hidden="true" /> Team only</span>;
+const NewDot = () => <span className="shrink-0 self-center inline-block w-2 h-2 rounded-full bg-purple-bright"><span className="sr-only">New</span></span>;
+
+// A round tick at the end of the card: an outline while open, green once done.
+const DoneTick = ({ done }) => (
+  <span className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${done ? 'bg-ok-bright text-ink' : 'ring-[1.5px] ring-inset ring-white/35 text-white/60 group-hover/tick:ring-white group-hover/tick:text-white'}`}><Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" /></span>
+);
+
+const CommentRow = memo(({ c, number, photos, replies, isActive, unread, unreadReplies, isReplying, versionLabel, fps, format, viewer, on, replyBox }) => {
   const can = viewer.canDelete;
+  const team = viewer.kind !== 'guest';
   return (
-    <li data-comment={c.id} className={`lazy-row group scroll-m-2 rounded-lg transition-colors ${c.waiting ? 'animate-note-in' : ''} ${isActive ? 'bg-white/10' : 'hover:bg-white/[0.05]'}`}>
-      <div className="px-2.5 pt-2.5 pb-1">
-        <button type="button" onClick={() => on.select(c)} className="w-full text-left rounded">
-          <span className="flex items-baseline gap-2">
-            {unread && <span className="self-center w-2 h-2 rounded-full bg-purple-bright shrink-0"><span className="sr-only">New</span></span>}
-            <span className="text-body font-semibold truncate">{c.authorName}</span>
-            <span className="text-small text-mute-dark shrink-0">{c.authorType === 'guest' ? 'Client' : c.internal ? <><Lock className="inline w-3 h-3 -mt-0.5" /> Team only</> : ''}</span>
-            <time dateTime={c.createdAt} className="ml-auto shrink-0 text-small text-mute-dark">{c.waiting ? 'Sending…' : ago(c.createdAt)}</time>
-          </span>
-          <span className="block mt-1 text-body">
-            {versionLabel && <span className="mr-1.5 text-small text-mute-dark">{versionLabel}</span>}
-            {c.timeMs != null ? <span className="num mr-1.5 px-1.5 py-0.5 rounded-md bg-purple/35 text-[#D9CBFF] text-small">{formatTime(c.timeMs, fps, format, true)}</span> : <span className="mr-1.5 text-small text-mute-dark">Whole video</span>}
-            <span className={`whitespace-pre-wrap break-words ${c.resolved ? 'text-mute-dark' : 'text-white/90'}`}>{renderBody(c.body, c.mentions)}</span>
-          </span>
-          {c.drawing && <span className="mt-1 flex items-center gap-1.5 text-small text-mute-dark"><PenLine className="w-3.5 h-3.5" /> Drawing on the frame</span>}
-        </button>
-        {c.attachments?.length > 0 && <Attachments files={c.attachments} onVoice={on.voice} />}
-        {c.reactions?.length > 0 && <Reactions c={c} onReact={on.react} />}
+    <li data-comment={c.id} className={`lazy-row group scroll-m-2 rounded-xl transition-colors ${c.waiting ? 'animate-note-in' : ''} ${isActive ? 'bg-white/[0.11] ring-1 ring-inset ring-purple-bright/70' : 'bg-white/[0.05] hover:bg-white/[0.08]'}`}>
+      <div className="flex gap-3 pl-3 pr-3 pt-3">
+        <Avatar name={c.authorName} src={photos.get(c.userId)} size={30} />
+        <div className="flex-1 min-w-0">
+          <button type="button" onClick={() => on.select(c)} className="w-full text-left rounded">
+            <span className="flex items-baseline gap-1.5">
+              {unread && <NewDot />}
+              <span className="text-body font-semibold truncate">{c.authorName}</span>
+              {c.waiting ? <span className="shrink-0 text-small text-mute-dark">Sending…</span> : <When at={c.createdAt} />}
+              {c.authorType === 'guest' && team && <span className="shrink-0 text-small text-mute-dark">Client</span>}
+              <span className="ml-auto" />
+              {c.internal ? <TeamOnly /> : number && (
+                <span className="num shrink-0 self-center inline-flex items-center gap-1 text-small text-mute-dark">
+                  <span><span className="sr-only">Comment </span>#{number}</span>
+                  {team && <span title="Public: the client sees this"><Globe className="w-4 h-4" aria-hidden="true" /><span className="sr-only">, public</span></span>}
+                </span>
+              )}
+            </span>
+            <span className="block mt-1.5 text-body">
+              {versionLabel && <span className="mr-1.5 text-small text-mute-dark">{versionLabel}</span>}
+              {c.timeMs != null ? <span className="num mr-2 px-1.5 py-0.5 rounded-md bg-purple/35 text-[#D9CBFF]">{formatTime(c.timeMs, fps, format, true)}</span> : <span className="mr-2 text-small text-mute-dark">Whole video</span>}
+              <span className="whitespace-pre-wrap break-words text-white/90">{renderBody(c.body, c.mentions)}</span>
+            </span>
+            {c.drawing && <span className="mt-1.5 flex items-center gap-1.5 text-small text-mute-dark"><PenLine className="w-3.5 h-3.5" aria-hidden="true" /> Drawing on the frame</span>}
+          </button>
+          {c.attachments?.length > 0 && <Attachments files={c.attachments} onVoice={on.voice} />}
+          {c.reactions?.length > 0 && <Reactions c={c} onReact={on.react} />}
+          {replies.length > 0 && (
+            <ul className="mt-3 space-y-3">
+              {replies.map((r) => (
+                <li key={r.id} className="relative flex items-start gap-2 text-body">
+                  <Avatar name={r.authorName} src={photos.get(r.userId)} size={22} />
+                  <div className="flex-1 min-w-0">
+                    <p className="flex flex-wrap items-baseline gap-x-1.5">
+                      {unreadReplies.includes(r.id) && <NewDot />}
+                      <strong className="min-w-0 truncate font-semibold">{r.authorName}</strong>
+                      {r.waiting ? <span className="text-small text-mute-dark">Sending…</span> : <When at={r.createdAt} />}
+                      {r.authorType === 'guest' && team && <span className="text-small text-mute-dark">Client</span>}
+                      {r.internal && <TeamOnly />}
+                    </p>
+                    {r.body && <p className="whitespace-pre-wrap break-words text-white/90">{renderBody(r.body, r.mentions)}</p>}
+                    {r.attachments?.length > 0 && <Attachments files={r.attachments} onVoice={on.voice} />}
+                    {r.reactions?.length > 0 && <Reactions c={r} onReact={on.react} />}
+                  </div>
+                  {!r.waiting && <span className={`flex -my-1 -mr-1.5 ${onHover}`}><ReactButton c={r} onReact={on.react} align="right" />{can?.(r) && <button type="button" onClick={() => on.remove(r)} aria-label="Delete reply" title="Delete reply" className={small}><X className="w-4 h-4" /></button>}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
-      {replies.length > 0 && (
-        <ul className="mt-1 mx-2.5 pl-3 space-y-2 border-l border-white/20">
-          {replies.map((r) => (
-            <li key={r.id} className="relative flex items-start gap-1 text-body">
-              <div className="flex-1 min-w-0">
-                <p className="whitespace-pre-wrap break-words text-white/90">{unreadReplies.includes(r.id) && <span className="inline-block mr-1.5 w-2 h-2 rounded-full bg-purple-bright"><span className="sr-only">New</span></span>}<strong className="text-white">{r.authorName}</strong>{r.authorType === 'guest' && <span className="text-small text-mute-dark"> Client</span>}{r.internal && <span className="text-small text-mute-dark"> <Lock className="inline w-3 h-3 -mt-0.5" /> Team only</span>} {renderBody(r.body, r.mentions)}</p>
-                {r.attachments?.length > 0 && <Attachments files={r.attachments} onVoice={on.voice} />}
-                {r.reactions?.length > 0 && <Reactions c={r} onReact={on.react} />}
-              </div>
-              {!r.waiting && <span className="flex -my-1"><ReactButton c={r} onReact={on.react} align="right" />{can?.(r) && <button type="button" onClick={() => on.remove(r)} aria-label="Delete reply" title="Delete reply" className="btn-icon !w-8 !h-8 pointer-coarse:!w-11 pointer-coarse:!h-11"><X className="w-4 h-4" /></button>}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
-      {!c.waiting && (
-        <div className="relative flex items-center px-1 pb-1 text-small font-semibold">
-          <button type="button" onClick={() => on.reply(c)} aria-expanded={isReplying} className="px-1.5 h-8 pointer-coarse:h-11 text-mute-dark hover:text-white">Reply</button>
+      {c.waiting ? <div className="h-3" /> : (
+        <div className="relative flex items-center pl-[54px] pr-2 pt-0.5 pb-1.5">
+          <button type="button" onClick={() => on.reply(c)} aria-expanded={isReplying} className="-ml-1.5 px-1.5 h-8 pointer-coarse:h-11 rounded-md text-small font-semibold text-white/80 hover:text-white">Reply</button>
+          <span className={`flex items-center ${onHover}`}>
+            <ReactButton c={c} onReact={on.react} />
+            {can?.(c) && <button type="button" onClick={() => on.remove(c)} aria-label="Delete comment" title="Delete comment" className={small}><Trash2 className="w-4 h-4" /></button>}
+          </span>
+          <span className="ml-auto" />
           {viewer.canResolve ? (
-            <button type="button" onClick={() => on.resolve(c, !c.resolved)} aria-pressed={!!c.resolved} className={`px-1.5 h-8 pointer-coarse:h-11 inline-flex items-center gap-1 ${c.resolved ? 'text-purple-bright' : 'text-mute-dark hover:text-white'}`}><Check className="w-3.5 h-3.5" /> {c.resolved ? 'Done' : 'Mark done'}</button>
-          ) : c.resolved && <span className="px-1.5 inline-flex items-center gap-1 text-purple-bright"><Check className="w-3.5 h-3.5" /> Done</span>}
-          <ReactButton c={c} onReact={on.react} />
-          {can?.(c) && <button type="button" onClick={() => on.remove(c)} aria-label="Delete comment" title="Delete comment" className="btn-icon !w-8 !h-8 pointer-coarse:!w-11 pointer-coarse:!h-11 ml-auto pointer-fine:opacity-0 group-hover:opacity-100 focus-visible:opacity-100"><Trash2 className="w-4 h-4" /></button>}
+            <button type="button" onClick={() => on.resolve(c, !c.resolved)} aria-pressed={!!c.resolved} aria-label="Done" title={c.resolved ? 'Done. Press to open it again.' : 'Mark done'} className="group/tick w-8 h-8 pointer-coarse:w-11 pointer-coarse:h-11 rounded-full flex items-center justify-center"><DoneTick done={c.resolved} /></button>
+          ) : c.resolved && <span title="Done" className="w-8 h-8 flex items-center justify-center"><DoneTick done /><span className="sr-only">Done</span></span>}
         </div>
       )}
-      {isReplying && <div className="px-2.5 pb-2.5">{replyBox}</div>}
+      {isReplying && <div className="px-3 pb-3">{replyBox}</div>}
     </li>
   );
-}, (a, b) => a.c === b.c && a.isActive === b.isActive && a.unread === b.unread && a.isReplying === b.isReplying && !b.isReplying
+}, (a, b) => a.c === b.c && a.number === b.number && a.photos === b.photos && a.isActive === b.isActive && a.unread === b.unread && a.isReplying === b.isReplying && !b.isReplying
   && a.versionLabel === b.versionLabel && a.format === b.format && a.fps === b.fps
   && sameReplies(a.replies, b.replies) && sameReplies(a.unreadReplies, b.unreadReplies));
 CommentRow.displayName = 'CommentRow';
@@ -196,6 +236,20 @@ export const CommentsPanel = ({
   const moreRef = useRef(null);
   const text = useDeferredValue(q.trim().toLowerCase());
   const versions = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
+
+  // Team members' photos. Clients have none, so they get their initials.
+  const photos = useMemo(() => new Map((people || NONE).filter((p) => p.avatarUrl).map((p) => [p.id, p.avatarUrl])), [people]);
+
+  // #1, #2… in the order they were written on each version. Team-only comments have no
+  // number, so "#4" means the same comment to the team and to the client.
+  const numbers = useMemo(() => {
+    const next = new Map();
+    const out = new Map();
+    comments.filter((c) => !c.parentId && !c.internal)
+      .sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1))
+      .forEach((c) => { const n = (next.get(c.assetId) || 0) + 1; next.set(c.assetId, n); out.set(c.id, n); });
+    return out;
+  }, [comments]);
 
   // Threads and their replies. Filters look at the whole thread.
   const { top, repliesOf } = useMemo(() => {
@@ -348,14 +402,14 @@ export const CommentsPanel = ({
             {(filters > 0 || scope !== 'all') && <button type="button" onClick={() => { setFilter(NO_FILTER); setScope('all'); }} className="block mt-1 h-9 font-semibold text-purple-bright">Show all comments</button>}
           </div>
         )}
-        <ol className="px-2 pt-1 pb-3 space-y-0.5" aria-label="Comments">
+        <ol className="px-3 pt-1 pb-3 space-y-2.5" aria-label="Comments">
           {(more ? list.slice(0, limit) : list).map((c) => {
             const v = versions.get(c.assetId);
             const replies = repliesOf.get(c.id) || NONE;
             const newReplies = replies.filter(isUnread);
             const replying = replyTo === c.id;
             return (
-              <CommentRow key={c.id} c={c} replies={replies} isActive={activeId === c.id} unread={isUnread(c)} unreadReplies={newReplies.length ? newReplies.map((r) => r.id) : NONE}
+              <CommentRow key={c.id} c={c} number={numbers.get(c.id)} photos={photos} replies={replies} isActive={activeId === c.id} unread={isUnread(c)} unreadReplies={newReplies.length ? newReplies.map((r) => r.id) : NONE}
                 isReplying={replying} versionLabel={every ? `v${v?.version}` : ''} fps={v?.fps || 30} format={format} viewer={viewer} on={on}
                 replyBox={replying && (
                   <Composer reply autoFocus people={people} label={`Reply to ${c.authorName}`} placeholder="Reply" attach={attach && ((...a) => attach(c.assetId, ...a))} onStart={onStart}
@@ -368,8 +422,8 @@ export const CommentsPanel = ({
         {more && <div ref={moreRef} className="h-10 text-center text-small text-mute-dark" role="status">Loading more…</div>}
       </div>
 
-      <div className="shrink-0 px-3 pt-2 pb-3">
-        <Composer key={asset.id} ref={composerRef} people={people} clock={clock} fps={asset.fps || 30} format={format} label="Write a comment" placeholder="Leave a comment"
+      <div className="shrink-0">
+        <Composer docked key={asset.id} ref={composerRef} people={people} clock={clock} fps={asset.fps || 30} format={format} label="Write a comment" placeholder="Leave a comment"
           draftText={draftText} allowInternal={viewer.allowInternal} attach={attach && ((...a) => attach(asset.id, ...a))} draw={draw} onStart={onStart} onSend={onSend} />
       </div>
     </div>

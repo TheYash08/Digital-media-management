@@ -561,7 +561,8 @@ export const ReviewPlayer = ({
 
       {/* Comments, details and transcript */}
       <aside className={`flex-1 side:flex-none side:w-[300px] lg:!w-[360px] min-h-0 flex flex-col bg-ink-2 border-t side:border-t-0 side:border-l border-line-dark ${panelOpen ? '' : 'side:hidden'}`} aria-label="Comments and details">
-        <SlideTabs dark label="Side panel" value={tab} onChange={setTab} tabs={tabs} className="shrink-0 px-4 !border-line-dark" />
+        <SlideTabs dark look="pill" label="Side panel" value={tab} onChange={setTab} tabs={tabs}
+          className="shrink-0 mx-3 mt-3 [@media(max-height:500px)]:mt-1.5 !w-auto !rounded-xl pointer-coarse:p-0.5 pointer-coarse:[&>button]:!h-11 [&>button]:flex-1 [&>button]:justify-center [&>button]:!rounded-lg [&>button>[aria-hidden]]:!rounded-lg" />
         <CommentsPanel
           hidden={tab !== 'comments'} asset={asset} assets={assets} comments={comments} waiting={waiting} clock={clock} format={format} viewer={viewer} people={people}
           seenAt={seenAt} onSeen={onSeen} activeId={activeId} reveal={reveal} title={title} asideTop={asideTop} composerRef={composerRef} draftText={draftText}

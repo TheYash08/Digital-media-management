@@ -15,13 +15,14 @@ const icon = 'w-[18px] h-[18px]';
 
 const TimeChip = ({ clock, fps, format }) => {
   const label = useClock(clock, (ms) => formatTime(ms, fps, format));
-  return <span className="num shrink-0 px-1.5 rounded-md bg-purple/35 text-[#D9CBFF] text-small leading-6">{format === 'frames' ? `Frame ${label}` : label}</span>;
+  return <span className="num shrink-0 px-1.5 rounded-md bg-purple/35 text-[#D9CBFF] text-body leading-6">{format === 'frames' ? `Frame ${label}` : label}</span>;
 };
 
 // Where comments and replies are written, recorded, or drawn.
+// docked: fills the foot of the panel, edge to edge, instead of sitting in its own box.
 // onSend({ body, files, pin, internal }) should throw if it couldn't be sent.
 export const Composer = forwardRef(({
-  people, clock, fps, format, reply = false, placeholder, label, autoFocus,
+  people, clock, fps, format, reply = false, docked = false, placeholder, label, autoFocus,
   allowInternal, attach, draw, onStart, onSend, onEscape, draftText
 }, ref) => {
   // draftText keeps the words when this box is rebuilt for another version.
@@ -89,10 +90,10 @@ export const Composer = forwardRef(({
   };
 
   return (
-    <form onSubmit={submit} aria-label={label} className="relative rounded-xl bg-ink-3 ring-1 ring-line-dark focus-within:ring-purple-bright/60 transition-shadow"
+    <form onSubmit={submit} aria-label={label} className={`relative bg-ink-3 ${docked ? 'border-t border-line-dark focus-within:border-purple-bright/60 transition-colors' : 'rounded-xl ring-1 ring-line-dark focus-within:ring-purple-bright/60 transition-shadow'}`}
       onDragOver={(e) => { if (attach && e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
       onDrop={(e) => { if (attach && e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } }}>
-      <div className="flex items-start gap-2 px-3 pt-2.5">
+      <div className={`flex items-start gap-2 px-3 ${docked ? 'pt-3.5' : 'pt-2.5'}`}>
         {!reply && pin && <TimeChip clock={clock} fps={fps} format={format} />}
         <div className="flex-1 min-w-0">
           <MentionTextarea
@@ -131,7 +132,7 @@ export const Composer = forwardRef(({
       {recording ? (
         <VoiceRecorder onDone={(file, meta) => { setRecording(false); add(file, { kind: 'voice', ...meta }); }} onCancel={(message) => { setRecording(false); setError(message); }} />
       ) : (
-        <div className="flex items-center p-1 [&_.btn-icon]:pointer-fine:w-8">
+        <div className={`flex items-center [&_.btn-icon]:pointer-fine:w-8 ${docked ? 'px-2 pt-2 pb-2.5 [&_.btn-icon]:rounded-lg' : 'p-1'}`}>
           {!reply && <button type="button" onClick={() => setPin((v) => !v)} aria-pressed={pin} aria-label="Pin to this moment" title={pin ? 'On this moment. Press to comment on the whole video.' : 'On the whole video. Press to pin to this moment.'} className={`btn-icon ${pin ? '!text-purple-bright' : ''}`}><Clock className={icon} /></button>}
           {attach && canRecord() && <button type="button" onClick={() => { onStart?.(); setError(''); setRecording(true); }} disabled={files.length >= MAX_FILES} aria-label="Record a voice note" title="Record a voice note" className="btn-icon"><Mic className={icon} /></button>}
           {attach && (
@@ -147,13 +148,13 @@ export const Composer = forwardRef(({
           <span className="ml-auto" />
           {allowInternal && (
             <DropMenu label="Who sees this" side="top" width="w-56"
-              trigger={<button type="button" className="btn-sm h-9 pointer-coarse:h-11 px-2.5 mr-1 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 text-small font-semibold bg-white/[0.08] hover:bg-white/[0.14]" aria-label={`Who sees this: ${internal ? 'team only' : 'public'}`}>{internal ? <Lock className="w-3.5 h-3.5" /> : <Globe className="w-3.5 h-3.5" />}<span className="side:max-lg:hidden">{internal ? 'Team only' : 'Public'}</span><ChevronDown className="w-3.5 h-3.5 -mr-0.5 pointer-coarse:hidden" /></button>}
+              trigger={<button type="button" className="btn-sm h-9 pointer-coarse:h-11 px-2.5 mr-2 rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 text-small font-semibold bg-white/[0.08] hover:bg-white/[0.14]" aria-label={`Who sees this: ${internal ? 'team only' : 'public'}`}>{internal ? <Lock className="w-3.5 h-3.5" /> : <Globe className="w-3.5 h-3.5" />}<span className="side:max-lg:hidden">{internal ? 'Team only' : 'Public'}</span><ChevronDown className="w-3.5 h-3.5 -mr-0.5 pointer-coarse:hidden" /></button>}
               items={[
                 { label: 'Public', hint: 'Your team and the client', icon: Globe, checked: !internal, onClick: () => setInternal(false) },
                 { label: 'Team only', hint: 'The client never sees it', icon: Lock, checked: internal, onClick: () => setInternal(true) }
               ]} />
           )}
-          <button type="submit" disabled={!ready} aria-label={reply ? 'Send reply' : 'Send comment'} title="Send (Enter)" className="w-10 h-9 pointer-coarse:h-11 pointer-coarse:w-11 rounded-full bg-purple hover:bg-[#6D28D9] text-white flex items-center justify-center disabled:bg-white/10 disabled:text-mute-dark transition-colors"><SendHorizontal className={icon} /></button>
+          <button type="submit" disabled={!ready} aria-label={reply ? 'Send reply' : 'Send comment'} title="Send (Enter)" className="w-10 h-9 pointer-coarse:h-11 pointer-coarse:w-11 shrink-0 rounded-lg bg-purple hover:bg-[#6D28D9] text-white flex items-center justify-center disabled:bg-white/10 disabled:text-mute-dark transition-colors"><SendHorizontal className={icon} /></button>
         </div>
       )}
     </form>

@@ -135,7 +135,7 @@ export const VoicePlayer = ({ note, onPlay }) => {
       <button type="button" onClick={toggle} aria-label={playing ? 'Pause voice note' : `Play voice note, ${shortTime(note.durationMs)}`} className="w-9 h-9 shrink-0 rounded-full bg-white text-[#0B0A10] flex items-center justify-center">
         {playing ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
       </button>
-      <span className="relative flex-1 min-w-0 h-7 flex items-center gap-[2px] rounded focus-within:outline-2 focus-within:outline-purple-bright">
+      <span className="relative flex-1 min-w-0 h-7 flex items-center gap-[1.5px] rounded focus-within:outline-2 focus-within:outline-purple-bright">
         {peaks.map((p, i) => <span key={i} aria-hidden="true" className={`flex-1 min-w-px rounded-full ${i / peaks.length < at ? 'bg-purple-bright' : 'bg-white/35'}`} style={{ height: `${Math.max(12, p)}%` }} />)}
         <input type="range" min="0" max="1" step="0.01" value={at} aria-label="Position in the voice note" aria-valuetext={shortTime(at * note.durationMs)}
           onChange={(e) => { const v = Number(e.target.value); setAt(v); audio.current.currentTime = v * total; }} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />

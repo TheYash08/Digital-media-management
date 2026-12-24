@@ -58,6 +58,7 @@
 
   --color-ok: #16704A;
   --color-ok-soft: #E6F5ED;
+  --color-ok-bright: #3CCB7F; /* on dark */
   --color-warn: #8A5300;
   --color-warn-soft: #FDF3DC;
   --color-bad: #B4232E;
@@ -290,7 +291,7 @@
 .room .menu { background-color: #2A2638; color: var(--color-ink); box-shadow: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(200 190 255 / 0.14); }
 .room .menu-item:hover, .room .menu-item:focus-visible { background-color: #3A3550; }
 /* Rows far down a long list are laid out only when they come near the screen. */
-.lazy-row { content-visibility: auto; contain-intrinsic-size: auto 96px; }
+.lazy-row { content-visibility: auto; contain-intrinsic-size: auto 118px; }
 .lazy-row:focus-within, .lazy-row:has([aria-expanded="true"]) { content-visibility: visible; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
