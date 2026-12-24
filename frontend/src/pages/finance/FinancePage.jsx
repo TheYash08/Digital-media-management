@@ -10,7 +10,6 @@ import { Card, MonthNav, Problem, Waiting } from '../../components/common/kit';
 import { ClientMark } from '../../components/clients/clientUtils';
 import { billingService, formatMoney, monthKey } from '../../services/peopleService';
 import { CYCLES } from '../../components/clients/ClientBilling';
-import { formatMinutes } from '../../services/timeService';
 
 // Owner only: the month across every client. Money in (payments received),
 // client costs, payroll, and what's left; plus bills coming due.
@@ -98,17 +97,17 @@ const Overview = ({ month, onMonth }) => {
             </Card>
           </div>
 
-          <Card title="By client" note="Left over is what remains after costs and the team’s time on their work.">
+          <Card title="By client" note="Left over is what remains after costs and freelancers. Salaries aren’t split between clients; they’re in Payroll above.">
             {!shown.clients.length ? <p className="text-body text-mute">No clients yet.</p> : (
               <>
                 <table className="hidden md:table w-full text-body">
-                  <thead><tr className="text-small text-mute">{['Client', 'Per month', 'Received', 'Costs', 'Team time', 'Left over'].map((h, i) => <th key={h} scope="col" className={cn('font-normal pb-2.5', i ? 'text-right pl-4' : 'text-left')}>{h}</th>)}</tr></thead>
+                  <thead><tr className="text-small text-mute">{['Client', 'Per month', 'Received', 'Costs', 'Freelancers', 'Left over'].map((h, i) => <th key={h} scope="col" className={cn('font-normal pb-2.5', i ? 'text-right pl-4' : 'text-left')}>{h}</th>)}</tr></thead>
                   <tbody>
                     {shown.clients.map((c) => (
                       <tr key={c.id} className="group">
                         <th scope="row" className="border-t border-line py-2.5 text-left font-semibold"><Link to={`/clients/${c.id}`} className="flex items-center gap-3 text-read group-hover:text-purple-deep"><ClientMark client={c} size={32} />{c.name}</Link></th>
                         <Amount v={c.mrr} f={money} /><Amount v={c.received} f={money} /><Amount v={c.costs} f={money} />
-                        <td className="num border-t border-line text-right pl-4">{c.teamCost ? money(c.teamCost) : <span className="text-mute">None</span>}{c.teamMinutes ? <span className="block text-small text-mute">{formatMinutes(c.teamMinutes)}</span> : null}</td>
+                        <Amount v={c.teamCost} f={money} />
                         <td className={cn('num border-t border-line text-right pl-4 text-read font-semibold', c.trueProfit < 0 && 'text-bad')}>{money(c.trueProfit)}</td>
                       </tr>
                     ))}

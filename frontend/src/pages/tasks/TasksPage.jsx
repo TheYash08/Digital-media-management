@@ -7,7 +7,7 @@ import userService from '../../services/userService';
 import clientService from '../../services/clientService';
 import TaskCard from '../../components/tasks/TaskCard';
 import { FilterButton, FilterChips, EMPTY_FILTERS } from '../../components/tasks/TaskFilters';
-import { dueOf, groupTasks, nextTask } from '../../components/tasks/taskGroups';
+import { dueOf, groupByPerson, groupTasks, nextTask } from '../../components/tasks/taskGroups';
 import NewTaskMenu from '../../components/tasks/NewTaskMenu';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
@@ -18,6 +18,7 @@ import { isValidDay, isValidDateField } from '../../utils/taskDateFilter';
 import { StatusMark, getStatusConfig, formatUrgencyDot } from '../../utils/formatters';
 
 const PAGE_SIZE = 50;
+const BOARD_SIZE = 200; // columns need the whole picture, so the board asks for more
 const TAB_STATUS = { changes: 'changes_requested', approval: 'shared_for_approval', completed: 'finished' };
 const BOARD = [
   ['Not started', ['not_started']],
@@ -26,6 +27,7 @@ const BOARD = [
   ['Approved', ['finished']]
 ];
 const VIEW_KEY = 'velnox_tasks_view';
+const BOARD_KEY = 'velnox_tasks_board_by';
 
 const readFilters = (params) => ({
   search: params.get('search') || '',
@@ -88,6 +90,11 @@ export const TasksPage = () => {
   const [error, setError] = useState('');
   const [view, setViewState] = useState(() => { try { return localStorage.getItem(VIEW_KEY) || 'list'; } catch { return 'list'; } });
   const setView = (v) => { setViewState(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* private window */ } };
+  // Leads can also see the board with one column per person.
+  const [boardBy, setBoardByState] = useState(() => { try { return localStorage.getItem(BOARD_KEY) === 'person' ? 'person' : 'status'; } catch { return 'status'; } });
+  const setBoardBy = (v) => { setBoardByState(v); try { localStorage.setItem(BOARD_KEY, v); } catch { /* private window */ } };
+  const byPerson = lead && boardBy === 'person';
+  const pageSize = view === 'board' ? BOARD_SIZE : PAGE_SIZE;
   const [tab, setTab] = useState('all');
   const listRef = useRef(null);
   const asked = useRef(0);
@@ -116,9 +123,9 @@ export const TasksPage = () => {
     }
     return taskService.getTasks({
       status: TAB_STATUS[tab] || f.status, urgency: f.urgency, type: f.type, search: f.search, clientId: f.clientId,
-      ...range, limit: PAGE_SIZE, offset
+      ...range, limit: pageSize, offset
     });
-  }, [filterKey, tab]);
+  }, [filterKey, tab, pageSize]);
 
   const loadTasks = useCallback(async () => {
     asked.current += 1;
@@ -198,6 +205,10 @@ export const TasksPage = () => {
   const filtering = ['search', 'status', 'urgency', 'type', 'clientId', 'date'].some((k) => filters[k]);
   const plain = tab === 'all' && !filtering;
   const groups = useMemo(() => groupTasks(tasks), [tasks]);
+  const columns = useMemo(() => (byPerson ? groupByPerson(tasks, people) : BOARD.map(([label, keys]) => ({
+    id: label, label, mark: keys[keys.length - 1], tasks: tasks.filter((t) => keys.includes(t.status))
+  }))), [byPerson, tasks, people]);
+  const more = tasks.length < total;
   const next = !lead && plain ? nextTask(tasks) : null;
 
   return (
@@ -240,20 +251,28 @@ export const TasksPage = () => {
               ? <EmptyState icon={CircleCheckBig} title={lead ? 'No tasks yet' : 'Nothing assigned to you'} description={lead ? 'Write the first brief and give it to someone.' : 'New work shows up here, with its brief and date.'} actionLabel={lead ? 'New task' : undefined} onAction={() => setCreating(true)} />
               : <div className="text-center"><EmptyState icon={SearchX} title="No tasks match" description="Take a filter off to see more." /><button type="button" onClick={clearFilters} className="btn-line -mt-8">Show all tasks</button></div>
           ) : view === 'board' ? (
-            <div className="relative flex gap-4 overflow-x-auto sm:[scrollbar-width:none] px-3 pt-4 pb-2 snap-x">
-              {BOARD.map(([label, keys]) => {
-                const here = tasks.filter((t) => keys.includes(t.status));
-                return (
-                  <section key={label} aria-label={label} className="snap-start flex-1 min-w-[250px]">
-                    <h2 className="flex items-center gap-2 pb-3 text-body font-semibold"><StatusMark status={keys[keys.length - 1]} /> {label} <span className="num font-normal text-mute">{here.length}</span></h2>
+            <>
+              {lead && (
+                <div className="px-3 pt-4">
+                  <SlideTabs look="pill" label="Group the board" value={boardBy} onChange={setBoardBy} tabs={[{ id: 'status', label: 'By status' }, { id: 'person', label: 'By person' }]} />
+                </div>
+              )}
+              {/* People can be many, so on a computer their columns wrap instead of running off the side. */}
+              <div className={`relative flex gap-4 overflow-x-auto sm:[scrollbar-width:none] px-3 scroll-px-3 pt-4 pb-2 snap-x ${byPerson ? 'sm:grid sm:grid-cols-[repeat(auto-fill,minmax(250px,1fr))] sm:gap-y-8' : ''}`}>
+                {columns.map((c) => (
+                  <section key={c.id} aria-label={c.label} className="snap-start flex-1 min-w-[250px]">
+                    <h2 className="flex items-center gap-2 pb-3 text-body font-semibold">
+                      {c.mark ? <StatusMark status={c.mark} /> : <Avatar name={c.person ? c.label : '?'} src={c.person?.avatarUrl} size={24} />}
+                      <span className="truncate">{c.label}</span> <span className="num font-normal text-mute">{c.tasks.length}{more && '+'}</span>
+                    </h2>
                     <div className="space-y-2">
-                      {here.map((t) => <TaskCard key={t.id} task={t} assignee={lead ? people.get(t.assignedTo) : null} selected={selected?.id === t.id} onClick={open} />)}
-                      {here.length === 0 && <p className="text-small text-mute">Nothing here.</p>}
+                      {c.tasks.map((t) => <TaskCard key={t.id} task={t} assignee={lead && !byPerson ? people.get(t.assignedTo) : null} showStatus={byPerson} selected={selected?.id === t.id} onClick={open} />)}
+                      {c.tasks.length === 0 && <p className="text-small text-mute">Nothing here.</p>}
                     </div>
                   </section>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            </>
           ) : (
             <>
               {next && (
@@ -276,9 +295,9 @@ export const TasksPage = () => {
               ))}
             </>
           )}
-          {!isLoading && tasks.length < total && (
+          {!isLoading && more && (
             <div className="flex justify-center pt-6">
-              <button type="button" onClick={loadMore} disabled={loadingMore} className="btn-line">{loadingMore ? 'Loading…' : `Show ${Math.min(PAGE_SIZE, total - tasks.length)} more`}</button>
+              <button type="button" onClick={loadMore} disabled={loadingMore} className="btn-line">{loadingMore ? 'Loading…' : `Show ${Math.min(pageSize, total - tasks.length)} more`}</button>
             </div>
           )}
         </div>

@@ -7,7 +7,7 @@ const { query, withTransaction } = require('../db/pool');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const { CURRENCY, isDate, parseMonth, currentMonth, today, parseAmount, round2, clean } = require('../services/money');
 const expenses = require('../services/expenses');
-const { monthCosts } = require('../services/teamCost');
+const { freelanceCosts } = require('../services/teamCost');
 const zoho = require('../services/zohoSync');
 
 router.use(authenticateToken, requireRole(['owner']));
@@ -122,7 +122,7 @@ router.get('/clients/:clientId', async (req, res) => {
     sums(client.id, m.first, m.next),
     sums(client.id, '1900-01-01', '9999-12-31')
   ]);
-  const team = (await monthCosts(m.month)).byClient.get(client.id) || { minutes: 0, timeCost: 0, pieceCost: 0, cost: 0 };
+  const team = (await freelanceCosts(m.month)).get(client.id) || 0;
   const subscriptions = subs.rows.map(toSub);
   const [zohoStatus, zohoInvoices, zohoLinks] = await Promise.all([
     zoho.status(), zoho.invoicesFor(client.id), zoho.linksFor(client.id)
@@ -145,11 +145,9 @@ router.get('/clients/:clientId', async (req, res) => {
       month: m.month,
       receivedThisMonth: month.received,
       costsThisMonth: month.costs,
-      // What the team's work on this client cost this month (hours × hourly
-      // cost for salaried members, piece pay for freelancers).
-      teamMinutesThisMonth: team.minutes,
-      teamCostThisMonth: team.cost,
-      trueProfitThisMonth: round2(month.received - month.costs - team.cost),
+      // Freelancers' pay for this client's work; salaries aren't split by client.
+      teamCostThisMonth: team,
+      trueProfitThisMonth: round2(month.received - month.costs - team),
       receivedAllTime: allTime.received,
       costsAllTime: allTime.costs,
       profitAllTime: round2(allTime.received - allTime.costs)
@@ -305,18 +303,18 @@ router.get('/overview', async (req, res) => {
              AND s.next_billing_date < (CURRENT_DATE + 15) ORDER BY s.next_billing_date LIMIT 50`)
   ]);
 
-  const team = (await monthCosts(m.month)).byClient;
+  const team = await freelanceCosts(m.month);
   const mrrByClient = new Map();
   subs.rows.map(toSub).forEach((s) => mrrByClient.set(s.clientId, round2((mrrByClient.get(s.clientId) || 0) + monthlyValue(s))));
 
   const clients = perClient.rows.map((r) => {
     const received = Number(r.received);
     const costs = Number(r.costs);
-    const t = team.get(r.id) || { minutes: 0, cost: 0 };
+    const t = team.get(r.id) || 0;
     return {
       id: r.id, name: r.name, status: r.status, mrr: mrrByClient.get(r.id) || 0, received, costs,
       profit: round2(received - costs),
-      teamMinutes: t.minutes, teamCost: t.cost, trueProfit: round2(received - costs - t.cost)
+      teamCost: t, trueProfit: round2(received - costs - t)
     };
   }).filter((c) => c.status !== 'archived' || c.received || c.costs || c.teamCost);
 

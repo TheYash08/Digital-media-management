@@ -3,7 +3,6 @@ import { format } from 'date-fns';
 import { Check, Pencil, Plus, Receipt, Repeat, Send, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { billingService, formatMoney } from '../../services/peopleService';
-import { formatMinutes } from '../../services/timeService';
 import api from '../../services/api';
 import { Dialog, confirmDialog } from '../ui/dialog';
 import { DropMenu } from '../ui/menu';
@@ -59,7 +58,7 @@ export const ClientBilling = ({ clientId, toast }) => {
           <div>
             <h2 className="text-body font-normal tracking-normal text-mute">{s.trueProfitThisMonth < 0 ? 'Loss' : 'Profit'} from this client in {format(new Date(), 'MMMM')}</h2>
             <p className={cn('num mt-1 text-[40px] leading-[46px] font-semibold tracking-[-0.035em] whitespace-nowrap', s.trueProfitThisMonth < 0 && 'text-bad')}>{money(s.trueProfitThisMonth)}</p>
-            <p className="mt-1 text-body text-mute">Only you can see this.</p>
+            <p className="mt-1 text-body text-mute">Before salaries. Only you can see this.</p>
           </div>
           <DropMenu label="Add" width="w-52" trigger={<button type="button" className="btn-ink"><Plus className="w-4 h-4" /> Add</button>} items={[
             { label: 'Payment', hint: 'Money they paid you', icon: Check, onClick: () => setForm('payment') },
@@ -70,8 +69,8 @@ export const ClientBilling = ({ clientId, toast }) => {
         <dl className="mt-6 grid sm:grid-cols-3 gap-x-8 gap-y-4 border-t border-line pt-5">
           {[
             ['They paid', s.receivedThisMonth, s.mrr > 0 ? `${money(s.mrr)} a month expected` : 'No subscription'],
-            ['You spent', spent, `${money(s.teamCostThisMonth)} is team time, ${formatMinutes(s.teamMinutesThisMonth)}`],
-            ['Profit since the start', s.profitAllTime, 'Payments less costs, before team time']
+            ['You spent', spent, s.teamCostThisMonth > 0 ? `${money(s.teamCostThisMonth)} of it to freelancers for finished tasks` : 'Costs and freelancers'],
+            ['Profit since the start', s.profitAllTime, 'Payments less costs, before freelancers and salaries']
           ].map(([label, value, note]) => (
             <div key={label}><dt className="text-body text-mute">{label}</dt><dd className={cn('num mt-0.5 text-[20px] leading-7 font-semibold whitespace-nowrap', value < 0 && 'text-bad')}>{money(value)}</dd><dd className="text-small text-mute">{note}</dd></div>
           ))}

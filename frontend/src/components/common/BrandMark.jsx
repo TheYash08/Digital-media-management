@@ -14,7 +14,7 @@ export const BrandMark = ({ size = 28, tone = 'dark', className = '' }) => {
   );
 };
 
-// A small light that marks something live, like a running timer.
+// A small light that marks something live, like a recording.
 export const RecDot = ({ className = '' }) => (
   <span className={`relative inline-flex w-2 h-2 ${className}`} aria-hidden="true">
     <span className="absolute inset-0 rounded-full bg-purple opacity-40 animate-ping" />

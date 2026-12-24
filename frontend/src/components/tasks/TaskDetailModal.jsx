@@ -11,7 +11,6 @@ import taskService from '../../services/taskService';
 import reviewService from '../../services/reviewService';
 import fileService, { isProtectedFileUrl } from '../../services/fileService';
 import RequestChangesModal from './RequestChangesModal';
-import TaskTime from './TaskTime';
 import TaskPath from './TaskPath';
 import Avatar from '../common/Avatar';
 import AddFilesModal from '../files/AddFilesModal';
@@ -334,9 +333,7 @@ export const TaskDetailModal = ({
           </>
         ) : canManage && <AddBrief key={task.id} task={task} onSaved={onTaskUpdated} />}
 
-        <div className="mt-6 pt-4 border-t border-line"><TaskTime task={task} /></div>
-
-        <SlideTabs label="Task details" className="mt-3" value={activeTab} onChange={setActiveTab} tabs={[
+        <SlideTabs label="Task details" className="mt-6" value={activeTab} onChange={setActiveTab} tabs={[
           { id: 'comments', label: 'Comments', count: comments.length || (task.commentCount ?? 0) },
           { id: 'attachments', label: 'Files', count: task.attachments?.length ?? task.attachmentCount ?? 0 },
           { id: 'history', label: 'History' }

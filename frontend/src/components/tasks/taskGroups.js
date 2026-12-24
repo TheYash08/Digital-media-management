@@ -31,6 +31,25 @@ export const groupTasks = (tasks) => {
   return GROUPS.filter(([id]) => by[id]).map(([id, label]) => ({ id, label, tasks: by[id] }));
 };
 
+// The board by person: names A to Z, work without a person first. In each
+// column, what needs attention comes first and approved work last.
+const PERSON_ORDER = ['changes_requested', 'shared_for_approval', 'in_progress', 'not_started', 'finished'];
+export const groupByPerson = (tasks, people) => {
+  const by = new Map();
+  tasks.forEach((t) => {
+    const id = !t.assignedTo ? 'nobody' : people.has(t.assignedTo) ? t.assignedTo : 'former';
+    by.set(id, [...(by.get(id) || []), t]);
+  });
+  const at = (t) => new Date(t.deadline || 8.64e15).getTime();
+  const place = { nobody: 0, former: 2 };
+  return [...by].map(([id, list]) => ({
+    id,
+    person: people.get(id) || null,
+    label: people.get(id)?.name || (id === 'nobody' ? 'Nobody yet' : 'Former members'),
+    tasks: list.sort((a, b) => PERSON_ORDER.indexOf(a.status) - PERSON_ORDER.indexOf(b.status) || at(a) - at(b))
+  })).sort((a, b) => (place[a.id] ?? 1) - (place[b.id] ?? 1) || a.label.localeCompare(b.label));
+};
+
 // What someone should pick up next: fixes first, then what they already
 // started, then the soonest date.
 export const nextTask = (tasks) => {

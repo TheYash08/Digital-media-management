@@ -70,7 +70,6 @@ beforeAll(async () => {
   made.rule = ok(await a.post('/api/expenses/recurring').send({ description: 'SECRET rule', amount: 12 })).recurring.id;
   made.holiday = ok(await a.post('/api/leave/holidays').send({ day: '2031-03-04', name: 'SECRET holiday' })).holiday.id;
   made.leave = ok(await member.post('/api/leave/requests').send({ leaveType: 'casual', startDate: '2031-05-06', reason: 'SECRET reason' })).request.id;
-  made.time = ok(await member.post(`/api/time/tasks/${made.task}/entries`).send({ minutes: 30, note: 'SECRET time' })).entry.id;
   ok(await member.post('/api/attendance/check-in').send({}));
   made.invite = ok(await a.post('/api/invites').send({ name: 'SECRET Invitee', email: unique('inv'), role: 'employee' })).invite.id;
   made.notification = ok(await member.get('/api/notifications')).notifications[0].id;
@@ -107,7 +106,7 @@ const LISTS = [
   '/api/reviews/projects', '/api/reviews/people', '/api/reviews/search?q=SECRET',
   '/api/attendance', '/api/leave/requests', '/api/leave/balances', '/api/leave/holidays?year=2031', '/api/leave/locks',
   '/api/payroll', '/api/payroll/salaries', '/api/payroll/mine', '/api/expenses', '/api/billing/overview', '/api/billing/pnl',
-  '/api/time/summary', '/api/time/running', '/api/integrations/zoho'
+  '/api/integrations/zoho'
 ];
 // Every address that takes an id: [method, url, body].
 const byId = () => {
@@ -150,8 +149,6 @@ const byId = () => {
     ['delete', `/api/billing/subscriptions/${m.sub}`], ['delete', `/api/billing/payments/${m.payment}`], ['delete', `/api/billing/costs/${m.cost}`],
     ['patch', `/api/expenses/${m.expense}`, { amount: 1 }], ['delete', `/api/expenses/${m.expense}`],
     ['patch', `/api/expenses/recurring/${m.rule}`, { amount: 1 }], ['delete', `/api/expenses/recurring/${m.rule}`],
-    ['get', `/api/time/tasks/${m.task}/entries`], ['post', `/api/time/tasks/${m.task}/entries`, { minutes: 5 }],
-    ['post', `/api/time/tasks/${m.task}/start`], ['patch', `/api/time/entries/${m.time}`, { minutes: 5 }], ['delete', `/api/time/entries/${m.time}`],
     ['post', `/api/invites/${m.invite}/renew`], ['delete', `/api/invites/${m.invite}`],
     ['patch', `/api/notifications/${m.notification}/read`]
   ];
@@ -238,8 +235,6 @@ test('two accounts can use the same client name, holiday, month lock and setting
   for (const x of [a, b]) expect((await x.post('/api/leave/locks').send({ month: '2024-02' })).status).toBe(201);
   expect((await b.put('/api/leave/settings').send({ weeklyOffs: [0, 6], allowances: { casual: 5 } })).status).toBe(200);
   expect((await a.get('/api/leave/settings')).body).toMatchObject({ weeklyOffs: [0], allowances: { casual: 12 } });
-  expect((await b.put('/api/time/settings').send({ hoursPerDay: 6 })).status).toBe(200);
-  expect((await a.get('/api/time/settings')).body.hoursPerDay).toBe(8);
   expect((await b.put('/api/payroll/settings').send({ agencyName: 'Farid Films' })).status).toBe(200);
   expect((await a.get('/api/payroll/settings')).body.agencyName).toBe('');
 });
