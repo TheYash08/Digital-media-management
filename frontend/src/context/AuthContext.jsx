@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import api, { request, getStoredToken, setStoredToken } from '../services/api';
+import storageService from '../services/storageService';
 
 const AuthContext = createContext(null);
 
@@ -218,6 +219,7 @@ export const AuthProvider = ({ children }) => {
     setStoredToken(null);
     setToken(null);
     setUser(null);
+    storageService.forget(); // the next account has its own
   };
 
   const value = {

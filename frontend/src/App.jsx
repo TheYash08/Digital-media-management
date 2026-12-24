@@ -39,6 +39,7 @@ const AttendancePage = lazy(() => import('./pages/attendance/AttendancePage'));
 const PayrollPage = lazy(() => import('./pages/payroll/PayrollPage'));
 const FinancePage = lazy(() => import('./pages/finance/FinancePage'));
 const PayslipPage = lazy(() => import('./pages/payroll/PayslipPage'));
+const StoragePage = lazy(() => import('./pages/storage/StoragePage'));
 const IntegrationsPage = lazy(() => import('./pages/settings/IntegrationsPage'));
 const ProjectPage = lazy(() => import('./pages/review/ProjectPage'));
 const ItemPage = lazy(() => import('./pages/review/ItemPage'));
@@ -253,6 +254,7 @@ function App() {
               <Route path="/attendance" element={<ProtectedRoute><AttendancePage /></ProtectedRoute>} />
               <Route path="/payroll" element={<ProtectedRoute allowedRoles={['owner']}><PayrollPage /></ProtectedRoute>} />
               <Route path="/settings/integrations" element={<ProtectedRoute allowedRoles={['owner']}><IntegrationsPage /></ProtectedRoute>} />
+              <Route path="/storage" element={<ProtectedRoute allowedRoles={['owner']}><StoragePage /></ProtectedRoute>} />
               <Route path="/payslips/:id" element={<ProtectedRoute bare><PayslipPage /></ProtectedRoute>} />
               <Route path="/finance" element={<ProtectedRoute allowedRoles={['owner']}><FinancePage /></ProtectedRoute>} />
 

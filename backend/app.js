@@ -59,6 +59,7 @@ app.use('/api/payroll', require('./src/routes/payroll.routes'));
 app.use('/api/billing', require('./src/routes/billing.routes'));
 app.use('/api/expenses', require('./src/routes/expenses.routes'));
 app.use('/api/integrations', require('./src/routes/integrations.routes'));
+app.use('/api/storage', require('./src/routes/storage.routes'));
 app.use('/api/reviews', reviewRoutes.team);
 app.use('/api/review-links/:token', reviewRoutes.client);
 app.use('/api/review-media', reviewRoutes.media);

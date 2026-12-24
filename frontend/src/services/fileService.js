@@ -81,6 +81,7 @@ export const fileService = {
       error.status = code;
       throw error;
     }
+    window.dispatchEvent(new Event('storage-changed'));
     return data;
   },
 

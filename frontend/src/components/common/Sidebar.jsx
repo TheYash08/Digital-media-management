@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { useAuth } from '../../context/AuthContext';
 import BrandMark from './BrandMark';
+import StorageMeter from './StorageMeter';
 import { navFor, isHere, isInside } from './navigation';
 
 export const Sidebar = () => {
@@ -39,6 +40,7 @@ export const Sidebar = () => {
           );
         })}
       </nav>
+      <StorageMeter slim={slim} isOwner={auth.isOwner} />
     </aside>
   );
 };

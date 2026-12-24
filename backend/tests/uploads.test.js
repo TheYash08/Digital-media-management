@@ -137,5 +137,5 @@ test('the storage limit counts, and cancelling cleans up', async () => {
     [`full_${Date.now()}`, other.user.workspaceId, 1024 ** 3 - 1000]
   );
   const full = await start(other, { name: 'a.pdf', size: PDF.length });
-  expect([full.status, full.body.message]).toEqual([413, expect.stringMatching(/storage is full/)]);
+  expect([full.status, full.body.message]).toEqual([413, expect.stringMatching(/1 GB of storage is full/)]);
 });

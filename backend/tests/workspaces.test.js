@@ -106,7 +106,7 @@ const LISTS = [
   '/api/reviews/projects', '/api/reviews/people', '/api/reviews/search?q=SECRET',
   '/api/attendance', '/api/leave/requests', '/api/leave/balances', '/api/leave/holidays?year=2031', '/api/leave/locks',
   '/api/payroll', '/api/payroll/salaries', '/api/payroll/mine', '/api/expenses', '/api/billing/overview', '/api/billing/pnl',
-  '/api/integrations/zoho'
+  '/api/integrations/zoho', '/api/storage', '/api/storage/usage'
 ];
 // Every address that takes an id: [method, url, body].
 const byId = () => {
@@ -372,7 +372,7 @@ describe('Other protections', () => {
     const project = ok(await b.post('/api/reviews/projects').send({ name: 'Big' })).project.id;
     const res = await b.post('/api/reviews/uploads').send({ projectId: project, name: 'huge.mp4', size: 1.5 * 1024 ** 3 });
     expect(res.status).toBe(413);
-    expect(res.body.message).toMatch(/1 GB of storage is full/);
+    expect(res.body.message).toMatch(/This file is 1.5 GB, but only 1 GB of this account's 1 GB of storage is left/);
   });
 
   test("the shared demo accounts' password and email can't be changed", async () => {

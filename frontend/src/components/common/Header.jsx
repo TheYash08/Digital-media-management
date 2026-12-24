@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, LogOut, CheckCircle2, RotateCcw, Search, User, Plug, MessageSquare } from 'lucide-react';
+import { Bell, LogOut, CheckCircle2, RotateCcw, Search, User, HardDrive, Plug, MessageSquare } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { formatRelativeTime } from '../../utils/formatters';
@@ -135,6 +135,7 @@ export const Header = () => {
           trigger={<button type="button" aria-label={`Your account, ${user?.name}`} className="rounded-full min-w-9 min-h-9 inline-flex items-center justify-center"><Avatar name={user?.name} src={user?.avatarUrl} size={32} /></button>}
           items={[
             { label: user?.name || 'Profile', hint: roleLabel(user?.role), icon: User, onClick: () => navigate('/profile') },
+            isOwner && { label: 'Storage', icon: HardDrive, onClick: () => navigate('/storage') },
             isOwner && { label: 'Integrations', icon: Plug, onClick: () => navigate('/settings/integrations') },
             'line',
             { label: 'Sign out', icon: LogOut, onClick: logout }

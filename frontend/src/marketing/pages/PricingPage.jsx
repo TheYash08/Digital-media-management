@@ -5,32 +5,33 @@ import { Check, Minus, Plus, Info } from 'lucide-react';
 import MarketingLayout from '../MarketingLayout';
 import { Reveal } from '../motion';
 
-// PLACEHOLDER PRICING: tiers and prices are not decided yet. Change them here.
+// PLACEHOLDER PRICING: not final yet. Storage and monthly prices match PLANS in
+// backend/src/services/quota.js; change both together.
 const TIERS = [
   {
-    name: 'Solo',
+    name: 'Free',
     monthly: 0,
     yearly: 0,
     for: 'One person trying it with a client or two.',
     cta: 'Start free',
-    points: ['1 Project Leader, 2 editors', '3 clients', '10 GB of cuts', 'Client review links']
+    points: ['1 Project Leader, 2 editors', '3 clients', '3 GB of storage', 'Client review links']
   },
   {
-    name: 'Studio',
-    monthly: 1999,
-    yearly: 1599,
-    for: 'A small team delivering every week.',
+    name: 'Single editor',
+    monthly: 1000,
+    yearly: 800,
+    for: 'One editor delivering every week.',
     cta: 'Start a free month',
     featured: true,
-    points: ['Up to 12 people', 'Unlimited clients', '500 GB of cuts', 'Revision fees and monthly totals', 'Version compare', 'Live updates']
+    points: ['Unlimited clients', '50 GB of storage', 'Revision fees and monthly totals', 'Version compare', 'Live updates']
   },
   {
     name: 'Agency',
-    monthly: 4999,
-    yearly: 3999,
-    for: 'Several teams and a lot of clients.',
+    monthly: 4000,
+    yearly: 3200,
+    for: 'A team with a lot of clients.',
     cta: 'Start free',
-    points: ['Unlimited people', '2 TB of cuts', 'Everything in Studio', 'Your logo on review links', 'Priority support']
+    points: ['Unlimited people', '100 GB of storage', 'Everything in Single editor', 'Your logo on review links', 'Priority support']
   }
 ];
 
@@ -49,7 +50,7 @@ const TABLE = [
 const FAQ = [
   ['Are these the real prices?', 'Not yet. Velnox is still setting its pricing, so the tiers on this page are examples. Anyone who signs up now keeps the free plan while we decide.'],
   ['Do clients need a seat?', 'No. Clients review through links and never count as people on your plan.'],
-  ['What counts as storage?', 'The cuts you upload for review, across every version. Briefs, comments and task history are not counted.'],
+  ['What counts as storage?', 'Review videos with all their versions, files in your library, and files or voice notes on comments. Briefs, written comments, task history and the smaller copies Velnox makes for playback are not counted.'],
   ['Can I change plans later?', 'Yes, at any time. Moving up takes effect straight away; moving down applies from your next bill.']
 ];
 
@@ -148,7 +149,7 @@ export const PricingPage = () => {
               >
                 <div className="flex items-center justify-between">
                   <h2 className="mk-h3">{t.name}</h2>
-                  {t.featured && <span className="text-small font-semibold text-purple-bright">Most studios</span>}
+                  {t.featured && <span className="text-small font-semibold text-purple-bright">Most editors</span>}
                 </div>
                 <p className={`mt-2 text-read ${t.featured ? 'text-white/60' : 'text-mute'}`}>{t.for}</p>
                 <div className="mt-8 flex items-baseline gap-2 overflow-hidden">

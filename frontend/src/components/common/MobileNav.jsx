@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Bell, Ellipsis, Plug, User } from 'lucide-react';
+import { Bell, Ellipsis, HardDrive, Plug, User } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { navFor, isHere } from './navigation';
 import { Dialog } from '../ui/dialog';
@@ -27,7 +27,7 @@ export const MobileNav = () => {
   const rest = [
     ...all.filter((i) => !main.includes(i)),
     { label: 'Notifications', to: '/notifications', icon: Bell, match: ['/notifications'] },
-    ...(auth.isOwner ? [{ label: 'Integrations', to: '/settings/integrations', icon: Plug, match: ['/settings'] }] : []),
+    ...(auth.isOwner ? [{ label: 'Storage', to: '/storage', icon: HardDrive, match: ['/storage'] }, { label: 'Integrations', to: '/settings/integrations', icon: Plug, match: ['/settings'] }] : []),
     { label: 'Profile', to: '/profile', icon: User, match: ['/profile'] }
   ];
   const showMore = auth.isOwner || auth.isManager;
