@@ -119,7 +119,10 @@ test('emptying it, or 7 days, removes the stored files for good', async () => {
   const [entry] = await deleted(me);
   ok(await me.delete(`/api/storage/deleted/${entry.id}`));
   expect(keys.some(stored)).toBe(false);
-  expect(ok(await me.get('/api/storage/usage')).used).toBe(0);
+  // Only the rows of tasks that are still there count now.
+  const left = ok(await me.get('/api/storage'));
+  expect(Object.keys(left.kinds)).toEqual(['sheets']);
+  expect(left.used).toBe(left.kinds.sheets.bytes);
 });
 
 test("only the owner sees it, and nobody reaches another account's", async () => {

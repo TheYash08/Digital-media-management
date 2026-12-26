@@ -18,6 +18,8 @@ export const taskService = {
   // Sheets: the tabs above the table, and the client cards in front of them.
   getPlaces: () => api.get('/tasks/places'),
   getSheets: () => api.get('/tasks/sheets'),
+  getSheetCards: (place) => api.get('/tasks/sheets/cards', { place }),
+  sheetOpened: (id) => api.post(`/tasks/sheets/${id}/opened`, {}),
   addSheet: (data) => api.post('/tasks/sheets', data),
   updateSheet: (id, data) => api.patch(`/tasks/sheets/${id}`, data),
   orderSheets: (ids) => api.put('/tasks/sheets/order', { ids }),

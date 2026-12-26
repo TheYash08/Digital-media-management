@@ -86,7 +86,7 @@ export const BulkBar = ({ count, people, clients, fields, busy, onApply, onExpor
   };
   const box = '!h-9 !w-auto max-w-[180px] !rounded-full';
   return (
-    <div role="region" aria-label="Selected tasks" className="absolute z-20 inset-x-2 bottom-[calc(68px+env(safe-area-inset-bottom))] lg:bottom-4 flex justify-center pointer-events-none max-lg:fixed">
+    <div role="region" aria-label="Selected tasks" className="absolute z-20 inset-x-2 bottom-[calc(116px+env(safe-area-inset-bottom))] lg:bottom-14 flex justify-center pointer-events-none max-lg:fixed">
       <form onSubmit={apply} className="menu !p-2 pointer-events-auto flex flex-wrap items-center justify-center gap-2 max-w-full">
         <span className="num pl-2 text-body font-semibold whitespace-nowrap">{count} selected</span>
         <select value={what} onChange={(e) => pick(e.target.value)} aria-label="What to change" className={`field ${box}`}>

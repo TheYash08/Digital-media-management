@@ -68,7 +68,10 @@ const put = async ({ kind, ids, name, user }, given = null) => {
         rows.links[table] = (await client.query(`SELECT id, task_id FROM ${table} WHERE task_id = ANY($1)`, [ids])).rows;
       }
     }
-    const bytes = ['review_assets', 'review_attachments', 'files'].reduce((n, t) => n + (kind === 'tasks' ? 0 : (rows[t] || []).reduce((m, r) => m + Number(r.size || 0), 0)), 0);
+    // Counted the same way as in services/quota.js, so deleting frees nothing until this is emptied.
+    const bytes = kind === 'tasks'
+      ? Number((await client.query('SELECT COALESCE(SUM(pg_column_size(t)), 0) AS n FROM tasks t WHERE id = ANY($1)', [ids])).rows[0].n)
+      : ['review_assets', 'review_attachments', 'files'].reduce((n, t) => n + (rows[t] || []).reduce((m, r) => m + Number(r.size || 0), 0), 0);
     if (kind === 'files') await client.query("DELETE FROM task_attachments WHERE file_id = ANY($1) OR url = ANY(SELECT '/api/files/' || x FROM unnest($1::text[]) x)", [ids]);
     await client.query(`DELETE FROM ${root} WHERE id = ANY($1)`, [ids]);
     const id = `del_${crypto.randomBytes(10).toString('hex')}`;

@@ -82,3 +82,25 @@ test('the team sees the total; only the owner sees the breakdown', async () => {
   }
   expect((await request(app).get('/api/storage')).status).toBe(401);
 });
+
+test('rows in the sheets count too, under their client and who added them', async () => {
+  const before = (await me.get('/api/storage')).body;
+  const client = before.clients.find((c) => c.name === 'Big Client');
+  const long = 'x'.repeat(20000);
+  for (const [title, clientId] of [['Row one', client.id], ['Row two', null]]) {
+    expect((await me.post('/api/tasks').send({ title, description: long, type: 'video_editing', assignedTo: me.user.id, deadline: new Date().toISOString(), clientId })).status).toBe(201);
+  }
+  const s = (await me.get('/api/storage')).body;
+  const rows = s.kinds.sheets;
+  expect(rows.files).toBe(2);
+  expect(rows.bytes).toBeGreaterThan(500);
+  expect(s.used).toBe(before.used + rows.bytes);
+  expect((await me.get('/api/storage/usage')).body.used).toBe(s.used);
+  const sum = (list) => list.reduce((n, r) => n + r.bytes, 0);
+  expect([sum(s.clients), sum(s.people)]).toEqual([s.used, s.used]);
+  expect(s.clients.find((c) => c.id === client.id)).toMatchObject({ files: client.files, rows: 1 });
+  expect(s.biggest).toEqual(before.biggest); // nothing to clear out there
+  // A full account can still add work, just not upload.
+  await pool.query('UPDATE workspaces SET storage_gb = 0 WHERE id = $1', [me.user.workspaceId]).catch(() => pool.query('UPDATE workspaces SET storage_gb = 1 WHERE id = $1', [me.user.workspaceId]));
+  expect((await me.post('/api/tasks').send({ title: 'Row three', type: 'video_editing', assignedTo: me.user.id, deadline: new Date().toISOString() })).status).toBe(201);
+});

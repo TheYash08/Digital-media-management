@@ -13,6 +13,7 @@ import TaskTable from '../../components/tasks/TaskTable';
 import { BulkBar, FieldDialog, RefusedDialog } from '../../components/tasks/TableTools';
 import useTableEdits from '../../components/tasks/useTableEdits';
 import { ColumnsButton, SheetDialog, SheetTabs } from '../../components/tasks/SheetTabs';
+import { LayoutSwitch, SheetCards, SheetSort, useSheetLayout } from '../../components/tasks/SheetCards';
 import SheetsHome from '../../components/tasks/SheetsHome';
 import { confirmDialog } from '../../components/ui/dialog';
 import { dueAt, dayOf, saveText } from '../../utils/sheet';
@@ -130,6 +131,7 @@ export const TasksPage = () => {
   //   /tasks                     the client cards
   //   /tasks?clientId=<id|none>  one client, or General
   //   /tasks?all=1               every client at once
+  // &cards=1 shows the sheets kept there as cards; without a client, every sheet.
   // and &sheet=<id> for one of the sheets kept there. Lists and boards read
   // clientId as an ordinary filter, so switching the view keeps the client.
   const inTable = view === 'table';
@@ -142,6 +144,8 @@ export const TasksPage = () => {
   const narrowed = ['search', 'status', 'urgency', 'type', 'date', 'month'].some((k) => filters[k]);
   const place = !inTable ? '' : sheet?.place || (!all && filters.clientId) || (all || sheetId || narrowed ? 'all' : '');
   const atHome = inTable && !place;
+  const inCards = inTable && !!place && !sheetId && !!params.get('cards');
+  const front = atHome || inCards; // cards instead of a table
   const ofClient = !!place && place !== 'all'; // the client is where you are, not a filter
   const placeName = place === 'none' ? 'General' : place === 'all' ? (lead ? 'All tasks' : 'All my tasks')
     : places?.find((p) => p.place === place)?.name || clients.find((c) => c.id === place)?.name || sheet?.clientName || 'Client';
@@ -185,7 +189,7 @@ export const TasksPage = () => {
   const loadTasks = useCallback(async () => {
     asked.current += 1;
     const mine = asked.current;
-    if (atHome) { loadPlaces(); return; }
+    if (front) { loadPlaces(); return; }
     try {
       const res = await queryFor(0);
       if (mine !== asked.current) return; // a newer filter already answered
@@ -200,9 +204,9 @@ export const TasksPage = () => {
     } finally {
       if (mine === asked.current) setIsLoading(false);
     }
-  }, [queryFor, atHome, loadPlaces]);
+  }, [queryFor, front, loadPlaces]);
   // The cards show no tasks, so the next client starts empty instead of with the last one's rows.
-  useEffect(() => { if (atHome) { setTasks([]); setTotal(0); setCounts({}); setTab('all'); setIsLoading(true); } }, [atHome]);
+  useEffect(() => { if (front) { setTasks([]); setTotal(0); setCounts({}); setTab('all'); setIsLoading(true); } }, [front]);
 
   useEffect(() => {
     loadTasks();
@@ -245,7 +249,7 @@ export const TasksPage = () => {
     taskService.getTaskById(taskId).then((r) => {
       if (!alive || !r.task) return;
       setSelected(r.task);
-      if (atHome) setFilter({ clientId: r.task.clientId || 'none' }); // a link to a task opens in its client
+      if (atHome) setFilter({ clientId: r.task.clientId || 'none', cards: '' }); // a link to a task opens in its client
     }).catch(() => { if (alive) close(); });
     return () => { alive = false; };
   }, [taskId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -264,7 +268,7 @@ export const TasksPage = () => {
   // Another sheet never shows the last one's rows while its own are loading, or
   // when they fail to load. Rows that belong in both can stay.
   useLayoutEffect(() => {
-    if (!inTable || atHome) return;
+    if (!inTable || front) return;
     const kept = here ? tasks.filter((t) => inSheet(t, here, timeZone)) : tasks;
     if (kept.length === tasks.length && kept.length) return;
     setTasks(kept);
@@ -297,22 +301,28 @@ export const TasksPage = () => {
     if (ofClient && places && (!lead || clients.length > 0) && !places.some((p) => p.place === place) && !clients.some((c) => c.id === place)) go({});
   }, [ofClient, place, places, clients]); // eslint-disable-line react-hooks/exhaustive-deps
   // What the open sheet decides can't also be a filter.
+  useEffect(() => { if (sheet?.id) taskService.sheetOpened(sheet.id).catch(() => {}); }, [sheet?.id]);
+  const [layout, setLayout] = useSheetLayout();
+  const [cardSort, setCardSort] = useState('opened');
+  const goSheet = (s) => go({ ...(s.place === 'all' ? { all: '1' } : { clientId: s.place }), sheet: s.id });
   const openSheet = (id) => setFilter({ sheet: id, ...(sheets.find((x) => x.id === id)?.month && { month: '', date: '' }) });
   const patchSheet = (next) => setSheets((cur) => cur.map((s) => (s.id === next.id ? { ...s, ...next } : s)));
   const saveSheet = async (data) => {
     try {
       if (sheetDialog.sheet) patchSheet((await taskService.updateSheet(sheetDialog.sheet.id, data)).sheet);
       else {
-        const made = (await taskService.addSheet({ ...data, clientId: ofClient ? place : null })).sheet;
+        const { place: whose, ...rest } = data;
+        const made = (await taskService.addSheet({ ...rest, clientId: whose === 'all' ? null : whose })).sheet;
         setSheets((cur) => [...cur, made]);
-        setFilter({ sheet: made.id, month: '', date: '' });
+        if (front) goSheet(made); else setFilter({ sheet: made.id, month: '', date: '' });
       }
       setSheetDialog(null);
       return null;
     } catch (err) { return err.message; }
   };
   // How many tasks a new sheet for this month would start with.
-  const countIn = useCallback((month) => taskService.getTasks({ clientId: ofClient ? place : '', month, dateBy: 'due', limit: 1, offset: 0 }).then((r) => r.total), [ofClient, place]);
+  const countIn = useCallback((whose, month) => taskService.getTasks({ clientId: whose === 'all' ? '' : whose, month, dateBy: 'due', limit: 1, offset: 0 }).then((r) => r.total), []);
+  const choices = place ? [{ place, name: placeName }] : [...(places || []).filter((p) => p.status !== 'archived').map((p) => ({ place: p.place, name: p.place === 'none' ? 'General (no client)' : p.name })), { place: 'all', name: 'Every client' }];
   const moveSheet = async (from, to) => {
     const next = [...tabs];
     next.splice(to, 0, ...next.splice(from, 1));
@@ -320,7 +330,7 @@ export const TasksPage = () => {
     try { await taskService.orderSheets(next.map((s) => s.id)); } catch (err) { problem(err.message); loadSheets(); }
   };
   const deleteSheet = async (s) => {
-    if (!(await confirmDialog({ title: `Delete the sheet ${s.name}?`, body: `No task is deleted. They all stay in ${placeName}. The sheet goes for your whole team.`, action: 'Delete sheet', danger: true }))) return;
+    if (!(await confirmDialog({ title: `Delete the sheet ${s.name}?`, body: `No task is deleted. They all stay in ${s.clientName || (s.place === 'none' ? 'General' : 'All tasks')}. The sheet goes for your whole team.`, action: 'Delete sheet', danger: true }))) return;
     try {
       await taskService.deleteSheet(s.id);
       showToast('Sheet deleted. Its tasks are still here.', 'success');
@@ -360,7 +370,7 @@ export const TasksPage = () => {
   });
   const { edit, undo, redo } = edits;
   useEffect(() => {
-    if (!inTable || atHome) return undefined;
+    if (!inTable || front) return undefined;
     const onKey = (e) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.target.closest?.('input:not([type="checkbox"]), textarea, select, [contenteditable="true"], [role="dialog"]')) return;
       const key = e.key.toLowerCase();
@@ -370,7 +380,7 @@ export const TasksPage = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [inTable, atHome, undo, redo]);
+  }, [inTable, front, undo, redo]);
 
   // A new row starts as what you are looking at: the sheet's client and month.
   const fill = {
@@ -457,6 +467,8 @@ export const TasksPage = () => {
     </>
   );
 
+  const sheetActions = { onNew: () => setSheetDialog({}), onRename: (s) => setSheetDialog({ sheet: s }), onDelete: deleteSheet };
+
   // Up and down arrows walk the list.
   const onKeyDown = (e) => {
     if (inTable) return; // the table has its own keys
@@ -479,7 +491,7 @@ export const TasksPage = () => {
 
   return (
     <div className="lg:h-full flex">
-      <section className="@container relative flex-1 min-w-0 flex flex-col lg:h-full" aria-label="Tasks">
+      <section className={`@container relative flex-1 min-w-0 flex flex-col lg:h-full ${inTable && !front ? 'max-lg:min-h-[calc(100dvh-120px)]' : ''}`} aria-label="Tasks">
         <div className="px-4 sm:px-6 lg:px-8 pt-5 lg:pt-6 shrink-0">
           {inTable && !atHome && (
             <nav aria-label="You are here" className="flex items-center text-body -ml-1.5 -mt-1">
@@ -490,9 +502,13 @@ export const TasksPage = () => {
             <h1 className="page-title min-w-0 truncate">{inTable && !atHome ? placeName : lead ? 'Tasks' : 'My tasks'}</h1>
             {lead && <NewTaskMenu onSingle={() => setCreating(true)} clientId={fill.clientId} importUrl={importUrl} />}
           </div>
-          {!atHome && (
+          {inCards && (
+            <div className="mt-3 pb-3 flex flex-wrap items-center gap-1 border-b border-line">
+              <SheetSort value={cardSort} onChange={setCardSort} /><LayoutSwitch value={layout} onChange={setLayout} /><span className="ml-auto">{viewSwitch}</span>
+            </div>
+          )}
+          {!front && (
             <>
-              {inTable && (lead || tabs.length > 0) && <SheetTabs first={ofClient ? 'All' : placeName} sheets={tabs} value={sheetId} onChange={openSheet} lead={lead} onNew={() => setSheetDialog({})} onRename={(s) => setSheetDialog({ sheet: s })} onMove={moveSheet} onDelete={deleteSheet} />}
               <div className="mt-3 flex items-end gap-3 border-b border-line">
                 <SlideTabs className="flex-1 min-w-0 !border-0" label="Show" value={tab} onChange={setTab} tabs={[
                   { id: 'all', label: inTable ? 'Any status' : 'All' },
@@ -511,11 +527,17 @@ export const TasksPage = () => {
           )}
         </div>
         {atHome && (
-          <SheetsHome places={places} error={placesError} onRetry={loadPlaces} lead={lead} monthSheets={sheets.filter((s) => s.place === 'all')} viewSwitch={viewSwitch}
-            onOpen={(p) => go({ clientId: p })} onSheet={(id) => go({ all: '1', sheet: id })} onSearch={(text) => go({ all: '1', search: text })} />
+          <SheetsHome places={places} error={placesError} onRetry={loadPlaces} lead={lead} viewSwitch={viewSwitch} sheets={sheets} showSheets={!!params.get('cards')} onShowSheets={(on) => setFilter({ cards: on ? '1' : '' })}
+            onOpen={(p) => go({ clientId: p, cards: sheets.some((s) => s.place === p) ? '1' : '' })} onAll={() => go({ all: '1' })} onSheet={goSheet} {...sheetActions} onSearch={(text) => go({ all: '1', search: text })} />
         )}
 
-        {!atHome && <div ref={listRef} onKeyDown={onKeyDown} className={inTable ? 'flex-1 lg:min-h-0 flex flex-col' : 'flex-1 lg:min-h-0 lg:overflow-y-auto px-1 sm:px-3 lg:px-5 pb-8'}>
+        {inCards && (
+          <div className="flex-1 lg:min-h-0 lg:overflow-y-auto px-4 sm:px-6 lg:px-8 pt-4 pb-28">
+            <SheetCards key={place} place={place} allName={lead ? 'All tasks' : 'All my tasks'} sheets={tabs} layout={layout} sort={cardSort} lead={lead} onOpen={(c) => (c.id ? goSheet(c) : go(ofClient ? { clientId: place } : { all: '1' }))} {...sheetActions} />
+          </div>
+        )}
+
+        {!front && <div ref={listRef} onKeyDown={onKeyDown} className={inTable ? 'flex-1 lg:min-h-0 flex flex-col' : 'flex-1 lg:min-h-0 lg:overflow-y-auto px-1 sm:px-3 lg:px-5 pb-8'}>
           {error && (
             <div className="m-3 p-4 rounded-xl border border-bad/30 flex flex-wrap items-center justify-between gap-3" role="alert">
               <p className="text-body text-ink">{error}</p><button type="button" onClick={loadTasks} className="btn-line btn-sm">Try again</button>
@@ -585,6 +607,7 @@ export const TasksPage = () => {
             </div>
           )}
         </div>}
+        {inTable && !front && (lead || tabs.length > 0) && <SheetTabs first={ofClient ? 'All' : placeName} sheets={tabs} value={sheetId} onChange={openSheet} lead={lead} onCards={() => go({ ...(ofClient ? { clientId: place } : { all: '1' }), cards: '1' })} onMove={moveSheet} {...sheetActions} />}
         {inTable && lead && checked.size > 0 && (
           <BulkBar count={checked.size} people={users} clients={clients} fields={fields} busy={bulkBusy} onApply={applyToChecked} onExport={() => exportCsv([...checked])} onDelete={deleteChecked} onClear={() => setChecked(new Set())} />
         )}
@@ -592,7 +615,7 @@ export const TasksPage = () => {
       {fieldDialog && <FieldDialog field={fieldDialog.field} onSave={saveField} onClose={() => setFieldDialog(null)} />}
 
       {refused && <RefusedDialog list={refused} fields={fields} onClose={() => setRefused(null)} />}
-      {sheetDialog && <SheetDialog sheet={sheetDialog.sheet} sheets={tabs} about={place === 'all' ? 'every client’s tasks' : place === 'none' ? 'tasks without a client' : `${placeName}’s tasks`} countIn={countIn} onSave={saveSheet} onClose={() => setSheetDialog(null)} />}
+      {sheetDialog && <SheetDialog sheet={sheetDialog.sheet} sheets={sheets} place={sheetDialog.sheet ? sheetDialog.sheet.place : place} places={choices} countIn={countIn} onSave={saveSheet} onClose={() => setSheetDialog(null)} />}
 
       {selected && (
         <TaskDetailModal

@@ -23,11 +23,12 @@ const KINDS = [
   ['videos', 'Review videos', 'The newest version of each'],
   ['versions', 'Old versions', 'A newer version came after these'],
   ['files', 'Files', 'Everything in the file library'],
+  ['sheets', 'Sheets', 'The rows in your sheets'],
   ['comments', 'On comments', 'Files and voice notes'],
   ['unfinished', 'Unfinished uploads', 'Uploads still running, or that stopped halfway']
 ];
 const TOP = 10;
-const count = (n) => `${n} file${n === 1 ? '' : 's'}`;
+const count = ({ files, rows }) => (files || !rows ? `${files} file${files === 1 ? '' : 's'}` : `${rows} sheet row${rows === 1 ? '' : 's'}`);
 const rupees = (n) => (n ? `₹${n.toLocaleString('en-IN')} a month` : 'Free');
 
 export const StoragePage = () => {
@@ -200,7 +201,7 @@ const Shares = ({ title, rows, total, name, icon, to }) => {
                 <div className="min-w-0 flex-1">
                   <p className="flex items-baseline justify-between gap-3">
                     {to(r) ? <Link to={to(r)} className="min-w-0 flex hover:text-purple-deep">{label}</Link> : label}
-                    <span className="num shrink-0 text-body"><span className="text-mute">{count(r.files)}</span><span className="inline-block min-w-[72px] text-right font-semibold">{sizeText(r.bytes)}</span></span>
+                    <span className="num shrink-0 text-body"><span className="text-mute">{count(r)}</span><span className="inline-block min-w-[72px] text-right font-semibold">{sizeText(r.bytes)}</span></span>
                   </p>
                   <StorageBar used={r.bytes} limit={total} className="mt-1.5 h-1.5" />
                 </div>

@@ -150,6 +150,8 @@ router.delete('/fields/:id', lead, answer(async (req, res) => ((await fields.rem
 // Sheets: the tabs above the table, kept client by client; /places is the client
 // cards. Everyone opens them; leads make and change them.
 router.get('/sheets', async (req, res) => res.json({ success: true, timeZone: AGENCY_TZ, sheets: await sheets.list(req.user) }));
+router.get('/sheets/cards', async (req, res) => res.json({ success: true, cards: await sheets.cards(req.user, typeof req.query.place === 'string' ? req.query.place : '') }));
+router.post('/sheets/:id/opened', async (req, res) => { await sheets.opened(req.params.id, req.user); return res.json({ success: true }); });
 router.get('/places', async (req, res) => res.json({ success: true, places: await sheets.places(req.user) }));
 router.post('/sheets', lead, answer(async (req, res) => res.status(201).json({ success: true, sheet: await sheets.create(req.body || {}) })));
 router.put('/sheets/order', lead, answer(async (req, res) => { await sheets.reorder(req.body?.ids); return res.json({ success: true }); }));

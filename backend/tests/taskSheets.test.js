@@ -231,3 +231,46 @@ describe('who can do what', () => {
     expect(await sheets(own)).toEqual([s]);
   });
 });
+
+describe('sheets as cards', () => {
+  const cards = async (who, place = '') => ok(await who.get(`/api/tasks/sheets/cards${place && `?place=${place}`}`)).cards;
+  const brief = (c) => [c.name, c.tasks, c.rows.map((r) => r.title)];
+
+  test('each card counts and previews exactly what its sheet shows', async () => {
+    const made = [await sheet({ name: 'Avanse', clientId: avanse }), await sheet({ name: 'January', month: '2031-01' }), await sheet({ name: 'January', clientId: kesar, month: '2031-01' }),
+      await sheet({ name: 'January', clientId: 'none', month: '2031-01' }), await sheet({ name: 'May', clientId: avanse, month: '2031-05' })];
+    const all = await cards(own);
+    expect(all.map((c) => c.id)).toEqual(made.map((s) => s.id));
+    for (const c of all) {
+      expect(c.rows.map((r) => r.title).sort()).toEqual(await shown(own, `sheet=${c.id}`));
+      expect(c.tasks).toBe(c.rows.length);
+    }
+    expect(all[0].rows[0]).toMatchObject({ assignee: 'Lee Lead', status: 'not_started', due: expect.any(String) });
+    // One client's: everything it has first, then its sheets.
+    expect((await cards(own, avanse)).map(brief)).toEqual([['', 2, ['A2 avanse feb', 'A1 avanse jan']], ['Avanse', 2, ['A2 avanse feb', 'A1 avanse jan']], ['May', 0, []]]);
+    expect((await cards(own, 'none')).map(brief)).toEqual([['', 1, ['N1 nobody jan']], ['January', 1, ['N1 nobody jan']]]);
+    expect((await cards(own, 'all')).map((c) => [c.name, c.tasks])).toEqual([['', 4], ['January', 3]]);
+  });
+
+  test('opening one is remembered for that person only', async () => {
+    const s = await sheet({ name: 'January', month: '2031-01' });
+    expect((await cards(own))[0].openedAt).toBeNull();
+    ok(await own.post(`/api/tasks/sheets/${s.id}/opened`));
+    ok(await own.post(`/api/tasks/sheets/${s.id}/opened`));
+    expect(Date.now() - new Date((await cards(own))[0].openedAt)).toBeLessThan(60000);
+    expect((await cards(lead))[0].openedAt).toBeNull();
+    ok(await other.post(`/api/tasks/sheets/${s.id}/opened`)); // says nothing, does nothing
+    ok(await own.post('/api/tasks/sheets/nope/opened'));
+    expect((await pool.query('SELECT user_id FROM sheet_opens WHERE sheet_id = $1', [s.id])).rows).toEqual([{ user_id: own.user.id }]);
+    ok(await own.delete(`/api/tasks/sheets/${s.id}`));
+  });
+
+  test('a team member gets their own work only, and another account nothing', async () => {
+    await sheet({ name: 'January', month: '2031-01' });
+    await sheet({ name: 'Kesar', clientId: kesar });
+    expect((await cards(ed)).map(brief)).toEqual([['January', 1, ['A1 avanse jan']]]);
+    expect(await cards(ed, kesar)).toEqual([]);
+    expect(await cards(other)).toEqual([]);
+    expect((await cards(other, avanse)).map((c) => [c.tasks, c.rows, c.clientName])).toEqual([[0, [], null]]);
+  });
+});

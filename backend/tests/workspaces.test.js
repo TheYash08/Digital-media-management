@@ -112,7 +112,7 @@ const LISTS = [
   '/api/attendance', '/api/leave/requests', '/api/leave/balances', '/api/leave/holidays?year=2031', '/api/leave/locks',
   '/api/payroll', '/api/payroll/salaries', '/api/payroll/mine', '/api/expenses', '/api/billing/overview', '/api/billing/pnl',
   '/api/integrations/zoho', '/api/storage', '/api/storage/usage', '/api/storage/deleted',
-  '/api/tasks/fields', '/api/tasks/sheets', '/api/tasks/places', '/api/calendar/posts?from=2031-03-01&to=2031-03-31'
+  '/api/tasks/fields', '/api/tasks/sheets', '/api/tasks/sheets/cards', '/api/tasks/places', '/api/calendar/posts?from=2031-03-01&to=2031-03-31'
 ];
 // Every address that takes an id: [method, url, body].
 const byId = () => {

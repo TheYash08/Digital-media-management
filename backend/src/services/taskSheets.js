@@ -56,6 +56,51 @@ const places = async (user) => {
   return rows.map((r) => ({ place: r.id || 'none', name: r.name, status: r.status, open: r.open || 0, thisWeek: r.this_week || 0, late: r.late || 0 }));
 };
 
+// The sheets as cards: how much is in each, when you last opened it, and its
+// first rows for the small picture. With { place }, only that client's, and one
+// more with no id for everything the client has.
+// Every task is put under the few sheets it can be in, so this reads the tasks
+// once, however many sheets there are. Team members only ever see their own work.
+const PREVIEW = 9;
+const cards = async (user, place) => {
+  const mine = user.role === 'employee';
+  const params = [user.id];
+  const p = (v) => { params.push(v); return `$${params.length}`; };
+  const at = place ? p(place) : null;
+  const { rows } = await query(
+    `WITH kept AS (
+       SELECT s.id, s.name, s.client_id, s.general, s.month, s.columns, s.position, s.created_at, ${PLACE} AS place FROM task_sheets s ${at ? `WHERE ${PLACE} = ${at}` : ''}
+       ${at ? `UNION ALL SELECT '', '', NULLIF(NULLIF(${at}::text, 'none'), 'all'), ${at}::text = 'none', NULL, '["title","assignee","status","due"]'::jsonb, -1, NULL, ${at}::text` : ''}
+     ), work AS (
+       SELECT t.id, t.title, t.status, t.deadline, t.created_at, t.assigned_to, COALESCE(t.client_id, 'none') AS place,
+              to_char(t.deadline AT TIME ZONE '${AGENCY_TZ}', 'YYYY-MM') AS month
+         FROM tasks t WHERE TRUE ${mine ? 'AND t.assigned_to = $1' : ''} ${at ? `AND (${at} = 'all' OR COALESCE(t.client_id, 'none') = ${at})` : ''}
+     ), filed AS (
+       SELECT w.*, k.key FROM work w CROSS JOIN LATERAL (VALUES (w.place || '|'), (w.place || '|' || w.month), ('all|' || w.month), ('all|')) k(key)
+     ), ranked AS (
+       SELECT s.id AS sheet, f.title, f.status, f.deadline, f.assigned_to, ROW_NUMBER() OVER (PARTITION BY s.id ORDER BY f.created_at DESC, f.id) AS n
+         FROM kept s JOIN filed f ON f.key = s.place || '|' || COALESCE(s.month, '')
+     ), sums AS (
+       SELECT r.sheet, COUNT(*)::int AS tasks, COUNT(*) FILTER (WHERE r.status <> 'finished')::int AS open,
+              json_agg(json_build_object('title', LEFT(r.title, 60), 'status', r.status, 'due', r.deadline, 'assignee', u.name) ORDER BY r.n) FILTER (WHERE r.n <= ${PREVIEW}) AS rows
+         FROM ranked r LEFT JOIN users u ON u.id = r.assigned_to AND r.n <= ${PREVIEW} GROUP BY r.sheet
+     )
+     SELECT k.*, c.name AS client_name, m.tasks, m.open, m.rows, o.opened_at
+       FROM kept k LEFT JOIN sums m ON m.sheet = k.id LEFT JOIN clients c ON c.id = k.client_id
+       LEFT JOIN sheet_opens o ON o.sheet_id = k.id AND o.user_id = $1
+      ${mine ? 'WHERE m.tasks > 0' : ''}
+      ORDER BY k.position, k.created_at, k.id`,
+    params
+  );
+  return rows.map((r) => ({ ...toSheet(r), tasks: r.tasks || 0, open: r.open || 0, rows: r.rows || [], openedAt: r.opened_at }));
+};
+
+// Remembers that this person opened it. One that was just deleted is no error.
+const opened = (id, user) => query(
+  `INSERT INTO sheet_opens (sheet_id, user_id) SELECT id, $2 FROM task_sheets WHERE id = $1
+   ON CONFLICT (sheet_id, user_id) DO UPDATE SET opened_at = NOW()`, [id, user.id]
+);
+
 const get = async (id, q = { query }) => {
   const { rows } = await q.query(`${SELECT} WHERE s.id = $1`, [id]);
   return rows[0] ? toSheet(rows[0]) : null;
@@ -134,4 +179,4 @@ const reorder = (ids) => withTransaction(async (client) => {
 
 const remove = async (id) => { if (!(await query('DELETE FROM task_sheets WHERE id = $1', [id])).rowCount) throw gone(); };
 
-module.exports = { list, places, get, gone, create, update, show, reorder, remove };
+module.exports = { list, cards, opened, places, get, gone, create, update, show, reorder, remove };
