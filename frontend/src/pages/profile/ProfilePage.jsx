@@ -37,7 +37,7 @@ export const ProfilePage = () => {
 
       <Card title="Your details" action={<button type="button" onClick={() => setEditing('details')} className="btn-line btn-sm">Edit</button>}>
         <dl className="divide-y divide-line -my-3 text-body">
-          {[['Name', user?.name], ['Email', user?.email], ['Job title', user?.title || 'Not added'], department && ['Works on', department]].filter(Boolean).map(([k, v]) => (
+          {[['Name', user?.name], ['Email', user?.pendingEmail ? <>{user.email}<span className="block text-small text-mute">Changes to {user.pendingEmail} when you click the link we sent there.</span></> : user?.email], ['Job title', user?.title || 'Not added'], department && ['Works on', department]].filter(Boolean).map(([k, v]) => (
             <div key={k} className="py-3 flex gap-4"><dt className="w-28 shrink-0 text-mute">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>
           ))}
         </dl>
@@ -75,7 +75,8 @@ export const ProfilePage = () => {
 const DetailsDialog = ({ onClose }) => {
   const { user, updateProfile } = useAuth();
   const { showToast } = useNotifications();
-  const [form, setForm] = useState({ name: user?.name || '', email: user?.email || '', title: user?.title || '' });
+  const [form, setForm] = useState({ name: user?.name || '', email: user?.email || '', title: user?.title || '', currentPassword: '' });
+  const newEmail = form.email.trim().toLowerCase() !== (user?.email || '').toLowerCase();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
@@ -95,6 +96,7 @@ const DetailsDialog = ({ onClose }) => {
         <Wrong>{error}</Wrong>
         <Field id="pf-name" label="Name"><input id="pf-name" data-autofocus required value={form.name} onChange={set('name')} autoComplete="name" className="field" /></Field>
         <Field id="pf-email" label="Email" hint="You sign in with this."><input id="pf-email" required type="email" value={form.email} onChange={set('email')} autoComplete="email" className="field" /></Field>
+        {newEmail && <Field id="pf-password" label="Current password" hint="We need it to change your email."><input id="pf-password" required type="password" autoComplete="current-password" value={form.currentPassword} onChange={set('currentPassword')} className="field" /></Field>}
         <Field id="pf-title" label="Job title" optional><input id="pf-title" value={form.title} onChange={set('title')} placeholder="Video editor" className="field" /></Field>
         <div className="pt-2 flex justify-end gap-2"><button type="button" onClick={onClose} className="btn-line">Cancel</button><button type="submit" disabled={busy} className="btn-ink">{busy ? 'Saving…' : 'Save'}</button></div>
       </form>

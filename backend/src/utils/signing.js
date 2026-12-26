@@ -35,4 +35,13 @@ const parseReviewLinkToken = (token) => {
   return id;
 };
 
-module.exports = { sign, verifyExpiring, safeEqual, reviewLinkToken, parseReviewLinkToken };
+// A client's calendar link, made the same way.
+const calendarLinkToken = (linkId) => `${linkId}.${sign(`calendar-link:${linkId}`).slice(0, 32)}`;
+const parseCalendarLinkToken = (token) => {
+  if (typeof token !== 'string' || token.length > 120) return null;
+  const [id, sig] = token.split('.');
+  if (!id || !sig || !safeEqual(sign(`calendar-link:${id}`).slice(0, 32), sig)) return null;
+  return id;
+};
+
+module.exports = { calendarLinkToken, parseCalendarLinkToken, sign, verifyExpiring, safeEqual, reviewLinkToken, parseReviewLinkToken };

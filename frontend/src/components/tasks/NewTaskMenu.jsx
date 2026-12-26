@@ -1,11 +1,11 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, ChevronDown, ListOrdered, FileText, SquarePen } from 'lucide-react';
+import { Plus, ChevronDown, FileSpreadsheet, ListOrdered, FileText, SquarePen } from 'lucide-react';
 import { DropMenu } from '../ui/menu';
 
 // One "New task" button. The main part opens the quick form; the arrow offers
 // the bulk options (several at once, or straight from a client's script PDF).
-export const NewTaskMenu = ({ onSingle, clientId = '' }) => {
+export const NewTaskMenu = ({ onSingle, clientId = '', importUrl }) => {
   const navigate = useNavigate();
   const go = (method) => {
     const q = new URLSearchParams();
@@ -23,7 +23,8 @@ export const NewTaskMenu = ({ onSingle, clientId = '' }) => {
         items={[
           { icon: SquarePen, label: 'One task', hint: 'Quick form', onClick: onSingle },
           { icon: ListOrdered, label: 'Several at once', hint: 'Numbered titles or a pasted list', onClick: () => go('') },
-          { icon: FileText, label: 'From a script PDF', hint: 'One task per script in the file', onClick: () => go('pdf') }
+          { icon: FileText, label: 'From a script PDF', hint: 'One task per script in the file', onClick: () => go('pdf') },
+          { icon: FileSpreadsheet, label: 'From a spreadsheet', hint: 'Google Sheets, Notion or a CSV file', onClick: () => navigate(importUrl || `/tasks/import${clientId && clientId !== 'none' ? `?clientId=${clientId}` : ''}`) }
         ]}
       />
     </div>

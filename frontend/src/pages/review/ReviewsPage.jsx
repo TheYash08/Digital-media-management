@@ -92,7 +92,7 @@ export const ReviewsPage = () => {
   }, [data]);
 
   const remove = async (p) => {
-    if (!(await confirmDialog({ title: `Delete ${p.name}?`, body: `Every folder and all ${p.itemCount} video${p.itemCount === 1 ? '' : 's'} in it are deleted for good, with their comments.`, action: 'Delete project', danger: true }))) return;
+    if (!(await confirmDialog({ title: `Delete ${p.name}?`, body: `Every folder and all ${p.itemCount} video${p.itemCount === 1 ? '' : 's'} in it go, with their comments. You can bring it back for 7 days.`, action: 'Delete project', danger: true }))) return;
     try { await reviewService.deleteProject(p.id); showToast(`${p.name} deleted`, 'success'); load(); } catch (err) { showToast(err.message, 'error'); }
   };
 

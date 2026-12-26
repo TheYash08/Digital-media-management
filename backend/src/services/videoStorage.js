@@ -243,7 +243,26 @@ const remove = async ({ key, uploadId, status }) => {
   }
 };
 
+// Removes many finished files at once: up to 1,000 in one request to R2.
+const removeMany = async (keys) => {
+  if (mode() !== 'r2') {
+    for (const key of keys) await remove({ key, status: 'ready' });
+    return;
+  }
+  const { DeleteObjectsCommand } = require('@aws-sdk/client-s3');
+  for (let i = 0; i < keys.length; i += 1000) {
+    try {
+      const res = await r2().send(new DeleteObjectsCommand({
+        Bucket: process.env.R2_BUCKET, Delete: { Quiet: true, Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })) }
+      }));
+      if (res.Errors?.length) console.warn(`${res.Errors.length} stored files could not be removed: ${res.Errors[0].Code}`);
+    } catch (err) {
+      console.warn('Could not remove stored files:', err.message);
+    }
+  }
+};
+
 module.exports = {
-  mode, maxBytes, startUpload, writeLocalPart, completeUpload, storedSize, playbackUrl, fileUrl, remove, removeWithRenditions,
+  removeMany, mode, maxBytes, startUpload, writeLocalPart, completeUpload, storedSize, playbackUrl, fileUrl, remove, removeWithRenditions,
   localPath, partSizeFor, sourceFor, putFile, putBuffer, readStart, isMissing, attachmentHeader, renditionKey, RENDITION_KINDS, VideoStorageUnavailableError
 };

@@ -130,7 +130,7 @@ describe('Editing your own profile', () => {
   test("someone else's email is refused, and role can't be changed", async () => {
     const client = await as('otherEmployee');
     const owner = (await (await as('owner')).get('/api/auth/me')).body.user;
-    expect((await client.patch('/api/auth/me').send({ email: owner.email })).status).toBe(409);
+    expect((await client.patch('/api/auth/me').send({ email: owner.email, currentPassword: 'password123' })).status).toBe(409);
     const res = await client.patch('/api/auth/me').send({ role: 'owner', name: 'Still Employee' });
     expect(res.status).toBe(200);
     expect(res.body.user.role).toBe('employee');

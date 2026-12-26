@@ -10,6 +10,7 @@ import Sidebar from './components/common/Sidebar';
 import MobileNav from './components/common/MobileNav';
 import Toast from './components/common/Toast';
 import OfflineBanner from './components/common/OfflineBanner';
+import ConfirmEmailBanner from './components/common/ConfirmEmailBanner';
 import PageGuard from './components/common/PageGuard';
 import { isMedia } from './components/common/navigation';
 import SectionTabs from './components/common/SectionTabs';
@@ -25,6 +26,9 @@ const GetProductPage = lazy(() => import('./marketing/pages/GetProductPage'));
 const PricingPage = lazy(() => import('./marketing/pages/PricingPage'));
 const LoginPage = lazy(() => import('./pages/auth/LoginPage'));
 const SignupPage = lazy(() => import('./pages/auth/SignupPage'));
+const ForgotPasswordPage = lazy(() => import('./pages/auth/ForgotPasswordPage'));
+const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage'));
+const ConfirmEmailPage = lazy(() => import('./pages/auth/ConfirmEmailPage'));
 const JoinPage = lazy(() => import('./pages/auth/JoinPage'));
 const Dashboard = lazy(() => import('./pages/home/Dashboard'));
 const TasksPage = lazy(() => import('./pages/tasks/TasksPage'));
@@ -33,6 +37,9 @@ const NotificationsPage = lazy(() => import('./pages/notifications/Notifications
 const ProfilePage = lazy(() => import('./pages/profile/ProfilePage'));
 const ClientsPage = lazy(() => import('./pages/clients/ClientsPage'));
 const BulkCreatePage = lazy(() => import('./pages/tasks/BulkCreatePage'));
+const ImportPage = lazy(() => import('./pages/tasks/ImportPage'));
+const CalendarPage = lazy(() => import('./pages/calendar/CalendarPage'));
+const ClientCalendarPage = lazy(() => import('./pages/calendar/ClientCalendarPage'));
 const ClientDetailPage = lazy(() => import('./pages/clients/ClientDetailPage'));
 const FilesPage = lazy(() => import('./pages/files/FilesPage'));
 const AttendancePage = lazy(() => import('./pages/attendance/AttendancePage'));
@@ -78,6 +85,7 @@ const AppLayout = ({ children }) => {
 
   // Tasks, Clients, Files and Reviews use the whole width and scroll inside their own columns.
   const { pathname } = useLocation();
+  const wide = pathname === '/calendar';
   const full = pathname === '/tasks' || pathname === '/clients' || isMedia(pathname);
 
   return (
@@ -87,10 +95,11 @@ const AppLayout = ({ children }) => {
 
       <div className={`flex-1 min-w-0 flex flex-col ${full ? 'lg:h-dvh' : ''}`}>
         <OfflineBanner />
+        <ConfirmEmailBanner />
         <Header />
         <main id="main" className={full
           ? 'flex-1 min-h-0 min-w-0 pb-[calc(60px+env(safe-area-inset-bottom))] lg:pb-0 lg:overflow-hidden'
-          : 'flex-1 px-4 sm:px-6 lg:px-10 pt-5 lg:pt-8 pb-24 lg:pb-12 min-w-0 max-w-[1240px] w-full mx-auto overflow-x-clip'}>
+          : `flex-1 px-4 sm:px-6 lg:px-10 pt-5 lg:pt-8 pb-24 lg:pb-12 min-w-0 ${wide ? '' : 'max-w-[1240px]'} w-full mx-auto overflow-x-clip`}>
           {!full && <SectionTabs />}
           <PageGuard resetKey={pathname} fallback={<PageLoader />}>
             <Suspense fallback={<PageLoader />}>
@@ -183,9 +192,13 @@ function App() {
               {/* Public Auth Route */}
               <Route path="/login" element={<LoginPage />} />
               <Route path="/signup" element={<SignupPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
+              <Route path="/confirm-email" element={<ConfirmEmailPage />} />
               <Route path="/join/:token" element={<JoinPage />} />
               {/* Client review links: no account needed */}
               <Route path="/r/:token" element={<ClientReviewPage />} />
+              <Route path="/c/:token" element={<ClientCalendarPage />} />
 
               {/* Protected Routes */}
               <Route
@@ -251,6 +264,9 @@ function App() {
                 }
               />
 
+              <Route path="/tasks/import" element={<ProtectedRoute allowedRoles={['owner', 'manager']}><ImportPage what="tasks" /></ProtectedRoute>} />
+              <Route path="/calendar" element={<ProtectedRoute allowedRoles={['owner', 'manager']}><CalendarPage /></ProtectedRoute>} />
+              <Route path="/calendar/import" element={<ProtectedRoute allowedRoles={['owner', 'manager']}><ImportPage what="posts" /></ProtectedRoute>} />
               <Route path="/attendance" element={<ProtectedRoute><AttendancePage /></ProtectedRoute>} />
               <Route path="/payroll" element={<ProtectedRoute allowedRoles={['owner']}><PayrollPage /></ProtectedRoute>} />
               <Route path="/settings/integrations" element={<ProtectedRoute allowedRoles={['owner']}><IntegrationsPage /></ProtectedRoute>} />

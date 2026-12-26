@@ -12,7 +12,8 @@ import { Dialog } from '../ui/dialog';
 import { Field } from '../common/kit';
 
 // defaultClientId pre-selects a client, e.g. when creating work from a client's page.
-export const TaskCreateModal = ({ isOpen, onClose, onTaskCreated, defaultClientId = '' }) => {
+// defaultDay is the due day to start with; otherwise it is in three days.
+export const TaskCreateModal = ({ isOpen, onClose, onTaskCreated, defaultClientId = '', defaultDay = '' }) => {
   const { showToast } = useNotifications();
   const { user } = useAuth();
   const [employees, setEmployees] = useState([]);
@@ -62,8 +63,8 @@ export const TaskCreateModal = ({ isOpen, onClose, onTaskCreated, defaultClientI
         .catch(() => setClients([]));
 
       // Set default deadline to 3 days from today at 18:00
-      const defaultDate = new Date();
-      defaultDate.setDate(defaultDate.getDate() + 3);
+      const defaultDate = defaultDay ? new Date(`${defaultDay}T18:00`) : new Date();
+      if (!defaultDay) defaultDate.setDate(defaultDate.getDate() + 3);
       defaultDate.setHours(18, 0, 0, 0);
       // datetime-local wants local time; toISOString() would shift it to UTC (18:00 became 12:30 in India).
       setDeadline(format(defaultDate, "yyyy-MM-dd'T'HH:mm"));

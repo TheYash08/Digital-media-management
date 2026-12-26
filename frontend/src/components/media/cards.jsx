@@ -25,7 +25,7 @@ export const CoverCard = ({ to, onClick, name, sub, foot, image, menu }) => {
             {sub && <span className="block truncate text-small text-white/75">{sub}</span>}
           </span>
         </span>
-        <span className="flex items-center h-10 pointer-coarse:h-11 pl-2.5 pr-10 text-small text-mute-dark"><span className="truncate">{foot}</span></span>
+        <span className={cn('flex items-center h-10 pointer-coarse:h-11 pl-2.5 text-small text-mute-dark', menu ? 'pr-10' : 'pr-2')}><span className="truncate">{foot}</span></span>
       </Tag>
       {menu && <DropMenu label={`More for ${name}`} items={menu} width="w-48" side="top" className="!absolute right-1.5 bottom-1.5" />}
     </li>

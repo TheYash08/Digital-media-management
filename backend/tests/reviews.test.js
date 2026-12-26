@@ -177,5 +177,6 @@ test('deleting a project removes the files on its comments', async () => {
   const files = await reviewDb.attachmentsOn([asset]);
   expect(files.length).toBeGreaterThan(0);
   expect((await owner.delete(`/api/reviews/projects/${project}`)).status).toBe(200);
+  expect((await owner.delete('/api/storage/deleted')).status).toBe(200);
   files.forEach((f) => expect(fs.existsSync(storage.localPath(f.storageKey))).toBe(false));
 });

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth, DEMO_ACCOUNTS } from '../../context/AuthContext';
 import { roleLabel } from '../../utils/roles';
 import AuthShell, { FormError } from '../../marketing/AuthShell';
@@ -8,7 +8,8 @@ export const LoginPage = () => {
   const { login, sessionError, isAuthenticated } = useAuth();
   const navigate = useNavigate();
 
-  const [identifier, setIdentifier] = useState('');
+  const from = useLocation().state; // after choosing a new password
+  const [identifier, setIdentifier] = useState(from?.email || '');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -56,6 +57,7 @@ export const LoginPage = () => {
           <FormError tone="warn">The server is waking up and didn't answer in time. Reload in a few seconds, or sign in again.</FormError>
         )}
         {error && <FormError>{error}</FormError>}
+        {from?.message && !error && <p role="status" className="rounded-xl px-4 py-3 text-body bg-ok-soft text-ok">{from.message}</p>}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -72,7 +74,10 @@ export const LoginPage = () => {
             />
           </div>
           <div>
-            <label htmlFor="login-pass" className="mk-label">Password</label>
+            <div className="flex items-baseline justify-between gap-3">
+              <label htmlFor="login-pass" className="mk-label">Password</label>
+              <Link to="/forgot-password" className="text-small text-mute hover:text-ink underline underline-offset-4">Forgot password?</Link>
+            </div>
             <input
               id="login-pass"
               type="password"

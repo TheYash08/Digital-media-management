@@ -71,6 +71,11 @@ beforeAll(async () => {
   made.holiday = ok(await a.post('/api/leave/holidays').send({ day: '2031-03-04', name: 'SECRET holiday' })).holiday.id;
   made.leave = ok(await member.post('/api/leave/requests').send({ leaveType: 'casual', startDate: '2031-05-06', reason: 'SECRET reason' })).request.id;
   ok(await member.post('/api/attendance/check-in').send({}));
+  const field = ok(await a.post('/api/tasks/fields').send({ name: 'SECRET column', type: 'text' })).field.id;
+  ok(await a.patch('/api/tasks/table').send({ ids: [made.task], changes: { custom: { [field]: 'SECRET cell' } } }));
+  ok(await a.post('/api/calendar/posts').send({ clientId: made.client, title: 'SECRET post', platform: 'x', publishOn: '2031-03-05' }));
+  const gone = ok(await a.post('/api/files/link').send({ url: 'https://example.com/gone', name: 'SECRET gone' })).file.id;
+  ok(await a.delete(`/api/files/${gone}`));
   made.invite = ok(await a.post('/api/invites').send({ name: 'SECRET Invitee', email: unique('inv'), role: 'employee' })).invite.id;
   made.notification = ok(await member.get('/api/notifications')).notifications[0].id;
 }, 60000);
@@ -106,7 +111,8 @@ const LISTS = [
   '/api/reviews/projects', '/api/reviews/people', '/api/reviews/search?q=SECRET',
   '/api/attendance', '/api/leave/requests', '/api/leave/balances', '/api/leave/holidays?year=2031', '/api/leave/locks',
   '/api/payroll', '/api/payroll/salaries', '/api/payroll/mine', '/api/expenses', '/api/billing/overview', '/api/billing/pnl',
-  '/api/integrations/zoho', '/api/storage', '/api/storage/usage'
+  '/api/integrations/zoho', '/api/storage', '/api/storage/usage', '/api/storage/deleted',
+  '/api/tasks/fields', '/api/tasks/sheets', '/api/tasks/places', '/api/calendar/posts?from=2031-03-01&to=2031-03-31'
 ];
 // Every address that takes an id: [method, url, body].
 const byId = () => {
@@ -265,7 +271,7 @@ describe('Email addresses across workspaces', () => {
     const inv = await b.post('/api/invites').send({ name: 'Esha', email: member.email, role: 'employee' });
     expect(inv.status).toBe(201); // says nothing about other agencies
     expect((await request(app).post(`/api/invites/accept/${inv.body.token}`).send({ password: PASSWORD })).status).toBe(409);
-    expect((await b.patch('/api/auth/me').send({ email: member.email })).status).toBe(409);
+    expect((await b.patch('/api/auth/me').send({ email: member.email, currentPassword: PASSWORD })).status).toBe(409);
   });
 
   test("signing up with a removed member's email gives a new, empty account, not the old one", async () => {
@@ -331,7 +337,7 @@ describe('The database itself', () => {
              (SELECT COUNT(*)::int FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname) AS policies,
              has_table_privilege('velnox_app', c.oid, 'SELECT') AS readable
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r'`);
-    const system = ['rate_limits', 'oauth_states', 'pgmigrations'];
+    const system = ['rate_limits', 'oauth_states', 'pgmigrations', 'account_tokens', 'backups'];
     for (const t of rows) {
       if (system.includes(t.name)) expect(t).toMatchObject({ readable: false });
       else expect(t).toMatchObject({ rls: true, policies: 1, tagged: t.name !== 'workspaces' });

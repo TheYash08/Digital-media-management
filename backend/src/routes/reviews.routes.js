@@ -14,7 +14,8 @@ const storage = require('../services/videoStorage');
 const realtime = require('../services/realtime');
 const rateLimit = require('../services/rateLimit');
 const { noRoomFor } = require('../services/quota');
-const { authenticateToken } = require('../middleware/auth');
+const bin = require('../services/bin');
+const { authenticateToken, requireConfirmedEmail } = require('../middleware/auth');
 const { canAccessTask } = require('../utils/taskAccess');
 const { sign, verifyExpiring, safeEqual, reviewLinkToken, parseReviewLinkToken } = require('../utils/signing');
 
@@ -434,6 +435,8 @@ const removeFiles = async (assets, files = []) => {
   }
 };
 
+const KEPT = 'The owner can bring it back for 7 days.';
+
 // Live updates: tell open pages to reload (see services/realtime.js).
 const live = (item, type) => realtime.publish(
   [realtime.channels.item(item.id), realtime.channels.project(item.projectId)],
@@ -583,11 +586,8 @@ team.delete('/projects/:id', async (req, res) => {
   const project = await loadProject(req, res);
   if (!project) return;
   if (!isOwner(req.user)) return fail(res, 403, 'Only the owner can delete a whole project.');
-  const assets = await reviewDb.assetsUnder({ projectId: project.id });
-  const files = await filesOn(assets);
-  await reviewDb.deleteProject(project.id);
-  await removeFiles(assets, files);
-  res.json({ success: true, message: `${project.name} deleted.` });
+  await bin.put({ kind: 'project', ids: [project.id], name: project.name, user: req.user });
+  res.json({ success: true, message: `${project.name} deleted. ${KEPT}` });
 });
 
 // Folder view: sub-folders, videos, breadcrumbs and the links shared from here.
@@ -671,12 +671,9 @@ team.delete('/folders/:id', async (req, res) => {
   const folder = await loadFolder(req, res);
   if (!folder) return;
   if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a Project Leader can delete folders.');
-  const assets = await reviewDb.assetsUnder({ folderIds: await reviewDb.folderTreeIds(folder.id) });
-  const files = await filesOn(assets);
-  await reviewDb.deleteFolder(folder.id);
+  await bin.put({ kind: 'folder', ids: await reviewDb.folderTreeIds(folder.id), name: folder.name, user: req.user });
   await liveProject(folder.projectId, 'folder');
-  await removeFiles(assets, files);
-  res.json({ success: true, message: `${folder.name} deleted.` });
+  res.json({ success: true, message: `${folder.name} deleted. ${KEPT}` });
 });
 
 // ---------- Items (one video and its versions) ----------
@@ -787,12 +784,9 @@ team.delete('/items/:id', async (req, res) => {
   if (!isOwner(req.user) && item.createdBy !== req.user.id) {
     return fail(res, 403, 'Only the owner or whoever added this video can delete it.');
   }
-  const assets = await reviewDb.assetsUnder({ itemId: item.id });
-  const files = await filesOn(assets);
-  await reviewDb.deleteItem(item.id);
+  await bin.put({ kind: 'video', ids: [item.id], name: item.name, user: req.user });
   await live(item, 'item-deleted');
-  await removeFiles(assets, files);
-  res.json({ success: true, message: `${item.name} deleted.` });
+  res.json({ success: true, message: `${item.name} deleted. ${KEPT}` });
 });
 
 // Videos linked to a task (shown in the task's details).
@@ -808,7 +802,7 @@ team.get('/tasks/:taskId/items', async (req, res) => {
 // Start uploading a video: a new item in a project/folder, or a new version
 // of an existing item. The browser sends the parts straight to storage, then
 // calls /assets/:id/complete.
-team.post('/uploads', async (req, res) => {
+team.post('/uploads', requireConfirmedEmail, async (req, res) => {
   if (storage.mode() === 'off') return fail(res, 503, new storage.VideoStorageUnavailableError().message);
   const b = req.body || {};
   const name = cleanName(b.name, 160);
@@ -923,13 +917,21 @@ team.delete('/assets/:id', async (req, res) => {
   if (!isOwner(req.user) && asset.uploadedBy !== req.user.id) {
     return fail(res, 403, 'Only the owner or the person who uploaded this version can delete it.');
   }
-  const files = await filesOn([asset]);
-  await reviewDb.deleteAsset(asset.id);
-  await removeFiles([asset], files);
-  const left = await reviewDb.listAssets(item.id);
-  if (!left.length) await reviewDb.deleteItem(item.id);
-  await live(item, left.length ? 'version' : 'item-deleted');
-  return res.json({ success: true, message: `v${asset.version} deleted.`, itemDeleted: !left.length });
+  const others = (await reviewDb.listAssets(item.id)).filter((a) => a.id !== asset.id);
+  const finished = asset.status === 'ready';
+  if (!finished) {
+    // An upload that never finished has nothing to bring back.
+    const files = await filesOn([asset]);
+    await reviewDb.deleteAsset(asset.id);
+    await removeFiles([asset], files);
+    if (!others.length) await reviewDb.deleteItem(item.id);
+  } else if (others.length) {
+    await bin.put({ kind: 'version', ids: [asset.id], name: `${item.name} v${asset.version}`, user: req.user });
+  } else {
+    await bin.put({ kind: 'video', ids: [item.id], name: item.name, user: req.user });
+  }
+  await live(item, others.length ? 'version' : 'item-deleted');
+  return res.json({ success: true, message: `v${asset.version} deleted.${finished ? ` ${KEPT}` : ''}`, itemDeleted: !others.length });
 });
 
 // ---------- Comments ----------
@@ -989,7 +991,7 @@ team.put('/comments/:id/reactions', async (req, res) => {
 });
 
 // ---------- Files and voice notes ----------
-team.post('/assets/:id/attachments', async (req, res) => {
+team.post('/assets/:id/attachments', requireConfirmedEmail, async (req, res) => {
   const found = await loadAsset(req, res);
   if (!found) return;
   await startAttachment(res, found.asset, req.body || {}, { userId: req.user.id });
@@ -1035,7 +1037,7 @@ team.delete('/comments/:id', async (req, res) => {
 });
 
 // ---------- Share links (one video, a folder or a whole project) ----------
-team.post('/links', async (req, res) => {
+team.post('/links', requireConfirmedEmail, async (req, res) => {
   if (!isLead(req.user)) return fail(res, 403, 'Only the owner or a Project Leader can share with the client.');
   const b = req.body || {};
   const target = {};

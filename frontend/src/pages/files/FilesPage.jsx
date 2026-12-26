@@ -294,7 +294,7 @@ const FolderView = ({ clientParam, folderId, go }) => {
     const uploadsIn = mine.filter((f) => f.kind !== 'link').length;
     const tasks = mine.filter((f) => f.taskId);
     const body = [
-      uploadsIn ? `${uploadsIn === 1 ? 'The uploaded file is' : `${uploadsIn} uploaded files are`} deleted for good.` : '',
+      uploadsIn ? `${uploadsIn === 1 ? 'The uploaded file is' : `${uploadsIn} uploaded files are`} deleted. The owner can bring ${uploadsIn === 1 ? 'it' : 'them'} back for 7 days.` : '',
       mine.length > uploadsIn ? 'Links are removed here; what they point to stays where it is.' : '',
       tasks.length ? `${tasks.length === 1 ? `It also comes off the task “${tasks[0].taskTitle}”` : `${tasks.length} of them also come off their tasks`}.` : ''
     ].filter(Boolean).join(' ');

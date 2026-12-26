@@ -7,7 +7,8 @@ const direct = require('../services/videoStorage');
 const { sign, safeEqual } = require('../utils/signing');
 const { noRoomFor } = require('../services/quota');
 const { canAccessTask } = require('../utils/taskAccess');
-const { authenticateToken } = require('../middleware/auth');
+const bin = require('../services/bin');
+const { authenticateToken, requireConfirmedEmail } = require('../middleware/auth');
 
 router.use(authenticateToken);
 
@@ -277,7 +278,7 @@ const wrongType = (name) => (typeOf({ name })
   : `That file type isn't supported. Upload ${ACCEPTED}, or add a link instead.`);
 
 // POST /api/files/uploads  { name, size, clientId?, folderId?, taskId?, category? }
-router.post('/uploads', async (req, res) => {
+router.post('/uploads', requireConfirmedEmail, async (req, res) => {
   const body = req.body || {};
   if (direct.mode() === 'off') return res.status(503).json({ success: false, message: new storage.StorageUnavailableError().message });
   const name = cleanName(body.name, '');
@@ -356,7 +357,7 @@ router.post('/uploads/cancel', async (req, res) => {
 
 // POST /api/files?clientId=&folderId=&taskId=&category=
 // Body: the raw file bytes. File name in X-File-Name (URI-encoded).
-router.post('/', express.raw({ type: () => true, limit: MAX_BYTES }), async (req, res) => {
+router.post('/', requireConfirmedEmail, express.raw({ type: () => true, limit: MAX_BYTES }), async (req, res) => {
   const buffer = req.body;
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     return res.status(400).json({ success: false, message: 'Choose a file to upload.' });
@@ -545,10 +546,9 @@ router.delete('/:id', async (req, res) => {
   if (!(await canSeeFile(req.user, existing)) || !canEditFile(req.user, existing)) {
     return res.status(403).json({ success: false, message: 'Only the owner or the person who added this file can delete it.' });
   }
-  const file = await db.deleteFile(existing.id);
-  if (!file) return res.status(404).json({ success: false, message: 'File not found.' });
-  if (file.kind === 'upload') await storage.remove({ key: file.storageKey, url: file.storageUrl });
-  return res.json({ success: true, message: `${file.name} deleted.` });
+  const done = await bin.put({ kind: 'files', ids: [existing.id], name: existing.name, user: req.user });
+  if (!done) return res.status(404).json({ success: false, message: 'File not found.' });
+  return res.json({ success: true, message: `${existing.name} deleted. The owner can bring it back for 7 days.` });
 });
 
 // Never send storage locations to the browser.

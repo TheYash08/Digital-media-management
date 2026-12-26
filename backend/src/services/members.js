@@ -3,6 +3,7 @@
 // links (routes/invites.routes.js) and editing your own profile.
 const db = require('./db');
 const { checkPassword, hashPassword } = require('./passwords');
+const mailer = require('./mailer');
 
 const DEPARTMENT_LABELS = {
   video_editing: 'Video Editing',
@@ -22,6 +23,11 @@ const initialsAvatar = (name) => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="${color}"/><text x="48" y="60" font-family="Arial,sans-serif" font-size="38" font-weight="bold" fill="#fff" text-anchor="middle">${initials.replace(/[<&>"']/g, '')}</text></svg>`;
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 };
+
+// Whether this person still has to click the link in their confirmation email.
+const mustConfirmEmail = (user) => mailer.enabled() && !user.emailVerifiedAt;
+// Your own account, as the app gets to see it.
+const selfView = ({ passwordHash, ...user }) => ({ ...user, mustConfirmEmail: mustConfirmEmail(user) });
 
 const clean = (value, max = 120) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 
@@ -174,7 +180,8 @@ const createMember = async (member) => {
       managerId,
       avatarUrl: initialsAvatar(member.name),
       title: member.title || defaultTitle(member),
-      restore: member.restore
+      restore: member.restore,
+      verified: member.verified
     });
     return { user };
   } catch (err) {
@@ -184,6 +191,7 @@ const createMember = async (member) => {
 };
 
 module.exports = {
+  selfView, mustConfirmEmail,
   validateMember, validateSignup, validateInvite, validateProfile, checkReportsTo, createMember, createOwner,
   initialsAvatar, DEPARTMENTS, ACCOUNT_TYPES
 };

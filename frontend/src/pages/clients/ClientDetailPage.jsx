@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { format } from 'date-fns';
-import { Archive, Building2, ExternalLink, Globe, Loader2, Mail, Pencil, Phone, Plus, Trash2, Undo2, Upload, User, Wand2 } from 'lucide-react';
+import { Archive, Building2, CalendarDays, ExternalLink, Globe, Loader2, Mail, Pencil, Phone, Plus, Trash2, Undo2, Upload, User, Wand2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import fileService, { formatFileSize } from '../../services/fileService';
 import clientService from '../../services/clientService';
@@ -89,7 +89,7 @@ export const ClientDetailPage = () => {
     const n = tasks.length;
     const ok = await confirmDialog({
       title: `Delete ${client.name}?`,
-      body: `The client, its billing${files.length ? ` and its ${files.length} file${files.length === 1 ? '' : 's'}` : ''} are deleted for good.${n ? ` Its ${n} task${n === 1 ? ' stays' : 's stay'}, without a client.` : ''} To keep everything, archive it instead.`,
+      body: `The client, its content calendar, its billing and its sheets in Tasks are deleted for good.${files.length ? ` Its ${files.length} file${files.length === 1 ? ' stays' : 's stay'} in Recently deleted for 7 days.` : ''}${n ? ` Its ${n} task${n === 1 ? ' stays' : 's stay'}, without a client.` : ''} To keep everything, archive it instead.`,
       action: 'Delete client', danger: true
     });
     if (!ok) return;
@@ -139,7 +139,7 @@ export const ClientDetailPage = () => {
   };
 
   const handleDeleteFile = async (file) => {
-    if (!(await confirmDialog({ title: `Delete ${file.name}?`, body: file.kind === 'link' ? 'The link is removed for everyone. The file it points to is not touched.' : 'The file is deleted for everyone. This can’t be undone.', action: 'Delete', danger: true }))) return;
+    if (!(await confirmDialog({ title: `Delete ${file.name}?`, body: file.kind === 'link' ? 'The link is removed for everyone. The file it points to is not touched.' : 'The file goes for everyone. The owner can bring it back for 7 days.', action: 'Delete', danger: true }))) return;
     try { const res = await fileService.deleteFile(file.id); toastRef.current(res.message || 'File deleted', 'success'); load(); } catch (err) { toastRef.current(err.message || 'The file was not deleted', 'error'); }
   };
 
@@ -175,7 +175,7 @@ export const ClientDetailPage = () => {
           <p className="flex flex-wrap items-center gap-2 text-body text-mute">{client.industry}{client.status !== 'active' && <Tag tone={archived ? 'plain' : 'warn'}>{archived ? 'Archived' : 'Paused'}</Tag>}</p>
         </div>
         <div className="flex items-center gap-1 max-sm:w-full">
-          {archived ? <button type="button" onClick={() => setStatus('active')} className="btn-ink"><Undo2 className="w-4 h-4" /> Bring back</button> : <NewTaskMenu onSingle={() => setShowCreateTask(true)} clientId={client.id} />}
+          {archived ? <button type="button" onClick={() => setStatus('active')} className="btn-ink"><Undo2 className="w-4 h-4" /> Bring back</button> : <><Link to={`/calendar?clientId=${client.id}`} className="btn-line mr-1"><CalendarDays className="w-4 h-4" /> Calendar</Link><NewTaskMenu onSingle={() => setShowCreateTask(true)} clientId={client.id} /></>}
           <DropMenu label={`More for ${client.name}`} width="w-48" className="max-sm:ml-auto" items={[
             { label: 'Edit details', icon: Pencil, onClick: () => setShowEdit(true) },
             !archived && { label: 'Archive', icon: Archive, onClick: () => setStatus('archived') },

@@ -2,7 +2,11 @@
 // calendar day and currency, and checks for amounts, dates and months.
 
 // Days start and end in the agency's own time zone, not the server's.
-const AGENCY_TZ = process.env.AGENCY_TZ || 'Asia/Kolkata';
+// (AGENCY_TIMEZONE is the setting's older name.) A name that isn't a real time
+// zone is ignored; the check also keeps it safe to write into a query.
+const zone = process.env.AGENCY_TZ || process.env.AGENCY_TIMEZONE || '';
+const isZone = (v) => { try { return /^[A-Za-z0-9_+/-]+$/.test(v) && !!new Intl.DateTimeFormat('en', { timeZone: v }); } catch { return false; } };
+const AGENCY_TZ = isZone(zone) ? zone : 'Asia/Kolkata';
 // Every amount is in one currency so totals add up.
 const CURRENCY = (process.env.AGENCY_CURRENCY || 'INR').toUpperCase();
 

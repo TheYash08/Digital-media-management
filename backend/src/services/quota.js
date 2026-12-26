@@ -52,10 +52,12 @@ const usage = async () => {
   const { rows } = await query(
     `SELECT (SELECT COALESCE(SUM(size), 0) FROM review_assets)
           + (SELECT COALESCE(SUM(size), 0) FROM review_attachments)
-          + (SELECT COALESCE(SUM(size), 0) FROM files WHERE kind = 'upload') AS used, w.plan, w.storage_gb
+          + (SELECT COALESCE(SUM(size), 0) FROM files WHERE kind = 'upload') AS used,
+            (SELECT COALESCE(SUM(bytes), 0) FROM deleted_things) AS deleted, w.plan, w.storage_gb
        FROM workspaces w`
   );
-  return { used: Number(rows[0].used), limit: limitOf(rows[0]), plan: rows[0].plan };
+  const deleted = Number(rows[0].deleted); // recently deleted, still stored (services/bin.js)
+  return { used: Number(rows[0].used) + deleted, deleted, limit: limitOf(rows[0]), plan: rows[0].plan };
 };
 
 const LIST = 25;
@@ -100,12 +102,12 @@ const nice = (bytes) => (bytes >= GB ? `${Math.round((bytes / GB) * 10) / 10} GB
 
 // Returns a message when `bytes` more won't fit, or null.
 const noRoomFor = async (bytes) => {
-  const { used, limit } = await usage();
+  const { used, limit, deleted } = await usage();
   if (used + bytes <= limit) return null;
   const why = limit - used < 1024 ** 2
     ? `This account's ${nice(limit)} of storage is full.`
     : `This file is ${nice(bytes)}, but only ${nice(limit - used)} of this account's ${nice(limit)} of storage is left.`;
-  return `${why} Delete old versions or files to make room.`;
+  return `${why} ${deleted ? `Emptying “Recently deleted” on the Storage page frees ${nice(deleted)}.` : 'Delete old versions or files to make room.'}`;
 };
 
 module.exports = { usage, breakdown, noRoomFor, PLANS };

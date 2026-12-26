@@ -11,6 +11,7 @@
     "dev": "node --watch server.js",
     "worker": "node worker.js",
     "videos:to-r2": "node scripts/move-local-videos-to-r2.js",
+    "backup:restore": "node scripts/restore-backup.js",
     "db:setup": "node scripts/db-setup.js",
     "migrate": "node scripts/migrate.js",
     "migrate:new": "node-pg-migrate create --migrations-dir migrations",

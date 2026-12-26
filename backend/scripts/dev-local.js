@@ -10,7 +10,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const DIR = path.join(__dirname, '..', '.localdb');
+// LOCAL_PG_DIR and LOCAL_PG_PORT let a second copy run beside this one.
+const DIR = process.env.LOCAL_PG_DIR || path.join(__dirname, '..', '.localdb');
 const PORT = Number(process.env.LOCAL_PG_PORT || 54329);
 const URL = `postgresql://postgres:velnox-local@localhost:${PORT}/velnox`;
 
@@ -40,7 +41,7 @@ const URL = `postgresql://postgres:velnox-local@localhost:${PORT}/velnox`;
     await require('../src/services/db').seed();
     console.log('Local database created with the demo data.');
   }
-  console.log(`Using the local database on port ${PORT} (backend/.localdb).`);
+  console.log(`Using the local database on port ${PORT} (${path.relative(process.cwd(), DIR)}).`);
   require('../server');
 })().catch((err) => {
   console.error('Could not start the local database:', err.message);

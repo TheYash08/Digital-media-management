@@ -1,12 +1,13 @@
 const crypto = require('crypto');
 const { query, withTransaction, asSystem } = require('../db/pool');
+const { AGENCY_TZ, parseMonth } = require('./money');
 const { seedUsers, seedTasks, seedNotifications } = require('../models/seedData');
 
 // Data access layer backed by PostgreSQL (Neon).
 // Every method is async and returns plain objects in the same camelCase shape the
 // API has always returned, so routes and the frontend don't need to know about SQL.
 
-const newId = (prefix) => `${prefix}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+const newId = (prefix) => `${prefix}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
 
 // ---------- Row mappers ----------
 
@@ -24,6 +25,7 @@ const toUser = (r) => r && ({
   isActive: r.is_active,
   accountType: r.account_type || null,
   passwordChangedAt: r.password_changed_at || null,
+  emailVerifiedAt: r.email_verified_at || null,
   createdAt: r.created_at
 });
 
@@ -71,6 +73,7 @@ const toTask = (r) => r && ({
   submittedAt: r.submitted_at,
   approvedAt: r.approved_at,
   finishedAt: r.finished_at,
+  custom: r.custom || {},
   ...(r.comments !== undefined && {
     attachments: r.attachments || [],
     comments: r.comments || [],
@@ -102,7 +105,6 @@ const toClient = (r) => r && ({
 });
 
 // Months are counted in the agency's time zone, so "this month" matches the owner's calendar.
-const AGENCY_TZ = /^[A-Za-z_]+\/[A-Za-z_]+$/.test(process.env.AGENCY_TIMEZONE || '') ? process.env.AGENCY_TIMEZONE : 'Asia/Kolkata';
 const MONTH_START = `(date_trunc('month', NOW() AT TIME ZONE '${AGENCY_TZ}') AT TIME ZONE '${AGENCY_TZ}')`;
 // Add the month in local time: adding it to a UTC instant goes wrong when the
 // previous month is shorter (1 Dec IST = 30 Nov UTC, and 30 Nov + 1 month = 30 Dec).
@@ -316,11 +318,25 @@ const fetchTask = async (q, id) => {
   return toTask(rows[0]) || null;
 };
 
+// Orders a task list can be asked for. Nothing else reaches the query.
+const TASK_ORDER = {
+  title: 'LOWER(t.title)',
+  assignee: '(SELECT LOWER(u.name) FROM users u WHERE u.id = t.assigned_to)',
+  client: '(SELECT LOWER(cl.name) FROM clients cl WHERE cl.id = t.client_id)',
+  status: "ARRAY_POSITION(ARRAY['not_started', 'in_progress', 'changes_requested', 'shared_for_approval', 'finished'], t.status)",
+  urgency: "ARRAY_POSITION(ARRAY['high', 'medium', 'low'], t.urgency)",
+  deadline: 't.deadline',
+  created: 't.created_at'
+};
+const taskOrder = (sort, desc) => (Object.hasOwn(TASK_ORDER, sort || '')
+  ? `${TASK_ORDER[sort]} ${desc ? 'DESC' : 'ASC'} NULLS LAST, t.created_at DESC, t.id` : 't.created_at DESC, t.id');
+
 // WHERE clauses for task lists: who may see what, then the filters.
 // Adds its values to `params` and returns the conditions.
 const taskWhere = (filter, params) => {
   const where = [];
   const p = (value) => { params.push(value); return `$${params.length}`; };
+  if (filter.ids) where.push(`t.id = ANY(${p(filter.ids)})`);
   if (filter.role === 'employee' && filter.userId) {
     where.push(`t.assigned_to = ${p(filter.userId)}`);
   }
@@ -344,6 +360,17 @@ const taskWhere = (filter, params) => {
     const col = filter.dateBy === 'added' ? 't.created_at' : 't.deadline';
     where.push(`${col} >= ${p(filter.dateFrom)} AND ${col} < ${p(filter.dateTo)}`);
   }
+  // A whole month, in the agency's time zone.
+  const inMonth = (col, month) => {
+    const m = parseMonth(month);
+    const edge = (day) => `(${p(day)}::timestamp AT TIME ZONE '${AGENCY_TZ}')`;
+    if (m) where.push(`${col} >= ${edge(m.first)} AND ${col} < ${edge(m.next)}`);
+  };
+  if (filter.month) inMonth(filter.dateBy === 'added' ? 't.created_at' : 't.deadline', filter.month);
+  // The open sheet, on top of whatever else is chosen.
+  if (filter.sheet?.place === 'none') where.push('t.client_id IS NULL');
+  else if (filter.sheet?.clientId) where.push(`t.client_id = ${p(filter.sheet.clientId)}`);
+  if (filter.sheet?.month) inMonth('t.deadline', filter.sheet.month);
   return where;
 };
 
@@ -385,6 +412,12 @@ const db = {
     return toUser(rows[0]) || null;
   },
 
+  // Whether an active account anywhere signs in with this address.
+  async emailInUse(email) {
+    const { rowCount } = await query('SELECT 1 FROM users WHERE LOWER(email) = LOWER($1) AND is_active LIMIT 1', [email]);
+    return rowCount > 0;
+  },
+
   // Public sign-up: a new workspace with this person as its owner.
   async createWorkspaceOwner({ name, email, passwordHash, title, avatarUrl, accountType }) {
     return asSystem(() => withTransaction(async (client) => {
@@ -403,7 +436,7 @@ const db = {
   // to someone removed from this workspace, `restore` brings that account back
   // with the new details; otherwise they get a new account.
   // Throws an error with code 'EMAIL_TAKEN' if an active account already uses it.
-  async createUser({ name, email, passwordHash, role, department, managerId, title, avatarUrl, accountType, restore = true }) {
+  async createUser({ name, email, passwordHash, role, department, managerId, title, avatarUrl, accountType, restore = true, verified = true }) {
     return withTransaction(async (client) => {
       const { rows: found } = await client.query(
         'SELECT id, is_active FROM users WHERE LOWER(email) = LOWER($1) ORDER BY is_active DESC, created_at DESC FOR UPDATE',
@@ -416,19 +449,20 @@ const db = {
 
       const values = [name, email, passwordHash, role, department || null, managerId || null, title || null,
         avatarUrl || null, accountType || null];
+      const verifiedAt = verified ? new Date() : null;
       const prefix = { owner: 'user_owner', manager: 'user_mgr' }[role] || 'user_emp';
       const { rows } = existing[0]
         ? await client.query(
             `UPDATE users SET name = $1, email = $2, password_hash = $3, role = $4, department = $5,
                     manager_id = $6, title = $7, avatar_url = $8, account_type = $9, is_active = TRUE,
-                    password_changed_at = $11
+                    password_changed_at = $11, email_verified_at = $12
              WHERE id = $10 RETURNING *`,
-            [...values, existing[0].id, new Date()]
+            [...values, existing[0].id, new Date(), verifiedAt]
           )
         : await client.query(
-            `INSERT INTO users (id, name, email, password_hash, role, department, manager_id, title, avatar_url, account_type)
-             VALUES ($10, $1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-            [...values, newId(prefix)]
+            `INSERT INTO users (id, name, email, password_hash, role, department, manager_id, title, avatar_url, account_type, email_verified_at)
+             VALUES ($10, $1, $2, $3, $4, $5, $6, $7, $8, $9, $11) RETURNING *`,
+            [...values, newId(prefix), verifiedAt]
           );
       return toUser(rows[0]);
     }).catch((err) => { throw emailConflict(err); });
@@ -606,7 +640,7 @@ const db = {
   //   details: false     -> plain rows
   //   details: 'summary' -> plain rows plus comment/attachment counts (task lists)
   //   limit/offset       -> one page
-  async getTasks(filter = {}, { details = true, limit, offset = 0 } = {}) {
+  async getTasks(filter = {}, { details = true, limit, offset = 0, sort, desc = false } = {}) {
     const params = [];
     const where = taskWhere(filter, params);
     const base = details === true
@@ -623,7 +657,7 @@ const db = {
       page = ` LIMIT $${params.length - 1} OFFSET $${params.length}`;
     }
     const { rows } = await query(
-      `${base} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY t.created_at DESC, t.id${page}`,
+      `${base} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${taskOrder(sort, desc)}${page}`,
       params
     );
     return rows.map(toTask);
@@ -858,44 +892,9 @@ const db = {
   // as the old data.json). Defaults to the built-in demo seed. Runs in one transaction.
   // Creates many tasks in one go: all or nothing. Each assignee gets one notification
   // for the batch instead of one per task. `attachment` (optional) is added to every task.
-  async createTasksBulk(tasks, creatorUser, { attachment = null, clientName = null } = {}) {
+  async createTasksBulk(tasks, creatorUser, options = {}) {
     return withTransaction(async (client) => {
-      const created = [];
-      const byAssignee = new Map();
-
-      for (const t of tasks) {
-        const id = newId('task');
-        await client.query(
-          `INSERT INTO tasks (id, title, description, type, created_by, manager_id, assigned_to, urgency, deadline, client_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-          [id, t.title, t.description || '', t.type, creatorUser.id, t.managerId || creatorUser.id,
-           t.assignedTo, t.urgency || 'medium', t.deadline, t.clientId || null]
-        );
-        await insertActivity(client, id, creatorUser, 'TASK_CREATED', `Task created in a batch and assigned to ${t.assigneeName || 'employee'}.`);
-        if (attachment) {
-          await client.query(
-            `INSERT INTO task_attachments (id, task_id, name, size, type, url, uploaded_by, file_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-            [newId('att'), id, attachment.name, attachment.size || '', attachment.type || '', attachment.url,
-             creatorUser.name, attachment.fileId || null]
-          );
-        }
-        created.push(id);
-        if (!byAssignee.has(t.assignedTo)) byAssignee.set(t.assignedTo, []);
-        byAssignee.get(t.assignedTo).push({ id, title: t.title });
-      }
-
-      for (const [recipientId, list] of byAssignee) {
-        if (recipientId === creatorUser.id) continue; // you know about your own
-        const forClient = clientName ? ` for ${clientName}` : '';
-        await insertNotification(client, list.length === 1
-          ? { recipientId, type: 'TASK_ASSIGNED', title: 'New Task Assigned',
-              message: `${creatorUser.name} assigned you "${list[0].title}"${forClient}.`, taskId: list[0].id }
-          : { recipientId, type: 'TASK_ASSIGNED', title: `${list.length} New Tasks Assigned`,
-              message: `${creatorUser.name} assigned you ${list.length} tasks${forClient}, starting with "${list[0].title}".`,
-              taskId: list[0].id });
-      }
-
+      const created = await require('./taskTable').insertMany(client, tasks, creatorUser, options);
       const { rows } = await client.query(
         `SELECT t.*, ${CLIENT_NAME} FROM tasks t WHERE t.id = ANY($1) ORDER BY t.deadline, t.created_at`,
         [created]
@@ -1202,8 +1201,8 @@ const db = {
 
       for (const u of users) {
         await client.query(
-          `INSERT INTO users (id, name, email, password_hash, role, department, manager_id, avatar_url, title, is_active, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, NOW()))`,
+          `INSERT INTO users (id, name, email, password_hash, role, department, manager_id, avatar_url, title, is_active, created_at, email_verified_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, NOW()), NOW())`,
           [u.id, u.name, u.email, u.passwordHash, u.role, u.department || null, u.managerId || null,
            u.avatarUrl || null, u.title || null, u.isActive !== false, u.createdAt || null]
         );

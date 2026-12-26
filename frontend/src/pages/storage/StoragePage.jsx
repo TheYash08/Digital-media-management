@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
-import { AlertCircle, Check, Clapperboard, ExternalLink, Trash2 } from 'lucide-react';
+import { AlertCircle, Check, Clapperboard, ExternalLink, Trash2, Undo2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useNotifications } from '../../context/NotificationContext';
 import { Card, Problem, Tag, Waiting } from '../../components/common/kit';
@@ -33,23 +33,25 @@ const rupees = (n) => (n ? `₹${n.toLocaleString('en-IN')} a month` : 'Free');
 export const StoragePage = () => {
   const { showToast } = useNotifications();
   const [data, setData] = useState(null);
+  const [deleted, setDeleted] = useState([]);
   const [error, setError] = useState('');
   const [list, setListState] = useState('biggest');
   const [all, setAll] = useState(false);
   const setList = (id) => { setListState(id); setAll(false); };
 
   const load = useCallback(async () => {
-    try { setData(await storageService.overview()); setError(''); } catch (err) { setError(err.message || 'Storage did not load.'); }
+    try { const [overview, bin] = await Promise.all([storageService.overview(), storageService.deleted()]); setData(overview); setDeleted(bin.items); setError(''); } catch (err) { setError(err.message || 'Storage did not load.'); }
   }, []);
   useEffect(() => { load(); }, [load]);
 
   const remove = async (f) => {
     const video = f.kind !== 'files';
     const name = video ? `version ${f.version} of ${f.name}` : f.name;
-    const body = !video ? 'It is deleted for good, also from any task it’s attached to.'
-      : f.onlyVersion ? 'It is the only version, so the whole video goes for good, with its comments.'
-        : 'It is deleted for good, with the comments on that version. Other versions stay.';
-    if (!(await confirmDialog({ title: `Delete ${name}?`, body: `${body} This frees ${sizeText(f.bytes)}.`, action: 'Delete', danger: true }))) return;
+    const body = !video ? 'It also goes from any task it’s attached to.'
+      : f.onlyVersion ? 'It is the only version, so the whole video goes, with its comments.'
+        : 'The comments on that version go too. Other versions stay.';
+    const after = f.kind === 'unfinished' ? '' : ` It waits in Recently deleted for 7 days. Its ${sizeText(f.bytes)} is free once you empty that.`;
+    if (!(await confirmDialog({ title: `Delete ${name}?`, body: `${body}${after}`, action: 'Delete', danger: true }))) return;
     try {
       const res = await (video ? reviewService.deleteAsset(f.id) : fileService.deleteFile(f.id));
       showToast(res.message || 'Deleted', 'success');
@@ -87,7 +89,7 @@ export const StoragePage = () => {
         {level !== 'ok' && (
           <p role="status" className="mt-4 rounded-xl bg-bad-soft px-4 py-3 flex items-start gap-2.5 text-body text-ink">
             <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-bad" aria-hidden="true" />
-            <span>{level === 'full' ? 'New uploads are stopped until you make room.' : 'Once it’s full, nobody can upload.'} {old > 0 ? `Deleting old versions would free ${sizeText(old)}.` : 'Delete files you no longer need below.'}</span>
+            <span>{level === 'full' ? 'New uploads are stopped until you make room.' : 'Once it’s full, nobody can upload.'} {data.deleted > 0 ? `Emptying Recently deleted would free ${sizeText(data.deleted)}.` : old > 0 ? `Deleting old versions would free ${sizeText(old)}.` : 'Delete files you no longer need below.'}</span>
           </p>
         )}
         <dl className="mt-6 pt-5 border-t border-line grid grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-6 gap-y-5">
@@ -98,6 +100,13 @@ export const StoragePage = () => {
               <dd className="text-small text-mute">{note}</dd>
             </div>
           ))}
+          {data.deleted > 0 && (
+            <div>
+              <dt className="text-body text-mute">Recently deleted</dt>
+              <dd className="num mt-0.5 text-[20px] leading-7 font-semibold">{sizeText(data.deleted)}</dd>
+              <dd className="text-small text-mute">Empty it to free this space</dd>
+            </div>
+          )}
         </dl>
       </Card>
 
@@ -108,7 +117,7 @@ export const StoragePage = () => {
           name={(r) => r.name || 'Former member'} icon={(r) => <Avatar name={r.name || '?'} src={r.avatarUrl} size={32} />} to={() => null} />
       </div>
 
-      <Card title="Make room" note={list === 'old' ? 'A newer version came after these, or the upload never finished.' : 'The largest videos and files. Deleting is for good.'}>
+      <Card title="Make room" note={list === 'old' ? 'A newer version came after these, or the upload never finished.' : 'The largest videos and files.'}>
         <SlideTabs look="pill" label="Show" value={list} onChange={setList} className="mb-4" tabs={[{ id: 'biggest', label: 'Largest' }, { id: 'old', label: 'Old versions' }]} />
         {!rows.length ? <p className="text-body text-mute">{list === 'old' ? 'No old versions to clear.' : 'Nothing uploaded yet.'}</p> : (
           <ul className="divide-y divide-line -my-2.5">
@@ -117,6 +126,8 @@ export const StoragePage = () => {
         )}
         {rows.length > TOP && <button type="button" onClick={() => setAll((v) => !v)} className="btn-quiet btn-sm mt-3 -ml-3">{all ? 'Show fewer' : `Show ${rows.length - TOP} more`}</button>}
       </Card>
+
+      <RecentlyDeleted items={deleted} onChanged={load} />
 
       <Card title="Plans" note="Paid plans can’t be bought in Velnox yet.">
         <ul className="grid sm:grid-cols-3 gap-3">
@@ -130,6 +141,47 @@ export const StoragePage = () => {
         </ul>
       </Card>
     </div>
+  );
+};
+
+const KIND = { project: 'Review project', folder: 'Review folder', video: 'Video', version: 'Video version', files: 'Files', tasks: 'Tasks' };
+const RecentlyDeleted = ({ items, onChanged }) => {
+  const { showToast } = useNotifications();
+  const [busy, setBusy] = useState('');
+  const [all, setAll] = useState(false);
+  const act = async (id, work) => {
+    setBusy(id);
+    try { showToast((await work()).message, 'success'); } catch (err) { showToast(err.message, 'error'); }
+    await onChanged();
+    setBusy('');
+  };
+  const total = items.reduce((n, d) => n + d.bytes, 0);
+  const forGood = async (d) => {
+    const ok = await confirmDialog(d
+      ? { title: `Delete ${d.name} for good?`, body: `Nobody can bring it back after this.${d.bytes ? ` It frees ${sizeText(d.bytes)}.` : ''}`, action: 'Delete for good', danger: true }
+      : { title: 'Empty Recently deleted?', body: `${items.length === 1 ? 'The one thing' : `All ${items.length} things`} in it can’t be brought back after this.${total ? ` It frees ${sizeText(total)}.` : ''}`, action: 'Empty it', danger: true });
+    if (ok) act(d?.id || 'all', () => storageService.deleteForGood(d?.id));
+  };
+  return (
+    <Card title="Recently deleted" note="You can bring these back for 7 days. They still count towards your storage until then."
+      action={items.length > 0 && <button type="button" onClick={() => forGood()} disabled={!!busy} className="btn-line btn-sm">Empty</button>}>
+      {!items.length ? <p className="text-body text-mute">Nothing here. Deleted videos, files and tasks wait here for 7 days.</p> : (
+        <ul className="divide-y divide-line -my-2.5">
+          {(all ? items : items.slice(0, FEW)).map((d) => (
+            <li key={d.id} className="py-2.5 flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-read font-semibold">{d.name}</p>
+                <p className="truncate text-small text-mute">{[KIND[d.kind], d.by && `deleted by ${d.by}`, `gone ${format(new Date(d.goneAt), 'd MMM')}`].filter(Boolean).join(', ')}</p>
+              </div>
+              {d.bytes > 0 && <span className="num shrink-0 text-body font-semibold max-sm:hidden">{sizeText(d.bytes)}</span>}
+              <button type="button" onClick={() => act(d.id, () => storageService.restore(d.id))} disabled={!!busy} aria-label={`Bring back ${d.name}`} className="btn-line btn-sm shrink-0"><Undo2 className="w-4 h-4" /> {busy === d.id ? 'Working…' : 'Bring back'}</button>
+              <DropMenu label={`More for ${d.name}`} items={[{ label: 'Delete for good', icon: Trash2, danger: true, onClick: () => forGood(d) }]} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {items.length > FEW && <button type="button" onClick={() => setAll((v) => !v)} className="btn-quiet btn-sm mt-3 -ml-3">{all ? 'Show fewer' : `Show all ${items.length}`}</button>}
+    </Card>
   );
 };
 

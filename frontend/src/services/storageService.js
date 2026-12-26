@@ -25,6 +25,9 @@ export const storageService = {
       show({ used, limit, plan });
     } catch { /* the meter keeps what it had */ }
   },
+  deleted: () => api.get('/storage/deleted'),
+  restore: (id) => api.post(`/storage/deleted/${id}/restore`, {}),
+  deleteForGood: (id) => api.delete(id ? `/storage/deleted/${id}` : '/storage/deleted', { timeout: 60000 }),
   forget: () => { askedAt = 0; show(null); }
 };
 

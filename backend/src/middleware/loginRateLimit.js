@@ -82,4 +82,13 @@ const signupRateLimit = limiter({
   message: () => 'Too many sign-up attempts from this network. Try again later.'
 });
 
-module.exports = { loginRateLimit, accountLoginRateLimit, passwordChangeRateLimit, signupRateLimit };
+// Emails we send on request, and guesses at a link. Per network; each account
+// has its own limit in auth.routes.js, so nobody's inbox can be flooded.
+const emailRateLimit = limiter({
+  keyOf: (req) => `account-email:${req.ip}`,
+  max: 20,
+  windowMs: SIGNUP_WINDOW_MS,
+  message: () => 'Too many attempts from this network. Try again in an hour.'
+});
+
+module.exports = { emailRateLimit, loginRateLimit, accountLoginRateLimit, passwordChangeRateLimit, signupRateLimit };

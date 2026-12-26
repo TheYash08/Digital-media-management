@@ -185,8 +185,8 @@ const VideoPage = ({ itemId }) => {
   const deleteVersion = async () => {
     const only = assets.length === 1;
     if (!active || !(await confirmDialog(only
-      ? { title: `Delete v${active.version}?`, body: `It is the only version, so “${item.name}” and its comments are deleted for good.`, action: 'Delete video', danger: true }
-      : { title: `Delete v${active.version}?`, body: 'This version and its comments are deleted for good. Other versions stay.', action: `Delete v${active.version}`, danger: true }))) return;
+      ? { title: `Delete v${active.version}?`, body: `It is the only version, so “${item.name}” and its comments go too. The owner can bring it back for 7 days.`, action: 'Delete video', danger: true }
+      : { title: `Delete v${active.version}?`, body: 'Its comments go too. Other versions stay. The owner can bring it back for 7 days.', action: `Delete v${active.version}`, danger: true }))) return;
     try {
       const res = await reviewService.deleteAsset(active.id);
       showToast(`v${active.version} deleted`, 'success');
@@ -196,7 +196,7 @@ const VideoPage = ({ itemId }) => {
     } catch (err) { showToast(err.message, 'error'); }
   };
   const deleteItem = async () => {
-    if (!(await confirmDialog({ title: `Delete ${item.name}?`, body: 'Every version and every comment on it is deleted for good.', action: 'Delete video', danger: true }))) return;
+    if (!(await confirmDialog({ title: `Delete ${item.name}?`, body: 'Every version and every comment on it goes. The owner can bring it back for 7 days.', action: 'Delete video', danger: true }))) return;
     try {
       await reviewService.deleteItem(item.id);
       showToast('Video deleted', 'success');

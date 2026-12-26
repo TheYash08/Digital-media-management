@@ -54,6 +54,9 @@ test('a file goes up, opens, downloads and is deleted', async () => {
   const onDisk = direct.localPath(await keyOf(file.id));
   expect(fs.existsSync(onDisk)).toBe(true);
   expect((await me.delete(`/api/files/${file.id}`)).status).toBe(200);
+  expect((await request(app).get(url)).status).toBe(404); // gone at once, though it's still in Recently deleted
+  expect(fs.existsSync(onDisk)).toBe(true);
+  expect((await me.delete('/api/storage/deleted')).status).toBe(200);
   expect(fs.existsSync(onDisk)).toBe(false);
   expect((await request(app).get(url)).status).toBe(404);
 });

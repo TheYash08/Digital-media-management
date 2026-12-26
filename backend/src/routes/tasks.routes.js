@@ -3,6 +3,13 @@ const db = require('../services/db');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const { canAccessTask } = require('../utils/taskAccess');
 const realtime = require('../services/realtime');
+const bin = require('../services/bin');
+const calendar = require('../services/contentCalendar');
+const fields = require('../services/taskFields');
+const table = require('../services/taskTable');
+const sheets = require('../services/taskSheets');
+const { withTransaction } = require('../db/pool');
+const { AGENCY_TZ } = require('../services/money');
 
 // All task routes require authentication
 router.use(authenticateToken);
@@ -65,9 +72,9 @@ const validateTaskFields = (fields) => {
 // Rows are light: comment and attachment counts instead of the full lists
 // (GET /api/tasks/:id has those). Pass limit/offset for one page; the reply
 // then also has the total and per-status counts for the page's tabs.
-router.get('/', async (req, res) => {
+const filterOf = async (req) => {
   // ?status=a&status=b arrives as a list; only single values count.
-  const { status, urgency, type, assignedTo, managerId, search, clientId, dateBy } = Object.fromEntries(
+  const { status, urgency, type, assignedTo, managerId, search, clientId, dateBy, month, sheet } = Object.fromEntries(
     Object.entries(req.query).filter(([, v]) => typeof v === 'string')
   );
   const isoOrNull = (v) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
@@ -83,13 +90,29 @@ router.get('/', async (req, res) => {
     clientId,
     dateFrom: isoOrNull(req.query.dateFrom),
     dateTo: isoOrNull(req.query.dateTo),
-    dateBy: dateBy === 'added' ? 'added' : 'due'
+    dateBy: dateBy === 'added' ? 'added' : 'due',
+    month,
+    sheet: sheet ? await sheets.get(sheet) : null
   };
+  if (sheet && !filter.sheet) throw sheets.gone();
+  return filter;
+};
+// Mistakes in what was sent come back as a message, not as a server error.
+const answer = (work) => async (req, res) => {
+  try {
+    return await work(req, res);
+  } catch (err) {
+    if (!err.expected) throw err;
+    return res.status(err.status).json({ success: false, message: err.message, ...(err.code && { code: err.code }), ...(err.problems && { problems: err.problems }) });
+  }
+};
+router.get('/', answer(async (req, res) => {
+  const filter = await filterOf(req);
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 0, 0), 200);
   const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
 
   const [tasks, counts] = await Promise.all([
-    db.getTasks(filter, { details: 'summary', limit: limit || undefined, offset }),
+    db.getTasks(filter, { details: 'summary', limit: limit || undefined, offset, sort: String(req.query.sort || ''), desc: req.query.dir === 'desc' }),
     limit ? db.countTasks(filter) : null
   ]);
 
@@ -99,7 +122,79 @@ router.get('/', async (req, res) => {
     tasks,
     ...(counts && { total: counts.total, counts: { all: counts.all, ...counts.byStatus } })
   });
-});
+}));
+
+// ---------- The table ----------
+
+const lead = requireRole(['owner', 'manager']);
+
+// The columns this agency added.
+router.get('/fields', async (req, res) => res.json({ success: true, fields: await fields.list() }));
+// With { sheet }, the new column shows in that sheet too (and always in All tasks).
+router.post('/fields', lead, answer(async (req, res) => {
+  const field = await withTransaction(async (client) => {
+    const made = await fields.create(req.body || {}, client);
+    await sheets.show(req.body?.sheet, [made.id], client);
+    return made;
+  });
+  return res.status(201).json({ success: true, field });
+}));
+router.patch('/fields/:id', lead, answer(async (req, res) => {
+  const field = await fields.update(req.params.id, req.body || {});
+  return field ? res.json({ success: true, field }) : res.status(404).json({ success: false, message: 'That column does not exist any more.' });
+}));
+router.delete('/fields/:id', lead, answer(async (req, res) => ((await fields.remove(req.params.id))
+  ? res.json({ success: true, message: 'Column deleted.' })
+  : res.status(404).json({ success: false, message: 'That column does not exist any more.' }))));
+
+// Sheets: the tabs above the table, kept client by client; /places is the client
+// cards. Everyone opens them; leads make and change them.
+router.get('/sheets', async (req, res) => res.json({ success: true, timeZone: AGENCY_TZ, sheets: await sheets.list(req.user) }));
+router.get('/places', async (req, res) => res.json({ success: true, places: await sheets.places(req.user) }));
+router.post('/sheets', lead, answer(async (req, res) => res.status(201).json({ success: true, sheet: await sheets.create(req.body || {}) })));
+router.put('/sheets/order', lead, answer(async (req, res) => { await sheets.reorder(req.body?.ids); return res.json({ success: true }); }));
+router.patch('/sheets/:id', lead, answer(async (req, res) => res.json({ success: true, sheet: await sheets.update(req.params.id, req.body || {}) })));
+router.delete('/sheets/:id', lead, answer(async (req, res) => { await sheets.remove(req.params.id); return res.json({ success: true, message: 'Sheet deleted. Its tasks are all still here.' }); }));
+
+// PATCH /api/tasks/table
+//   { ids, changes }                  the same change to one or many tasks; all or nothing
+//   { rows: [{ id, changes, was }] }  a block of cells, or undo; what can't be saved comes
+//                                     back in `problems` and the rest is saved
+// `done` says what each task had before and has now, which is what undo needs.
+const LIVE_MAX = 20; // beyond this, open tasks notice by themselves within a minute
+router.patch('/table', answer(async (req, res) => {
+  const { ids, done, problems } = req.body?.rows !== undefined
+    ? await table.changeRows(req.body.rows, req.user) : await table.change(req.body?.ids, req.body?.changes, req.user);
+  await Promise.all(done.slice(0, LIVE_MAX).map((d) => changed(d.id)));
+  // Only tasks this person may see: a refused row must not come back with its contents.
+  const tasks = await db.getTasks({ ids, role: req.user.role, userId: req.user.id }, { details: 'summary' });
+  return res.json({ success: true, message: `${done.length} task${done.length === 1 ? '' : 's'} changed.`, tasks, done, problems });
+}));
+
+// POST /api/tasks/table/delete  { ids }
+router.post('/table/delete', lead, answer(async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.filter((x) => typeof x === 'string'))] : [];
+  if (!ids.length || ids.length > table.MAX_CHANGE) throw fields.bad(`Choose 1 to ${table.MAX_CHANGE} tasks.`);
+  const [first] = await db.getTasks({ ids }, { details: false, limit: 1 });
+  const done = first && await bin.put({ kind: 'tasks', ids, name: ids.length === 1 ? first.title : `${first.title} and ${ids.length - 1} more`, user: req.user });
+  if (!done) return res.status(404).json({ success: false, message: 'Those tasks are not there any more.' });
+  return res.json({ success: true, count: done.count, deletedId: done.id, message: `${done.count} task${done.count === 1 ? '' : 's'} deleted. The owner can bring ${done.count === 1 ? 'it' : 'them'} back for 7 days.` });
+}));
+
+// POST /api/tasks/import: rows from a spreadsheet (services/taskTable.js).
+router.post('/import', lead, answer(async (req, res) => {
+  const done = await table.importRows(req.body, req.user);
+  return res.status(201).json({ success: true, ...done, message: `${done.count} task${done.count === 1 ? '' : 's'} added.` });
+}));
+
+// POST /api/tasks/export  { ids } or the list's own filters in the address.
+const MAX_EXPORT = 5000;
+router.post('/export', answer(async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((x) => typeof x === 'string').slice(0, MAX_EXPORT) : null;
+  const tasks = await db.getTasks({ ...(await filterOf(req)), ...(ids && { ids }) }, { details: false, limit: MAX_EXPORT, sort: String(req.query.sort || ''), desc: req.query.dir === 'desc' });
+  const people = new Map((await db.getUsers()).map((u) => [u.id, u.name]));
+  return res.json({ success: true, count: tasks.length, csv: await table.csv(tasks, people) });
+}));
 
 // GET /api/tasks/:id
 router.get('/:id', async (req, res) => {
@@ -321,8 +416,8 @@ router.delete('/:id', requireRole(['owner', 'manager']), async (req, res) => {
 
   // Review videos live in the Reviews workspace on their own; deleting the
   // task only unlinks them (review_items.task_id is set to NULL).
-  await db.deleteTask(req.params.id);
-  return res.json({ success: true, message: 'Task removed successfully.' });
+  await bin.put({ kind: 'tasks', ids: [task.id], name: task.title, user: req.user });
+  return res.json({ success: true, message: 'Task deleted. The owner can bring it back for 7 days.' });
 });
 
 // -------------------------------------------------------------
@@ -506,6 +601,7 @@ router.post('/:id/approve', requireRole(['owner', 'manager']), async (req, res) 
     action: 'TASK_APPROVED',
     message: `${req.user.name} approved the submission. Task completed.`
   });
+  await calendar.taskApproved([task.id]);
 
   // Notify assigned employee
   if (task.assignedTo && task.assignedTo !== req.user.id) {

@@ -37,6 +37,26 @@ const stop = startLoop({
     if (/failed/.test(msg)) sentry.capture(new Error(msg));
   }
 });
+// Every 10 minutes: the nightly copy of the database when it's due, and
+// deleted things whose 7 days are over.
+const backup = require('./src/services/backup');
+const bin = require('./src/services/bin');
+const report = (what) => (err) => { console.log(`[${what}] ${err.message}`); sentry.capture(err); };
+if (backup.enabled()) console.log('Nightly database backups are on.');
+else console.log('Nightly database backups are OFF: the BACKUP_ settings are missing.');
+const chores = async () => {
+  if (backup.enabled()) {
+    const result = await backup.runIfDue().catch(report('backup'));
+    if (result === 'failed') sentry.capture(new Error('The nightly database backup failed.'));
+  }
+  const n = await bin.removeExpired().catch(report('bin'));
+  if (n) console.log(`[bin] removed ${n} old deleted item${n === 1 ? '' : 's'}`);
+};
+let busy = false;
+const everyTen = async () => { if (busy) return; busy = true; try { await chores(); } finally { busy = false; } };
+everyTen();
+setInterval(everyTen, 10 * 60 * 1000);
+
 const quit = () => { console.log('Stopping after the current file…'); stop(); setTimeout(() => process.exit(0), 1000); };
 process.on('SIGINT', quit);
 process.on('SIGTERM', quit);

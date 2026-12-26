@@ -37,7 +37,7 @@ app.use(express.json({ limit: '4mb' })); // files are sent as raw bytes, not JSO
 
 // Request logger for API calls. Links that work without signing in (review and
 // invite links, profile photos) and everything after "?" (signatures, one-time codes) stay out.
-const loggable = (url) => url.split('?')[0].replace(/^(\/api\/(?:review-links|invites\/accept|avatars)\/)[^/]+/, '$1…');
+const loggable = (url) => url.split('?')[0].replace(/^(\/api\/(?:review-links|calendar-links|invites\/accept|avatars)\/)[^/]+/, '$1…');
 app.use((req, res, next) => {
   console.log(`[${new Date().toISOString()}] ${req.method} ${loggable(req.url)}`);
   next();
@@ -60,6 +60,9 @@ app.use('/api/billing', require('./src/routes/billing.routes'));
 app.use('/api/expenses', require('./src/routes/expenses.routes'));
 app.use('/api/integrations', require('./src/routes/integrations.routes'));
 app.use('/api/storage', require('./src/routes/storage.routes'));
+const calendarRoutes = require('./src/routes/calendar.routes');
+app.use('/api/calendar', calendarRoutes.team);
+app.use('/api/calendar-links/:token', calendarRoutes.client);
 app.use('/api/reviews', reviewRoutes.team);
 app.use('/api/review-links/:token', reviewRoutes.client);
 app.use('/api/review-media', reviewRoutes.media);
@@ -75,7 +78,13 @@ app.get('/api/health', async (req, res) => {
       return res.status(503).json({ status: 'database-unavailable' });
     }
   }
-  res.json({
+  // ?backup=1 is for the uptime monitor: it fails when the nightly copy of the
+  // database hasn't been made for a day and a half.
+  if (req.query.backup) {
+    const { state, last } = await require('./src/services/backup').health().catch(() => ({ state: 'unknown', last: null }));
+    return res.status(['ok', 'off'].includes(state) ? 200 : 503).json({ status: `backup-${state}`, last });
+  }
+  return res.json({
     status: 'online',
     appName: 'Velnox API',
     timestamp: new Date().toISOString()

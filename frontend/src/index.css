@@ -290,6 +290,12 @@
 
 .room .menu { background-color: #2A2638; color: var(--color-ink); box-shadow: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(200 190 255 / 0.14); }
 .room .menu-item:hover, .room .menu-item:focus-visible { background-color: #3A3550; }
+/* The Tasks table: every row uses the same columns. The names stay in view when
+   you scroll sideways, so on a phone they leave room for the rest. */
+.task-table { --name-col: 320px; }
+@media (max-width: 767px) { .task-table { --name-col: 176px; } }
+.table-row-grid { display: grid; grid-template-columns: var(--cols); grid-auto-rows: 40px; min-width: max-content; width: 100%; }
+@media (pointer: coarse) { .table-row-grid { grid-auto-rows: 46px; } }
 /* Rows far down a long list are laid out only when they come near the screen. */
 .lazy-row { content-visibility: auto; contain-intrinsic-size: auto 118px; }
 .lazy-row:focus-within, .lazy-row:has([aria-expanded="true"]) { content-visibility: visible; }

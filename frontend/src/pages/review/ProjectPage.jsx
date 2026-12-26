@@ -214,14 +214,14 @@ export const ProjectPage = () => {
   });
 
   const deleteFolder = async (f) => {
-    if (!(await confirmDialog({ title: `Delete ${f.name}?`, body: 'Every folder and video inside it is deleted for good, with its comments.', action: 'Delete folder', danger: true }))) return;
+    if (!(await confirmDialog({ title: `Delete ${f.name}?`, body: 'Every folder and video inside it goes, with its comments. The owner can bring it back for 7 days.', action: 'Delete folder', danger: true }))) return;
     quiet(run(() => reviewService.deleteFolder(f.id), `${f.name} deleted`).then(() => { if (folder?.id === f.id) navigate(folderUrl(path.length > 1 ? path[path.length - 2].id : null)); }));
   };
   const deleteItem = async (it) => {
-    if (await confirmDialog({ title: `Delete ${it.name}?`, body: `${it.versions === 1 ? 'The video' : `All ${it.versions} versions`} and every comment on it are deleted for good.`, action: 'Delete video', danger: true })) quiet(run(() => reviewService.deleteItem(it.id), `${it.name} deleted`));
+    if (await confirmDialog({ title: `Delete ${it.name}?`, body: `${it.versions === 1 ? 'The video' : `All ${it.versions} versions`} and every comment on it go. The owner can bring it back for 7 days.`, action: 'Delete video', danger: true })) quiet(run(() => reviewService.deleteItem(it.id), `${it.name} deleted`));
   };
   const deleteProject = async () => {
-    if (!(await confirmDialog({ title: `Delete ${project.name}?`, body: 'Every folder and video in the project is deleted for good, with its comments.', action: 'Delete project', danger: true }))) return;
+    if (!(await confirmDialog({ title: `Delete ${project.name}?`, body: 'Every folder and video in the project goes, with its comments. You can bring it back for 7 days.', action: 'Delete project', danger: true }))) return;
     reviewService.deleteProject(project.id).then(() => { showToast(`${project.name} deleted`, 'success'); navigate('/reviews'); }).catch((err) => showToast(err.message, 'error'));
   };
   const openSettings = async () => {

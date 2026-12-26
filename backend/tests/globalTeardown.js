@@ -10,7 +10,7 @@ const { spawnSync } = require('child_process');
 // force-kill is only a fallback.
 module.exports = async () => {
   const pg = globalThis.__VELNOX_PG__;
-  const info = path.join(os.tmpdir(), 'velnox-test-db.json');
+  const info = process.env.VELNOX_TEST_DB_INFO;
   let dir = null;
   try { ({ dir } = JSON.parse(fs.readFileSync(info, 'utf8'))); } catch { /* no info file */ }
 

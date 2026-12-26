@@ -19,7 +19,7 @@ const init = (service) => {
         delete event.request.cookies;
         // Review and invite links work without signing in: keep them out of reports.
         delete event.request.query_string;
-        if (event.request.url) event.request.url = event.request.url.split('?')[0].replace(/(\/(?:review-links|invites\/accept)\/)[^/]+/, '$1…');
+        if (event.request.url) event.request.url = event.request.url.split('?')[0].replace(/(\/(?:review-links|calendar-links|invites\/accept)\/)[^/]+/, '$1…');
         if (event.request.headers) {
           delete event.request.headers.authorization;
           delete event.request.headers.cookie;

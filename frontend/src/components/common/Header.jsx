@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, LogOut, CheckCircle2, RotateCcw, Search, User, HardDrive, Plug, MessageSquare } from 'lucide-react';
+import { Bell, CalendarDays, LogOut, CheckCircle2, RotateCcw, Search, User, HardDrive, Plug, MessageSquare } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { formatRelativeTime } from '../../utils/formatters';
@@ -11,7 +11,7 @@ import ThemeMenu from './ThemeMenu';
 import { useTheme } from '../../utils/theme';
 import { DropMenu } from '../ui/menu';
 
-const NOTICE_ICON = { CHANGES_REQUESTED: [RotateCcw, 'text-bad'], TASK_APPROVED: [CheckCircle2, 'text-ok'], MENTION: [MessageSquare, 'text-purple'] };
+const NOTICE_ICON = { CHANGES_REQUESTED: [RotateCcw, 'text-bad'], TASK_APPROVED: [CheckCircle2, 'text-ok'], MENTION: [MessageSquare, 'text-purple'], CALENDAR_ANSWER: [CalendarDays, 'text-purple'] };
 
 const Notices = () => {
   const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();

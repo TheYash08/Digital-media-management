@@ -20,7 +20,7 @@ export const setStoredToken = (token) => {
 const isRetryable = (error) => error.name === 'AbortError' || error instanceof TypeError || error.status >= 500;
 
 // Requests that add or remove stored files: the storage meter looks again after them.
-const CHANGES_STORAGE = /^(POST .*\/complete|DELETE \/(files|reviews|tasks|clients)\/)/;
+const CHANGES_STORAGE = /^(POST .*\/complete|DELETE \/(files|reviews|tasks|clients)\/|(POST|DELETE) \/storage\/deleted)/;
 
 export async function request(endpoint, options = {}) {
   const method = (options.method || 'GET').toUpperCase();

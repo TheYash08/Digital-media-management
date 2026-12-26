@@ -8,9 +8,11 @@ const router = require('../utils/asyncRouter')();
 const { inWorkspace } = require('../db/pool');
 const db = require('../services/db');
 const { generateToken } = require('../config/jwt');
-const { authenticateToken, requireRole } = require('../middleware/auth');
+const { authenticateToken, requireConfirmedEmail, requireRole } = require('../middleware/auth');
 const { signupRateLimit } = require('../middleware/loginRateLimit');
-const { validateInvite, validateProfile, checkReportsTo, createMember } = require('../services/members');
+const { validateInvite, validateProfile, checkReportsTo, createMember, selfView, mustConfirmEmail } = require('../services/members');
+
+const accountEmails = require('../services/accountEmails');
 
 const INVITE_DAYS = 7;
 const { checkPassword } = require('../services/passwords');
@@ -76,6 +78,8 @@ const accept = async (res, invite, profile, password) => {
     role: invite.role,
     department: invite.department,
     managerId: invite.managerId || invite.invitedBy || '',
+    // The owner vouches for the address they invited. A different one has to be confirmed.
+    verified: profile.email.toLowerCase() === invite.email.toLowerCase(),
     // Someone removed earlier gets their old account back only on the email the
     // owner invited, never by typing somebody else's.
     restore: profile.email.toLowerCase() === invite.email.toLowerCase()
@@ -87,7 +91,9 @@ const accept = async (res, invite, profile, password) => {
   }
   await db.markInviteUsedBy(invite.id, result.user.id);
 
-  const { passwordHash, ...safeUserData } = result.user;
+  if (mustConfirmEmail(result.user)) await accountEmails.sendConfirm(result.user);
+
+  const safeUserData = selfView(result.user);
   const token = generateToken({ id: safeUserData.id, email: safeUserData.email, role: safeUserData.role, name: safeUserData.name });
   return res.status(201).json({ success: true, message: 'Welcome to the team.', token, user: safeUserData });
 };
@@ -108,7 +114,7 @@ router.get('/', async (req, res) => {
 
 // POST /api/invites  { name, email, role, department, title, managerId }
 // Returns the token once; the app turns it into the link to send.
-router.post('/', async (req, res) => {
+router.post('/', requireConfirmedEmail, async (req, res) => {
   const { error, invite } = validateInvite(req.body || {});
   if (error) return res.status(400).json({ success: false, message: error });
 
@@ -130,7 +136,7 @@ router.post('/', async (req, res) => {
 });
 
 // POST /api/invites/:id/renew  (a new link; the old one stops working)
-router.post('/:id/renew', async (req, res) => {
+router.post('/:id/renew', requireConfirmedEmail, async (req, res) => {
   const { token, tokenHash, expiresAt } = newToken();
   const invite = await db.renewInvite(req.params.id, tokenHash, expiresAt);
   if (!invite) return res.status(404).json({ success: false, message: 'Invite not found, or it was already used.' });

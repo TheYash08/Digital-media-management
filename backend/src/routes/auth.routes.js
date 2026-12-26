@@ -4,9 +4,12 @@ const { asSystem } = require('../db/pool');
 const db = require('../services/db');
 const { generateToken } = require('../config/jwt');
 const { authenticateToken, requireRole } = require('../middleware/auth');
-const { loginRateLimit, accountLoginRateLimit, passwordChangeRateLimit, signupRateLimit } = require('../middleware/loginRateLimit');
+const { loginRateLimit, accountLoginRateLimit, passwordChangeRateLimit, signupRateLimit, emailRateLimit } = require('../middleware/loginRateLimit');
 const { MAX_PASSWORD, checkPassword, hashPassword, verifyPassword } = require('../services/passwords');
-const { validateSignup, validateProfile, createOwner } = require('../services/members');
+const { validateSignup, validateProfile, createOwner, selfView, mustConfirmEmail } = require('../services/members');
+const accountEmails = require('../services/accountEmails');
+const mailer = require('../services/mailer');
+const rateLimit = require('../services/rateLimit');
 
 // POST /api/auth/login
 // The quick demo IDs shown on the sign-in page are shortcuts for real team members,
@@ -24,6 +27,11 @@ const refuseForDemo = (req, res, next) => {
   if (!DEMO_ACCOUNTS.has(req.user.id)) return next();
   return res.status(403).json({ success: false, message: 'This is a shared demo account, so its photo and sign-in details stay as they are. Sign up for your own.' });
 };
+
+// No inbox gets more than a few emails an hour, whoever asks for them.
+const TOO_MANY_EMAILS = 'We already sent a few emails. Look in your spam folder, or try again in an hour.';
+const NOT_SENT = 'The email could not be sent. Try again in a few minutes.';
+const tooManyEmails = (userId) => rateLimit.tooMany(`emails-to:${userId}`, 5, 60 * 60 * 1000);
 
 // One message for every failed sign-in, so nobody can find out which emails
 // have accounts (or what role they have) by trying them.
@@ -48,8 +56,7 @@ router.post('/login', loginRateLimit, accountLoginRateLimit, async (req, res) =>
 
   // Your role comes from your account; the old "Login as" choice is ignored.
   const token = generateToken({ id: user.id, email: user.email, role: user.role, name: user.name });
-  const { passwordHash, ...safeUserData } = user;
-  return res.json({ success: true, message: 'Login successful.', token, user: safeUserData });
+  return res.json({ success: true, message: 'Login successful.', token, user: selfView(user) });
 });
 
 // POST /api/auth/signup (public). Freelancers and agency owners sign up here and
@@ -61,7 +68,8 @@ router.post('/signup', signupRateLimit, async (req, res) => {
   const result = await createOwner(member);
   if (result.error) return res.status(result.status).json({ success: false, message: result.error });
 
-  const { passwordHash, ...safeUserData } = result.user;
+  if (mustConfirmEmail(result.user)) await accountEmails.sendConfirm(result.user);
+  const safeUserData = selfView(result.user);
   const token = generateToken({
     id: safeUserData.id,
     email: safeUserData.email,
@@ -79,11 +87,7 @@ router.post('/signup', signupRateLimit, async (req, res) => {
 
 // GET /api/auth/me
 router.get('/me', authenticateToken, async (req, res) => {
-  const { passwordHash, ...safeUserData } = req.user;
-  return res.json({
-    success: true,
-    user: safeUserData
-  });
+  return res.json({ success: true, user: { ...selfView(req.user), pendingEmail: await accountEmails.pendingChange(req.user.id) } });
 });
 
 // PATCH /api/auth/me (edit your own name, email and job title)
@@ -93,11 +97,33 @@ router.patch('/me', authenticateToken, async (req, res) => {
   if (profile.email !== undefined && profile.email !== req.user.email.toLowerCase() && DEMO_ACCOUNTS.has(req.user.id)) {
     return refuseForDemo(req, res);
   }
+  // The email is what you sign in with, so changing it takes the password, and a
+  // click in the new inbox. Someone at an unlocked computer has neither.
+  const newEmail = profile.email !== undefined && profile.email !== req.user.email.toLowerCase() ? profile.email : null;
+  if (newEmail) {
+    const key = `password-change:${req.user.id}`;
+    if (await rateLimit.tooMany(key, 10, 15 * 60 * 1000)) {
+      return res.status(429).json({ success: false, message: 'Too many attempts. Try again in 15 minutes.' });
+    }
+    if (!await verifyPassword(req.body.currentPassword, req.user.passwordHash)) {
+      return res.status(400).json({ success: false, code: 'PASSWORD_NEEDED', message: 'Enter your current password to change your email.' });
+    }
+    await rateLimit.clear(key);
+    if (mailer.enabled()) delete profile.email;
+  }
   try {
-    const user = await db.updateProfile(req.user.id, profile);
+    if (newEmail && mailer.enabled() && await asSystem(() => db.emailInUse(newEmail))) {
+      return res.status(409).json({ success: false, message: 'An account with this email already exists.' });
+    }
+    const user = Object.keys(profile).length ? await db.updateProfile(req.user.id, profile) : req.user;
     if (!user) return res.status(404).json({ success: false, message: 'Account not found.' });
-    const { passwordHash, ...safeUserData } = user;
-    return res.json({ success: true, message: 'Profile saved.', user: safeUserData });
+    let message = 'Profile saved.';
+    if (newEmail && mailer.enabled()) {
+      if (await tooManyEmails(req.user.id)) return res.status(429).json({ success: false, message: TOO_MANY_EMAILS });
+      if (!await accountEmails.sendChange(user, newEmail)) return res.status(502).json({ success: false, message: NOT_SENT });
+      message = `We sent a link to ${newEmail}. Your email changes when you click it.`;
+    }
+    return res.json({ success: true, message, user: { ...selfView(user), pendingEmail: await accountEmails.pendingChange(user.id) } });
   } catch (err) {
     if (err.code === 'EMAIL_TAKEN') return res.status(409).json({ success: false, message: err.message });
     throw err;
@@ -119,14 +145,12 @@ router.put('/me/photo', authenticateToken, refuseForDemo, express.raw({ type: ()
   if (data.length > MAX_PHOTO) return res.status(413).json({ success: false, message: 'That photo is too large. The limit is 1 MB.' });
   const type = imageType(data);
   if (!type) return res.status(400).json({ success: false, message: 'Choose a JPG, PNG or WebP picture.' });
-  const { passwordHash, ...safeUserData } = await db.setPhoto(req.user.id, { type, data });
-  return res.json({ success: true, message: 'Photo saved.', user: safeUserData });
+  return res.json({ success: true, message: 'Photo saved.', user: selfView(await db.setPhoto(req.user.id, { type, data })) });
 });
 
 // DELETE /api/auth/me/photo (back to initials)
 router.delete('/me/photo', authenticateToken, refuseForDemo, async (req, res) => {
-  const { passwordHash, ...safeUserData } = await db.removePhoto(req.user.id);
-  return res.json({ success: true, message: 'Photo removed.', user: safeUserData });
+  return res.json({ success: true, message: 'Photo removed.', user: selfView(await db.removePhoto(req.user.id)) });
 });
 
 // POST /api/auth/change-password  { currentPassword, newPassword }
@@ -144,8 +168,70 @@ router.post('/change-password', authenticateToken, refuseForDemo, passwordChange
 
   const user = await db.setPassword(req.user.id, await hashPassword(newPassword));
   if (!user) return res.status(404).json({ success: false, message: 'Account not found.' });
+  await accountEmails.cancelLinks(user.id);
   const token = generateToken({ id: user.id, email: user.email, role: user.role, name: user.name });
   return res.json({ success: true, message: 'Password changed. Other devices have been signed out.', token });
+});
+
+// ---------- Emailed links ----------
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const FORGOT_TAKES = process.env.NODE_ENV === 'test' ? 0 : 1200;
+const FORGOT_SENT = 'If an account uses that address, we just sent it a link. Look in your spam folder too.';
+const LINK_USED = 'This link has expired or was already used. Ask for a new one.';
+
+// POST /api/auth/forgot-password  { email }  (public)
+// The answer, and how long it takes, is the same whether or not there is an account.
+router.post('/forgot-password', emailRateLimit, async (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 160) : '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ success: false, message: 'Enter the email you sign in with.' });
+  if (!mailer.enabled()) {
+    return res.status(503).json({ success: false, message: 'Resetting a password by email isn’t available yet. Ask your agency’s owner, or write to us.' });
+  }
+  const work = (async () => {
+    const user = await asSystem(() => db.getUserByIdOrEmail(email));
+    if (!user?.isActive || user.email.toLowerCase() !== email || DEMO_ACCOUNTS.has(user.id)) return;
+    if (await tooManyEmails(user.id)) return;
+    await accountEmails.sendReset(user);
+  })().catch((err) => console.error('Forgot password failed:', err.message));
+  await Promise.all([work, wait(FORGOT_TAKES)]);
+  return res.json({ success: true, message: FORGOT_SENT });
+});
+
+// POST /api/auth/reset-password  { token, password }  (public)
+// Without a password it only says whether the link still works.
+router.post('/reset-password', emailRateLimit, async (req, res) => {
+  const { token, password } = req.body || {};
+  const found = await accountEmails.find(token, ['reset']);
+  if (!found) return res.status(404).json({ success: false, message: LINK_USED });
+  if (password === undefined) return res.json({ success: true, email: found.email });
+  // Checked before the link is used up, so a weak password doesn't cost them the link.
+  const weak = checkPassword(password, { name: found.name, email: found.email });
+  if (weak) return res.status(400).json({ success: false, message: weak });
+  const done = await accountEmails.resetPassword(token, await hashPassword(password));
+  if (!done) return res.status(404).json({ success: false, message: LINK_USED });
+  await rateLimit.clear(`login-account:${done.email.toLowerCase()}`);
+  return res.json({ success: true, message: 'Your new password is set. Sign in with it.', email: done.email });
+});
+
+// POST /api/auth/confirm-email  { token }  (public: the link may be opened on another device)
+router.post('/confirm-email', emailRateLimit, async (req, res) => {
+  try {
+    const done = await accountEmails.confirm(req.body?.token);
+    if (!done) return res.status(404).json({ success: false, message: LINK_USED });
+    return res.json({ success: true, email: done.email, message: done.kind === 'change' ? `You now sign in with ${done.email}.` : 'Your email is confirmed.' });
+  } catch (err) {
+    if (err.code === 'EMAIL_TAKEN') return res.status(409).json({ success: false, message: err.message });
+    throw err;
+  }
+});
+
+// POST /api/auth/confirm-email/resend
+router.post('/confirm-email/resend', authenticateToken, async (req, res) => {
+  if (!mustConfirmEmail(req.user)) return res.json({ success: true, message: 'Your email is already confirmed.' });
+  if (await tooManyEmails(req.user.id)) return res.status(429).json({ success: false, message: TOO_MANY_EMAILS });
+  if (!await accountEmails.sendConfirm(req.user)) return res.status(502).json({ success: false, message: NOT_SENT });
+  return res.json({ success: true, message: `We sent a new link to ${req.user.email}.` });
 });
 
 module.exports = router;

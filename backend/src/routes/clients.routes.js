@@ -1,6 +1,6 @@
 const router = require('../utils/asyncRouter')();
 const db = require('../services/db');
-const storage = require('../services/storage');
+const bin = require('../services/bin');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
 router.use(authenticateToken);
@@ -11,15 +11,7 @@ const SOCIAL_PLATFORMS = Object.keys(SOCIAL_LABELS);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const LIMITS = { name: 80, industry: 80, contactName: 80, contactEmail: 120, contactPhone: 40, website: 300, notes: 2000 };
 
-// A link people will click: only http(s). Anything else with a scheme (javascript:, data:) is refused.
-const cleanLink = (value) => {
-  const v = String(value || '').trim();
-  if (!v) return '';
-  if (/^https?:\/\/[^\s]+$/i.test(v)) return v;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return null;
-  if (/^[\w.-]+\.[a-z]{2,}(\/[^\s]*)?$/i.test(v)) return `https://${v}`;
-  return null;
-};
+const { cleanLink } = require('../utils/links');
 
 // A social profile: a full http(s) link, or a plain @handle.
 const cleanSocial = (value) => {
@@ -147,11 +139,12 @@ router.patch('/:id', requireRole(['owner']), async (req, res) => {
 
 // DELETE /api/clients/:id (owner). Tasks stay, without a client.
 router.delete('/:id', requireRole(['owner']), async (req, res) => {
-  const files = await db.getClientFiles(req.params.id);
-  const result = await db.deleteClient(req.params.id);
+  const client = await db.getClientById(req.params.id);
+  if (!client) return res.status(404).json({ success: false, message: 'Client not found.' });
+  const files = await db.getClientFiles(client.id);
+  if (files.length) await bin.put({ kind: 'files', ids: files.map((f) => f.id), name: `Files of ${client.name}`, user: req.user });
+  const result = await db.deleteClient(client.id);
   if (!result) return res.status(404).json({ success: false, message: 'Client not found.' });
-  // The file records went with the client; remove the stored bytes too.
-  await Promise.all(files.filter((f) => f.kind === 'upload').map((f) => storage.remove({ key: f.storageKey, url: f.storageUrl })));
   return res.json({
     success: true,
     unlinkedTasks: result.unlinked,

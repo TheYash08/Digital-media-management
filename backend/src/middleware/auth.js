@@ -1,6 +1,7 @@
 const { verifyToken } = require('../config/jwt');
 const db = require('../services/db');
 const { asSystem, inWorkspace } = require('../db/pool');
+const { mustConfirmEmail } = require('../services/members');
 
 const authenticateToken = async (req, res, next) => {
   const authHeader = req.headers['authorization'];
@@ -51,7 +52,17 @@ const requireRole = (allowedRoles = []) => {
   };
 };
 
+// For what reaches outside people or costs storage: inviting, uploading, sharing.
+// Without it, someone could do that under an address that isn't theirs.
+const requireConfirmedEmail = (req, res, next) => {
+  if (!mustConfirmEmail(req.user)) return next();
+  return res.status(403).json({
+    success: false, code: 'CONFIRM_EMAIL', message: `Confirm your email first. We sent a link to ${req.user.email}.`
+  });
+};
+
 module.exports = {
+  requireConfirmedEmail,
   authenticateToken,
   requireRole
 };

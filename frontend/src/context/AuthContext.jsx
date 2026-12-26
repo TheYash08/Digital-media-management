@@ -159,6 +159,24 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const forgotPassword = async (email) => {
+    try {
+      const res = await api.post('/auth/forgot-password', { email });
+      return { success: true, message: res.message };
+    } catch (err) {
+      return { success: false, message: err.message || 'That did not work. Try again.' };
+    }
+  };
+
+  // Your account as it is now, after something changed outside this page.
+  const refreshUser = async () => {
+    if (!getStoredToken()) return;
+    try {
+      const res = await api.get('/auth/me');
+      if (res.user) setUser(res.user);
+    } catch { /* the next page load checks again */ }
+  };
+
   const signup = async (data) => {
     try {
       const res = await api.post('/auth/signup', data);
@@ -233,6 +251,8 @@ export const AuthProvider = ({ children }) => {
     acceptInvite,
     updateProfile,
     changePassword,
+    forgotPassword,
+    refreshUser,
     savePhoto,
     removePhoto,
     isSharedDemo: SHARED_DEMO_IDS.includes(user?.id),

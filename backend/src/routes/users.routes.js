@@ -1,13 +1,13 @@
 const router = require("../utils/asyncRouter")();
 const db = require('../services/db');
-const { authenticateToken, requireRole } = require('../middleware/auth');
+const { authenticateToken, requireConfirmedEmail, requireRole } = require('../middleware/auth');
 const { validateMember, createMember } = require('../services/members');
 
 router.use(authenticateToken);
 
 // Strip secrets, and hide other people's email addresses from employees.
 const sanitizeUser = (user, viewer) => {
-  const { passwordHash, ...safe } = user;
+  const { passwordHash, emailVerifiedAt, passwordChangedAt, ...safe } = user;
   if (viewer.role === 'employee' && user.id !== viewer.id) {
     delete safe.email;
   }
@@ -59,7 +59,7 @@ router.get('/team', async (req, res) => {
 });
 
 // POST /api/users (Owner adds a manager or employee)
-router.post('/', requireRole(['owner']), async (req, res) => {
+router.post('/', requireRole(['owner']), requireConfirmedEmail, async (req, res) => {
   const { error, member } = validateMember(req.body || {});
   if (error) return res.status(400).json({ success: false, message: error });
 

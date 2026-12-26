@@ -191,7 +191,7 @@ export const TaskDetailModal = ({
   };
 
   const handleDelete = async () => {
-    if (!(await confirmDialog({ title: 'Delete this task?', body: `“${task.title}” goes for good, with its comments, files and history.`, action: 'Delete task', danger: true }))) return;
+    if (!(await confirmDialog({ title: 'Delete this task?', body: `“${task.title}” goes, with its comments and history. The owner can bring it back for 7 days.`, action: 'Delete task', danger: true }))) return;
     setIsSubmitting(true);
     try {
       const res = await taskService.deleteTask(task.id);
@@ -267,7 +267,7 @@ export const TaskDetailModal = ({
   const canRemoveAttachment = (a) => a.fileId && (isOwner || a.uploadedBy === user?.name);
 
   const removeAttachment = async (a) => {
-    if (!(await confirmDialog({ title: `Remove ${a.name}?`, body: isProtectedFileUrl(a.url) ? 'The file is deleted for good.' : 'Only the link is removed. The file stays where it lives.', action: 'Remove', danger: true }))) return;
+    if (!(await confirmDialog({ title: `Remove ${a.name}?`, body: isProtectedFileUrl(a.url) ? 'The file is deleted. The owner can bring it back for 7 days.' : 'Only the link is removed. The file stays where it lives.', action: 'Remove', danger: true }))) return;
     try {
       await fileService.deleteFile(a.fileId);
       onTaskUpdated({ ...task, attachments: (task.attachments || []).filter((x) => x.id !== a.id) });

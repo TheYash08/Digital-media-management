@@ -1,12 +1,12 @@
-import { Home, CircleCheckBig, Building2, Clapperboard, FolderClosed, UsersRound, IndianRupee, CalendarCheck } from 'lucide-react';
+import { Home, CircleCheckBig, Building2, Clapperboard, FolderClosed, UsersRound, IndianRupee, CalendarCheck, CalendarDays } from 'lucide-react';
 
-// What each person sees in the sidebar and the phone bar: never more than
-// seven places. Route guards in App.jsx decide access; this only decides links.
+// What each person sees in the sidebar and the phone bar: at most eight places. Route guards in App.jsx decide access; this only decides links.
 export const navFor = ({ isOwner, isManager }) => {
   const lead = isOwner || isManager;
   return [
     lead && { label: 'Home', to: '/dashboard', icon: Home, match: ['/dashboard'] },
     { label: lead ? 'Tasks' : 'My tasks', to: '/tasks', icon: CircleCheckBig, match: ['/tasks'] },
+    lead && { label: 'Calendar', to: '/calendar', icon: CalendarDays, match: ['/calendar'] },
     isOwner && { label: 'Clients', to: '/clients', icon: Building2, match: ['/clients'] },
     { label: 'Reviews', to: '/reviews', icon: Clapperboard, match: ['/reviews'] },
     { label: 'Files', to: '/files', icon: FolderClosed, match: ['/files'] },

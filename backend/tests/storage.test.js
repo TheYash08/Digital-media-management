@@ -77,7 +77,7 @@ test('the team sees the total; only the owner sees the breakdown', async () => {
   for (const who of ['employee', 'manager']) {
     const p = await as(who);
     const res = await p.get('/api/storage/usage');
-    expect(Object.keys(res.body).sort()).toEqual(['limit', 'plan', 'success', 'used']);
+    expect(Object.keys(res.body).sort()).toEqual(['deleted', 'limit', 'plan', 'success', 'used']);
     expect((await p.get('/api/storage')).status).toBe(403);
   }
   expect((await request(app).get('/api/storage')).status).toBe(401);
